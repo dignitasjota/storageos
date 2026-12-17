@@ -1,6 +1,5 @@
 import { LockProviderRegistry } from '../lock-provider.registry';
 
-import type { DahuaLockProvider } from '../dahua-lock.provider';
 import type { GatewayLockProvider } from '../gateway-lock.provider';
 import type { HttpLockProvider } from '../http-lock.provider';
 import type { MqttLockProvider } from '../mqtt-lock.provider';
@@ -17,7 +16,6 @@ function makeRegistry(envDefault: string): LockProviderRegistry {
     fake('stub') as StubLockProvider,
     fake('mqtt') as MqttLockProvider,
     fake('http') as HttpLockProvider,
-    fake('dahua') as DahuaLockProvider,
     fake('gateway') as GatewayLockProvider,
   );
 }
@@ -25,7 +23,6 @@ function makeRegistry(envDefault: string): LockProviderRegistry {
 describe('LockProviderRegistry', () => {
   it('resuelve por device.provider cuando está declarado', () => {
     const reg = makeRegistry('stub');
-    expect(reg.resolve('dahua').name).toBe('dahua');
     expect(reg.resolve('http').name).toBe('http');
     expect(reg.resolve('mqtt').name).toBe('mqtt');
     expect(reg.resolve('gateway').name).toBe('gateway');
@@ -36,8 +33,11 @@ describe('LockProviderRegistry', () => {
     expect(makeRegistry('stub').resolve(undefined).name).toBe('stub');
   });
 
-  it('provider desconocido → cae al default global', () => {
-    expect(makeRegistry('http').resolve('inexistente').name).toBe('http');
+  it('una conexión retirada no abre ni finge que abre', async () => {
+    const provider = makeRegistry('stub').resolve('dahua');
+    const res = await provider.open({ tenantId: 't', deviceId: 'd' });
+    expect(res.dispatched).toBe(false);
+    expect(res.message).toContain('gateway');
   });
 
   it('default global desconocido → último recurso stub', () => {

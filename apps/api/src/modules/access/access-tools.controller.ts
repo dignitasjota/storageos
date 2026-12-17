@@ -11,10 +11,11 @@ import {
   Req,
 } from '@nestjs/common';
 import {
+  type AccessCodeDoorDto,
   type AccessCredentialDto,
   type AccessCredentialWithSecretDto,
   type AccessCutPendingDto,
-  type AccessSyncDeviceDto,
+  type AccessGatewayDto,
   type CustomerAccessSummaryDto,
   CreateTemporaryAccessSchema,
   SuspendCustomerAccessSchema,
@@ -34,7 +35,7 @@ import { AccessCredentialsService } from './access-credentials.service';
 import { AccessDebtCutsService } from './access-debt-cuts.service';
 import { AccessDevicesService } from './access-devices.service';
 import { AccessIntegrationsService } from './access-integrations.service';
-import { DahuaSyncService } from './dahua-sync.service';
+import { GatewayCodesService } from './gateway/gateway-codes.service';
 
 import type { RequestMeta } from '../auth/auth.service';
 import type { Request } from 'express';
@@ -48,7 +49,7 @@ function meta(req: Request): RequestMeta {
   return { ...(req.ip ? { ipAddress: req.ip } : {}), ...(userAgent ? { userAgent } : {}) };
 }
 
-/** Lo que cruza inquilinos, dispositivos y terminales. */
+/** Lo que cruza inquilinos, puertas y gateways. */
 @RequireFeature('access_control')
 @Controller('access')
 export class AccessToolsController {
@@ -56,7 +57,7 @@ export class AccessToolsController {
     private readonly credentials: AccessCredentialsService,
     private readonly devices: AccessDevicesService,
     private readonly integrations: AccessIntegrationsService,
-    private readonly sync: DahuaSyncService,
+    private readonly codes: GatewayCodesService,
     private readonly debtCuts: AccessDebtCutsService,
   ) {}
 
@@ -204,15 +205,36 @@ export class AccessToolsController {
     });
   }
 
+  /** El gateway de cada local: si tiene conexión y qué códigos no han llegado. */
   @RequirePermission('access:read')
-  @Get('sync-status')
-  async syncStatus(
+  @Get('gateways')
+  async gateways(
     @CurrentUser() user: AuthenticatedUser,
     @Query('facilityId') facilityId?: string,
-  ): Promise<AccessSyncDeviceDto[]> {
+  ): Promise<AccessGatewayDto[]> {
     const ids = resolveFacilityFilter(user.facilityScope ?? null, facilityId);
     if (ids === null) return [];
-    return this.sync.status(user.tenantId, ids ?? null);
+    return this.codes.list(user.tenantId, ids ?? null);
+  }
+
+  @RequirePermission('access:manage')
+  @Post('gateways/:id/retry')
+  @HttpCode(HttpStatus.OK)
+  retryGateway(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<{ retried: number }> {
+    return this.codes.retry(user.tenantId, id, user.facilityScope ?? null);
+  }
+
+  /** En qué puertas está ya un acceso. */
+  @RequirePermission('access:read')
+  @Get('credentials/:id/doors')
+  credentialDoors(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<AccessCodeDoorDto[]> {
+    return this.codes.doorsOfCredential(user.tenantId, id, user.facilityScope ?? null);
   }
 
   @RequirePermission('access:manage')
@@ -223,15 +245,5 @@ export class AccessToolsController {
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<{ supported: boolean; online: boolean; message?: string }> {
     return this.devices.testConnection(user.tenantId, body);
-  }
-
-  @RequirePermission('access:manage')
-  @Post('devices/:id/resync')
-  @HttpCode(HttpStatus.OK)
-  resync(
-    @CurrentUser() user: AuthenticatedUser,
-    @Param('id', new ParseUUIDPipe()) id: string,
-  ): Promise<{ sent: number }> {
-    return this.devices.resync(user.tenantId, id, user.facilityScope ?? null);
   }
 }

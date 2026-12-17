@@ -24,6 +24,7 @@ import { AiUsageCard } from './ai-usage-card';
 import { ApprovalRequestsCard } from './approval-requests-card';
 import { CancelTenantDialog } from './cancel-tenant-dialog';
 import { FeatureOverridesCard } from './feature-overrides-card';
+import { GatewaysCard } from './gateways-card';
 import { OnboardingCard } from './onboarding-card';
 import { PlatformInvoicesCard } from './platform-invoices-card';
 import { RequestApprovalDialog } from './request-approval-dialog';
@@ -126,6 +127,7 @@ const TENANT_TABS = [
   'business',
   'timeline',
   'config',
+  'access',
   'payments',
   'conversations',
   'followups',
@@ -341,6 +343,7 @@ export default function AdminTenantDetailPage() {
           <TabsTrigger value="business">Negocio</TabsTrigger>
           <TabsTrigger value="timeline">Historial</TabsTrigger>
           <TabsTrigger value="config">Configuración</TabsTrigger>
+          <TabsTrigger value="access">Accesos</TabsTrigger>
           <TabsTrigger value="payments">Pagos</TabsTrigger>
           <TabsTrigger value="conversations">Conversaciones</TabsTrigger>
           <TabsTrigger value="followups">Seguimientos</TabsTrigger>
@@ -516,6 +519,10 @@ export default function AdminTenantDetailPage() {
 
         <TabsContent value="timeline" className="mt-4">
           <TenantTimelineCard tenantId={id} />
+        </TabsContent>
+
+        <TabsContent value="access" className="mt-4">
+          <GatewaysCard tenantId={t.id} />
         </TabsContent>
 
         <TabsContent value="payments" className="mt-4 space-y-4">

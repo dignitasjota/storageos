@@ -1,18 +1,36 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
-import { DahuaLockProvider } from './dahua-lock.provider';
 import { GatewayLockProvider } from './gateway-lock.provider';
 import { HttpLockProvider } from './http-lock.provider';
-import { type LockProvider } from './lock-provider';
+import { LockProvider, type OpenLockResult } from './lock-provider';
 import { MqttLockProvider } from './mqtt-lock.provider';
 import { StubLockProvider } from './stub-lock.provider';
 
 import type { Env } from '../../../config/env.schema';
 
 /**
+ * Conexión que ya no existe (los terminales Dahua van por el gateway). No puede caer al
+ * proveedor por defecto: el simulador diría que ha abierto.
+ */
+class RetiredLockProvider extends LockProvider {
+  readonly name = 'retired';
+
+  async start(): Promise<void> {}
+
+  async stop(): Promise<void> {}
+
+  open(): Promise<OpenLockResult> {
+    return Promise.resolve({
+      dispatched: false,
+      message: 'Esta forma de conexión ya no existe: el equipo tiene que ir por el gateway',
+    });
+  }
+}
+
+/**
  * Resuelve el `LockProvider` **por dispositivo**. En un SaaS multi-tenant cada
- * local puede tener hardware distinto (un tenant con ESP32/HTTP, otro con Dahua,
+ * local puede tener hardware distinto (uno con ESP32/HTTP, otro con un gateway,
  * la cancela por MQTT): el provider ya no puede ser un singleton global.
  *
  * `resolve(device.provider)` elige el adapter del device; si el device no
@@ -23,25 +41,22 @@ import type { Env } from '../../../config/env.schema';
 export class LockProviderRegistry {
   private readonly byName: Record<string, LockProvider>;
   private readonly defaultName: string;
+  private readonly retired = new RetiredLockProvider();
 
   constructor(
     config: ConfigService<Env, true>,
     stub: StubLockProvider,
     mqtt: MqttLockProvider,
     http: HttpLockProvider,
-    dahua: DahuaLockProvider,
     gateway: GatewayLockProvider,
   ) {
-    this.byName = { stub, mqtt, http, dahua, gateway };
+    this.byName = { stub, mqtt, http, gateway };
     this.defaultName = config.get('LOCK_PROVIDER', { infer: true });
   }
 
-  /** Provider del device; fallback al default global; último recurso, stub. */
+  /** El del device; si no declara ninguno, el global, y en último caso el simulador. */
   resolve(provider?: string | null): LockProvider {
-    return (
-      (provider ? this.byName[provider] : undefined) ??
-      this.byName[this.defaultName] ??
-      (this.byName.stub as LockProvider)
-    );
+    if (provider) return this.byName[provider] ?? this.retired;
+    return this.byName[this.defaultName] ?? (this.byName.stub as LockProvider);
   }
 }

@@ -403,6 +403,7 @@
         "remove": "Remove",
         "removed": "Access removed",
         "removeError": "It could not be removed.",
+        "activating": "Being activated at the door: it will be ready in a few minutes.",
         "validFrom": "Valid from {date}.",
         "expiresAt": "Valid until {date}.",
         "loadError": "Your access codes could not be loaded.",

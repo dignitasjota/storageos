@@ -18,6 +18,7 @@ import {
   CreateControllerSchema,
   CreateGatewaySchema,
   type GatewayEnrolCodeDto,
+  UpdateControllerDoorSchema,
   UpdateControllerSchema,
   UpdateGatewaySchema,
 } from '@storageos/shared';
@@ -35,6 +36,7 @@ class UpdateGatewayDto extends createZodDto(UpdateGatewaySchema) {}
 class CreateControllerDto extends createZodDto(CreateControllerSchema) {}
 class UpdateControllerDto extends createZodDto(UpdateControllerSchema) {}
 class CreateControllerDoorDto extends createZodDto(CreateControllerDoorSchema) {}
+class UpdateControllerDoorDto extends createZodDto(UpdateControllerDoorSchema) {}
 
 /** Gateways de accesos de un negocio. Los ve soporte; los cambia el superadmin. */
 @Public()
@@ -137,5 +139,30 @@ export class AdminGatewaysController {
     @Body() input: CreateControllerDoorDto,
   ): Promise<AdminGatewayDto> {
     return this.gateways.addDoor(tenantId, id, controllerId, input);
+  }
+
+  @RequireSuperadmin()
+  @AdminAudit('admin.gateway.door_updated', 'Gateway')
+  @Patch(':id/controllers/:controllerId/doors/:deviceId')
+  updateDoor(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('controllerId', ParseUUIDPipe) controllerId: string,
+    @Param('deviceId', ParseUUIDPipe) deviceId: string,
+    @Body() input: UpdateControllerDoorDto,
+  ): Promise<AdminGatewayDto> {
+    return this.gateways.updateDoor(tenantId, id, controllerId, deviceId, input);
+  }
+
+  @RequireSuperadmin()
+  @AdminAudit('admin.gateway.door_removed', 'Gateway')
+  @Delete(':id/controllers/:controllerId/doors/:deviceId')
+  removeDoor(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('controllerId', ParseUUIDPipe) controllerId: string,
+    @Param('deviceId', ParseUUIDPipe) deviceId: string,
+  ): Promise<AdminGatewayDto> {
+    return this.gateways.removeDoor(tenantId, id, controllerId, deviceId);
   }
 }

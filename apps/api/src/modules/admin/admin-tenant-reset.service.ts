@@ -21,7 +21,6 @@ import {
 import { Queue } from 'bullmq';
 
 import { type Env } from '../../config/env.schema';
-import { DahuaSyncService } from '../access/dahua-sync.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
 import { JOB_EMAIL_SEND, QUEUE_EMAIL } from '../queues/queue-names';
@@ -197,7 +196,6 @@ export class AdminTenantResetService {
     private readonly files: FilesService,
     private readonly audit: SuperAdminAuditService,
     private readonly config: ConfigService<Env, true>,
-    private readonly sync: DahuaSyncService,
     @InjectQueue(QUEUE_EMAIL) private readonly emailQueue: Queue,
   ) {}
 
@@ -263,10 +261,6 @@ export class AdminTenantResetService {
       });
     }
 
-    // Las credenciales de los inquilinos que están en un terminal (validan sin
-    // red) se quitan de él antes: si no, seguirían abriendo la puerta.
-    const revoked = await this.revokeOnTerminals(tenantId);
-
     const counts = await this.counts(tenantId);
     // Conversaciones de WhatsApp de inquilinos: sus archivos se borran después.
     const waConversations = await this.waConversationIds(tenantId);
@@ -279,7 +273,7 @@ export class AdminTenantResetService {
       .map((c) => c.email!.trim().toLowerCase())
       .filter(Boolean);
 
-    const purge = this.admin.$transaction(
+    const { unitsFreed, seriesReset } = await this.admin.$transaction(
       async (tx) => {
         for (const step of PURGE_STEPS) {
           await tx.$executeRawUnsafe(
@@ -333,15 +327,6 @@ export class AdminTenantResetService {
       },
       { timeout: 120_000, maxWait: 10_000 },
     );
-    let unitsFreed: number;
-    let seriesReset: number;
-    try {
-      ({ unitsFreed, seriesReset } = await purge);
-    } catch (err) {
-      // No se ha borrado nada: los accesos quitados del terminal vuelven a él.
-      await this.restoreOnTerminals(tenantId, revoked);
-      throw err;
-    }
 
     const filesDeleted = await this.deleteFiles(tenantId, waConversations);
 
@@ -451,7 +436,7 @@ export class AdminTenantResetService {
         select: { id: true },
       }),
       this.admin.accessCredentialSync.count({
-        where: { tenantId },
+        where: { tenantId, hardwareRef: { not: '' }, device: { controllerId: { not: null } } },
       }),
       this.admin.tenantSubscriptionPayment.count({
         where: { tenantId, status: 'paid', amount: { gt: 0 } },
@@ -530,77 +515,15 @@ export class AdminTenantResetService {
       });
     }
     if (synced > 0) {
-      warnings.push({
-        code: 'synced_credentials',
+      // Los quita el gateway cuando puede. Si se borraran antes, nadie los quitaría y
+      // seguirían abriendo la puerta.
+      blockers.push({
+        code: 'gateway_codes_present',
         count: synced,
-        message: `${synced} accesos de inquilinos están guardados en terminales de las puertas. Se quitarán de ellos antes de borrar; si algún terminal no responde, no se borrará nada.`,
+        message: `Hay ${synced} códigos guardados en las puertas. Desactívalas antes en la pestaña Accesos y espera a que el gateway los quite.`,
       });
     }
     return { blockers, warnings };
-  }
-
-  /**
-   * Quita de los terminales las credenciales de los inquilinos. Si alguna no se
-   * puede quitar (terminal sin conexión), no se borra nada: quedaría abriendo.
-   */
-  private async revokeOnTerminals(tenantId: string): Promise<string[]> {
-    // Los de una controladora con gateway los quita él cuando puede: no se puede esperar
-    // aquí a que lo confirme.
-    const onGateway = await this.admin.accessCredentialSync.count({
-      where: { tenantId, hardwareRef: { not: '' }, device: { controllerId: { not: null } } },
-    });
-    if (onGateway > 0) {
-      throw new ConflictException({
-        code: 'gateway_codes_present',
-        message: `Hay ${onGateway} códigos en controladoras con gateway. Desactiva antes sus puertas en Accesos y espera a que se quiten; no se ha borrado nada.`,
-      });
-    }
-    const rows = await this.admin.accessCredentialSync.findMany({
-      where: { tenantId },
-      select: { credentialId: true },
-      distinct: ['credentialId'],
-    });
-    for (const row of rows) {
-      await this.sync.applyState(tenantId, row.credentialId, 'revoked');
-    }
-    if (rows.length === 0) return [];
-    const left = await this.admin.accessCredentialSync.findMany({
-      where: { tenantId },
-      select: { deviceId: true },
-    });
-    if (left.length > 0) {
-      const ids = [...new Set(left.map((r) => r.deviceId))];
-      const devices = (
-        await this.admin.accessDevice.findMany({
-          where: { id: { in: ids } },
-          select: { name: true },
-        })
-      ).map((d) => d.name);
-      throw new ConflictException({
-        code: 'terminal_revoke_failed',
-        message: `No se pudieron quitar ${left.length} accesos de ${devices.join(', ')}. Revisa la conexión del terminal y vuelve a intentarlo; no se ha borrado nada.`,
-        details: { devices },
-      });
-    }
-    return rows.map((r) => r.credentialId);
-  }
-
-  /** El borrado falló: los accesos que seguían vivos vuelven a sus terminales. */
-  private async restoreOnTerminals(tenantId: string, credentialIds: string[]): Promise<void> {
-    if (credentialIds.length === 0) return;
-    const live = await this.admin.accessCredential.findMany({
-      where: { tenantId, id: { in: credentialIds }, status: { in: ['active', 'suspended'] } },
-      select: { id: true },
-    });
-    for (const c of live) {
-      await this.sync
-        .syncCredential(tenantId, c.id)
-        .catch((err: unknown) =>
-          this.logger.warn(
-            `[tenant-reset] no se pudo devolver ${c.id} al terminal: ${String(err)}`,
-          ),
-        );
-    }
   }
 
   /**

@@ -17,7 +17,6 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 
 import { AccessAlertsService } from './access-alerts.service';
-import { DahuaSyncService } from './dahua-sync.service';
 import { GatewaySignalService } from './gateway/gateway-signal.service';
 import { LockProviderRegistry } from './providers/lock-provider.registry';
 
@@ -74,7 +73,6 @@ export class AccessDevicesService {
     private readonly audit: AuditService,
     private readonly crypto: CryptoService,
     private readonly locks: LockProviderRegistry,
-    private readonly sync: DahuaSyncService,
     private readonly alerts: AccessAlertsService,
     private readonly admin: PrismaAdminService,
     private readonly gateways: GatewaySignalService,
@@ -99,16 +97,6 @@ export class AccessDevicesService {
       controlUrl: input.controlUrl,
       controlSecret: input.controlSecret ?? null,
     });
-  }
-
-  /** Reenvía a un terminal todas las credenciales que le tocan. */
-  async resync(
-    tenantId: string,
-    id: string,
-    facilityScope: string[] | null,
-  ): Promise<{ sent: number }> {
-    await this.findOrThrow(tenantId, id, facilityScope);
-    return { sent: await this.sync.syncDevice(tenantId, id) };
   }
 
   /**
@@ -168,11 +156,11 @@ export class AccessDevicesService {
     return { online, offline };
   }
 
-  /** Un terminal nuevo recibe sus credenciales sin hacer esperar a quien lo da de alta. */
-  private syncInBackground(tenantId: string, deviceId: string): void {
-    void this.sync
-      .syncDevice(tenantId, deviceId)
-      .catch((err) => this.logger.warn(`[access-devices] sync ${deviceId}: ${String(err)}`));
+  private managedByGateway(): BadRequestException {
+    return new BadRequestException({
+      code: 'device_managed_by_gateway',
+      message: 'Esta puerta la lleva el gateway del local: su conexión no se cambia aquí',
+    });
   }
 
   private async assertFacility(tenantId: string, facilityId: string): Promise<void> {
@@ -278,7 +266,6 @@ export class AccessDevicesService {
       throw err;
     }
     await this.writeAudit('access.device_created', args, created.id);
-    this.syncInBackground(args.tenantId, created.id);
     return { ...this.toDto(created), revealedApiKey: apiKey };
   }
 
@@ -308,10 +295,7 @@ export class AccessDevicesService {
         (k) => input[k] !== undefined && input[k] !== null && input[k] !== existing[k as 'name'],
       )
     ) {
-      throw new BadRequestException({
-        code: 'device_managed_by_gateway',
-        message: 'Esta puerta la lleva el gateway del local: su conexión no se cambia aquí',
-      });
+      throw this.managedByGateway();
     }
     if (input.facilityId !== undefined) {
       assertFacilityAllowed(args.facilityScope, input.facilityId);
@@ -350,17 +334,7 @@ export class AccessDevicesService {
       args.tenantId,
     );
     await this.writeAudit('access.device_updated', args, args.id);
-    if (existing.controllerId) {
-      this.gateways.wake(args.tenantId);
-      return this.toDto(updated);
-    }
-    if (
-      updated.provider !== existing.provider ||
-      updated.facilityId !== existing.facilityId ||
-      (updated.isActive && !existing.isActive)
-    ) {
-      this.syncInBackground(args.tenantId, args.id);
-    }
+    if (existing.controllerId) this.gateways.wake(args.tenantId);
     return this.toDto(updated);
   }
 
@@ -371,7 +345,8 @@ export class AccessDevicesService {
     meta: RequestMeta;
     facilityScope?: string[] | null;
   }): Promise<AccessDeviceWithKeyDto> {
-    await this.findOrThrow(args.tenantId, args.id, args.facilityScope);
+    const existing = await this.findOrThrow(args.tenantId, args.id, args.facilityScope);
+    if (existing.controllerId) throw this.managedByGateway();
     const apiKey = generateApiKey();
     const apiKeyHash = await argonHash(apiKey);
     const apiKeyPreview = apiKey.slice(0, 8);
@@ -396,11 +371,11 @@ export class AccessDevicesService {
     facilityScope?: string[] | null;
   }): Promise<void> {
     const existing = await this.findOrThrow(args.tenantId, args.id, args.facilityScope);
+    if (existing.controllerId) throw this.managedByGateway();
     await this.prisma.withTenant(
       (tx) => tx.accessDevice.delete({ where: { id: args.id } }),
       args.tenantId,
     );
-    if (existing.controllerId) this.gateways.wake(args.tenantId);
     await this.writeAudit('access.device_deleted', args, args.id);
   }
 
@@ -539,9 +514,9 @@ export class AccessDevicesService {
   }
 
   /**
-   * SSRF: el `controlUrl` lo configura el propio tenant y solo los providers
-   * `http`/`dahua` lo usan para un fetch real saliente (stub/mqtt/null lo
-   * ignoran, no hace falta validarlo para ellos). El servidor cloud no tiene
+   * SSRF: el `controlUrl` lo configura el propio tenant y solo el provider
+   * `http` lo usa para un fetch real saliente (los demás lo ignoran, no hace
+   * falta validarlo para ellos). El servidor cloud no tiene
    * acceso a la LAN real del cliente, así que una respuesta genuina de una
    * IP privada/loopback solo puede venir de infraestructura de la propia
    * plataforma (red interna de Docker, metadata cloud) — se corta ANTES de
@@ -550,7 +525,7 @@ export class AccessDevicesService {
   private async assertControlUrlSafe(
     device: AccessDevice,
   ): Promise<{ safe: boolean; message?: string }> {
-    if ((device.provider === 'http' || device.provider === 'dahua') && device.controlUrl) {
+    if (device.provider === 'http' && device.controlUrl) {
       const check = await isSafeOutboundUrl(device.controlUrl);
       if (!check.safe) {
         this.logger.warn(

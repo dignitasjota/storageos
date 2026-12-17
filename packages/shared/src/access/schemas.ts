@@ -195,7 +195,7 @@ export type SuspendCredentialInput = z.infer<typeof SuspendCredentialSchema>;
 // ============================================================================
 
 /** Provider de cerradura por dispositivo (null/omitido = default global env). */
-export const LockProviderEnum = z.enum(['stub', 'mqtt', 'http', 'dahua']);
+export const LockProviderEnum = z.enum(['stub', 'mqtt', 'http']);
 export type LockProviderValue = z.infer<typeof LockProviderEnum>;
 
 export const CreateDeviceSchema = z.object({
@@ -208,10 +208,8 @@ export const CreateDeviceSchema = z.object({
   /** Provider de cerradura de este device; omitido = default global (env). */
   provider: LockProviderEnum.optional(),
   /**
-   * Provider HTTP/Dahua: URL del controlador/terminal. HTTP = URL a la que se
-   * hace POST firmado (HMAC); Dahua = base del terminal (`http://<ip>`), la
-   * apertura va por `accessControl.cgi` con Digest usando `controlSecret`
-   * en formato `user:pass`.
+   * Provider HTTP: URL a la que se hace POST firmado (HMAC con `controlSecret`).
+   * Las controladoras Dahua van por el gateway del local, no por aquí.
    */
   controlUrl: z.string().url().max(500).optional(),
   controlSecret: z.string().trim().min(8).max(200).optional(),

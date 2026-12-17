@@ -2,13 +2,12 @@ import { hash as argonHash } from '@node-rs/argon2';
 import { PrismaClient } from '@storageos/database';
 import request from 'supertest';
 
-import { StubSyncProvider } from '../src/modules/access/providers/stub-sync.provider';
-
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createDraftInvoice } from './helpers/billing-fixtures';
 import { signedContractFor } from './helpers/contract-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { runGateway } from './helpers/fake-gateway';
 import { deleteAllMessages } from './helpers/mailpit';
 import { cleanupTestTenants, setTenantPlan } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -185,53 +184,62 @@ describe('Admin: vaciar los datos de prueba de un tenant (e2e)', () => {
     }
   });
 
-  it('quita los accesos de los inquilinos de los terminales antes de borrar', async () => {
+  it('con códigos en las puertas no borra nada; al quitarlos, sí', async () => {
     const owner = await registerVerifiedUser(app, 'resetterm');
     await setTenantPlan(owner.slug, 'starter');
     const auth = { Authorization: `Bearer ${owner.accessToken}` };
     const admin = { Authorization: `Bearer ${token}` };
     const { facilityId } = await createFacilityWithUnits(app, owner.accessToken, {
-      facilityName: 'Local con terminal',
+      facilityName: 'Local con gateway',
       unitsCount: 1,
     });
-    const dev = await http()
-      .post('/access/devices')
-      .set(auth)
-      .send({
-        facilityId,
-        type: 'door',
-        name: 'Terminal',
-        hardwareId: `t-${Date.now()}`,
-        provider: 'stub',
-      })
-      .expect(201);
+    const gw = await runGateway(app, admin, {
+      tenantId: owner.tenantId,
+      facilityId,
+      controllers: [{ name: 'Dahua', doors: [{ door: 1, name: 'Puerta' }] }],
+    });
     const customerId = await createCustomer(app, owner.accessToken, { email: 'term@e2e.local' });
     await signedContractFor(app, owner.accessToken, { id: customerId }, facilityId);
-    const cred = await http()
+    await http()
       .post('/access/credentials')
       .set(auth)
       .send({ customerId, method: 'pin', allowedFacilityIds: [facilityId], allowedUnitIds: [] })
       .expect(201);
-    const stub = app.get(StubSyncProvider);
-    expect(stub.stateOf(dev.body.id, cred.body.id)).toBe('active');
+    const inDoor = () => db.accessCredentialSync.count({ where: { tenantId: owner.tenantId } });
+    const until = async (ok: () => Promise<boolean>) => {
+      for (const end = Date.now() + 10_000; Date.now() < end; ) {
+        if (await ok()) return;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      throw new Error('no ha llegado');
+    };
+    await until(async () => (await inDoor()) > 0);
 
     const preview = await http()
       .get(`/admin/tenants/${owner.tenantId}/reset-preview`)
       .set(admin)
       .expect(200);
-    expect(preview.body.warnings.map((w: { code: string }) => w.code)).toContain(
-      'synced_credentials',
+    expect(preview.body.blockers.map((w: { code: string }) => w.code)).toContain(
+      'gateway_codes_present',
     );
+    const reset = () =>
+      http()
+        .post(`/admin/tenants/${owner.tenantId}/reset-operational-data`)
+        .set(admin)
+        .send({ confirmSlug: owner.slug, reason: 'Empezar en real', exported: true });
+    expect((await reset()).body.code).toBe('tenant_reset_blocked');
+    expect(
+      await db.accessCredential.count({ where: { tenantId: owner.tenantId } }),
+    ).toBeGreaterThan(0);
 
-    await http()
-      .post(`/admin/tenants/${owner.tenantId}/reset-operational-data`)
-      .set(admin)
-      .send({ confirmSlug: owner.slug, reason: 'Empezar en real', exported: true })
-      .expect(200);
-    expect(stub.stateOf(dev.body.id, cred.body.id)).toBeUndefined();
+    const door = `${gw.base}/controllers/${gw.controllerId('Dahua')}/doors/${gw.doorId('Puerta')}`;
+    await http().patch(door).set(admin).send({ isActive: false }).expect(200);
+    await until(async () => (await inDoor()) === 0);
+    await gw.stop();
+    await reset().expect(200);
     expect(await db.accessCredential.count({ where: { tenantId: owner.tenantId } })).toBe(0);
-    // El terminal se conserva.
-    expect(await db.accessDevice.count({ where: { id: dev.body.id } })).toBe(1);
+    // La puerta se conserva.
+    expect(await db.accessDevice.count({ where: { id: gw.doorId('Puerta') } })).toBe(1);
   });
 
   it('no deja borrar facturas emitidas en Holded', async () => {

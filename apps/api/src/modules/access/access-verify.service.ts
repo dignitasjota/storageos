@@ -809,8 +809,8 @@ export class AccessVerifyService {
   }
 
   /**
-   * SSRF: `controlUrl` lo configura el tenant y solo lo usan de verdad los
-   * providers `http`/`dahua`. El servidor cloud no tiene acceso a la LAN del
+   * SSRF: `controlUrl` lo configura el tenant y solo lo usa de verdad el
+   * provider `http`. El servidor cloud no tiene acceso a la LAN del
    * cliente, así que una respuesta genuina de una IP privada/loopback solo
    * puede ser infraestructura de la propia plataforma — se corta antes del
    * fetch. Mismo helper que `AccessDevicesService`.
@@ -818,7 +818,7 @@ export class AccessVerifyService {
   private async assertControlUrlSafe(
     device: AccessDevice,
   ): Promise<{ safe: boolean; message?: string }> {
-    if ((device.provider === 'http' || device.provider === 'dahua') && device.controlUrl) {
+    if (device.provider === 'http' && device.controlUrl) {
       const check = await isSafeOutboundUrl(device.controlUrl);
       if (!check.safe) {
         this.logger.warn(

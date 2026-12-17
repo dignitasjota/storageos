@@ -22,21 +22,16 @@ import { AccessSweepCron } from './access-sweep.cron';
 import { AccessToolsController } from './access-tools.controller';
 import { AccessVerifyController } from './access-verify.controller';
 import { AccessVerifyService } from './access-verify.service';
-import { DahuaReconcileCron } from './dahua-reconcile.cron';
-import { DahuaSyncService } from './dahua-sync.service';
 import { GatewayAgentController } from './gateway/gateway-agent.controller';
 import { GatewayAgentService } from './gateway/gateway-agent.service';
+import { GatewayCodesService } from './gateway/gateway-codes.service';
 import { GatewayOrdersService } from './gateway/gateway-orders.service';
 import { GatewaySignalService } from './gateway/gateway-signal.service';
-import { DahuaLockProvider } from './providers/dahua-lock.provider';
-import { DahuaSyncProvider } from './providers/dahua-sync.provider';
 import { GatewayLockProvider } from './providers/gateway-lock.provider';
 import { HttpLockProvider } from './providers/http-lock.provider';
 import { LockProviderRegistry } from './providers/lock-provider.registry';
 import { MqttLockProvider } from './providers/mqtt-lock.provider';
 import { StubLockProvider } from './providers/stub-lock.provider';
-import { StubSyncProvider } from './providers/stub-sync.provider';
-import { SyncProviderRegistry } from './providers/sync-provider.registry';
 
 @Module({
   // La cola de billing solo se registra para obtener su conexión ioredis
@@ -65,25 +60,19 @@ import { SyncProviderRegistry } from './providers/sync-provider.registry';
     StubLockProvider,
     MqttLockProvider,
     HttpLockProvider,
-    DahuaLockProvider,
     GatewayLockProvider,
     LockProviderRegistry,
     // TrasterOS Gateway: órdenes y lo que pregunta el equipo de cada centro.
     GatewaySignalService,
     GatewayOrdersService,
     GatewayAgentService,
-    // Sincronización de credenciales (Patrón B) + reconciliación de logs.
-    StubSyncProvider,
-    DahuaSyncProvider,
-    SyncProviderRegistry,
-    DahuaSyncService,
-    ...(WORKERS_ENABLED_IN_API ? [DahuaReconcileCron, AccessSweepCron] : []),
+    GatewayCodesService,
+    ...(WORKERS_ENABLED_IN_API ? [AccessSweepCron] : []),
   ],
   exports: [
     AccessCredentialsService,
     AccessIntegrationsService,
     AccessVerifyService,
-    DahuaSyncService,
     GatewaySignalService,
   ],
 })

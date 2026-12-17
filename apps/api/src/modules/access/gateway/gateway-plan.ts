@@ -66,7 +66,8 @@ const RETRY_REJECTED_MS = 60 * 60_000;
 /** Quitar un código, o uno que no se sabe si entró, corre más prisa. */
 const RETRY_SOON_MS = 5 * 60_000;
 
-function refOf(c: PlanCredential): string | null {
+/** Con qué número está en la controladora. Null: no es de los que ella lee. */
+export function codeRef(c: PlanCredential): string | null {
   if (c.method === 'pin') return c.secretEncrypted ? String(c.hardwareNumber) : null;
   if (c.method === 'rfid') return c.rfidUid?.toUpperCase() ?? null;
   return null; // QR y cara: estas controladoras no los leen
@@ -83,7 +84,7 @@ export function desiredCodes(
     if (c.status !== 'active' || (c.expiresAt && c.expiresAt <= now) || isPassSpent(c, now)) {
       continue;
     }
-    const ref = refOf(c);
+    const ref = codeRef(c);
     if (!ref) continue;
     const own = doors
       .filter((d) => syncRowShouldExist(c, d))

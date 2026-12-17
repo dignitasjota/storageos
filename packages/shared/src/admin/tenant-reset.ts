@@ -46,14 +46,12 @@ export type TenantResetBlockerCode =
   /** Ha pagado alguna cuota de su suscripción: es un cliente real. */
   | 'paid_subscription'
   /** Tiene cobros reales por una pasarela en modo real. */
-  | 'live_gateway_payments';
+  | 'live_gateway_payments'
+  /** Hay códigos en puertas que lleva un gateway: hay que quitarlos antes. */
+  | 'gateway_codes_present';
 
 /** Avisos que no bloquean pero conviene leer antes. */
-export type TenantResetWarningCode =
-  | 'holded_documents'
-  | 'gateway_payments'
-  | 'aeat_sent_invoices'
-  | 'synced_credentials';
+export type TenantResetWarningCode = 'holded_documents' | 'gateway_payments' | 'aeat_sent_invoices';
 
 export interface TenantResetIssueDto<C extends string> {
   code: C;

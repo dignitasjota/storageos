@@ -21,6 +21,7 @@ import { type ColumnDef } from '@tanstack/react-table';
 import {
   Copy,
   CreditCard,
+  DoorOpen,
   KeyRound,
   Loader2,
   MoreHorizontal,
@@ -41,6 +42,7 @@ import { toast } from 'sonner';
 
 import { AccessScopeFields, type AccessScopeValue } from './access-scope-fields';
 
+import { CredentialDoors } from '@/components/access/credential-doors';
 import { CustomerSearchSelect } from '@/components/customer-search-select';
 import { SectionError } from '@/components/dashboard/section-state';
 import { DataTable } from '@/components/data-table';
@@ -166,6 +168,7 @@ export default function CredentialsPage() {
   const [suspendTarget, setSuspendTarget] = useState<AccessCredentialDto | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<AccessCredentialDto | null>(null);
   const [editTarget, setEditTarget] = useState<AccessCredentialDto | null>(null);
+  const [doorsTarget, setDoorsTarget] = useState<AccessCredentialDto | null>(null);
   const headerFacilityId = useHeaderFacilityId();
   const [searchText, search, setSearchText] = useDebouncedSearch();
 
@@ -302,6 +305,10 @@ export default function CredentialsPage() {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={() => setDoorsTarget(cred)}>
+                <DoorOpen className="mr-2 h-4 w-4" />
+                En qué puertas está
+              </DropdownMenuItem>
               <DropdownMenuItem disabled={isTerminal} onClick={() => setEditTarget(cred)}>
                 <Pencil className="mr-2 h-4 w-4" />
                 Editar
@@ -438,6 +445,20 @@ export default function CredentialsPage() {
       )}
 
       {facialOpen && <FacialCredentialDialog onClose={() => setFacialOpen(false)} />}
+
+      {doorsTarget && (
+        <Dialog open onOpenChange={(o) => !o && setDoorsTarget(null)}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>En qué puertas está</DialogTitle>
+            </DialogHeader>
+            <CredentialDoors
+              id={doorsTarget.id}
+              empty="No está guardado en ninguna puerta. En las que consultan a TrasterOS al teclearlo, vale desde el momento en que se crea."
+            />
+          </DialogContent>
+        </Dialog>
+      )}
 
       {editTarget && (
         <EditCredentialDialog credential={editTarget} onClose={() => setEditTarget(null)} />
@@ -846,7 +867,7 @@ function FacialCredentialDialog({ onClose }: { onClose: () => void }) {
         photoBase64: photo.base64,
         photoMimeType: photo.mime,
       });
-      toast.success('Credencial facial creada. Se sincronizará con el terminal.');
+      toast.success('Credencial facial creada.');
       onClose();
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'Error');
@@ -861,8 +882,8 @@ function FacialCredentialDialog({ onClose }: { onClose: () => void }) {
         </DialogHeader>
         <div className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            «Tu cara es la llave»: sube una foto del rostro del inquilino. El terminal la usa para
-            validar el acceso sin PIN ni tarjeta.
+            Sube una foto del rostro del inquilino. Las controladoras que lleva el gateway no leen
+            caras: en esas puertas tendrá que entrar con PIN o tarjeta.
           </p>
           <div className="space-y-1.5">
             <Label>Inquilino</Label>

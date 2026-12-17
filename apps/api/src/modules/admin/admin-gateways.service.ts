@@ -15,6 +15,7 @@ import {
   type GatewayConnectionMode,
   type GatewayEnrolCodeDto,
   type GatewayHealth,
+  type UpdateControllerDoorInput,
   type UpdateControllerInput,
   type UpdateGatewayInput,
 } from '@storageos/shared';
@@ -248,7 +249,63 @@ export class AdminGatewaysService {
     return this.changed(tenantId, gatewayId);
   }
 
+  async updateDoor(
+    tenantId: string,
+    gatewayId: string,
+    controllerId: string,
+    deviceId: string,
+    input: UpdateControllerDoorInput,
+  ): Promise<AdminGatewayDto> {
+    await this.doorOrThrow(tenantId, gatewayId, controllerId, deviceId);
+    await this.admin.accessDevice.update({
+      where: { id: deviceId },
+      data: {
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+      },
+    });
+    return this.changed(tenantId, gatewayId);
+  }
+
+  /** Como la controladora: primero se desactiva y el gateway retira sus códigos. */
+  async removeDoor(
+    tenantId: string,
+    gatewayId: string,
+    controllerId: string,
+    deviceId: string,
+  ): Promise<AdminGatewayDto> {
+    await this.doorOrThrow(tenantId, gatewayId, controllerId, deviceId);
+    const codes = await this.admin.accessCredentialSync.count({
+      where: { tenantId, deviceId, hardwareRef: { not: '' } },
+    });
+    if (codes > 0) {
+      throw new ConflictException({
+        code: 'door_has_codes',
+        message:
+          'La puerta aún tiene códigos guardados. Desactívala antes y espera a que el gateway los quite',
+        details: { codes },
+      });
+    }
+    await this.admin.accessDevice.delete({ where: { id: deviceId } });
+    return this.changed(tenantId, gatewayId);
+  }
+
   // ---------------------------------------------------------------------------
+
+  private async doorOrThrow(
+    tenantId: string,
+    gatewayId: string,
+    controllerId: string,
+    deviceId: string,
+  ): Promise<void> {
+    const row = await this.admin.accessDevice.findFirst({
+      where: { id: deviceId, tenantId, controllerId, controller: { gatewayId } },
+      select: { id: true },
+    });
+    if (!row) {
+      throw new NotFoundException({ code: 'door_not_found', message: 'Puerta no encontrada' });
+    }
+  }
 
   private newCode() {
     const code = generateEnrolCode();

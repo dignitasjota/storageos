@@ -10,8 +10,7 @@ import {
  * Acciones salientes contra cámaras/NVR **Dahua**. SCAFFOLD: la estructura está
  * completa, pero los cuerpos reales necesitan el equipo para verificarse:
  *   - `snapshot`: `GET <controlUrl>/cgi-bin/snapshot.cgi?channel=N` con Digest
- *     devuelve el JPEG binario (nuestro `digest-fetch` hoy lee texto, no bytes →
- *     el binario se completa con el agente on-site o ampliando digest-fetch).
+ *     devuelve el JPEG binario. Falta el cliente Digest y poder llegar al equipo.
  *   - `arm`/`disarm`: el CGI de armado no está en la doc pública de accesos;
  *     depende del NVR/AirShield → `VERIFY` con hardware.
  *
@@ -39,8 +38,7 @@ export class DahuaCameraControlProvider extends CameraControlProvider {
     const bad = this.notConfigured(device);
     if (bad) return bad;
     // URL correcta: `${controlUrl}/cgi-bin/snapshot.cgi?channel=${device.channel}`
-    // con Digest. Pendiente: leer el cuerpo BINARIO (digest-fetch lee texto) →
-    // requiere agente on-site o ampliar digest-fetch. VERIFY con hardware.
+    // con Digest. Pendiente de hacer y de probar con el equipo.
     this.logger.debug(`[dahua-camera] snapshot ${device.id} pendiente de agente on-site`);
     return { dispatched: false, message: 'snapshot_requiere_agente_on_site' };
   }
