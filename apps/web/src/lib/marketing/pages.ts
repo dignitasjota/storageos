@@ -251,7 +251,6 @@ export const FEATURE_PAGES: MarketingPage[] = [
         text: 'Cada inquilino recibe su código al pagar la primera cuota y lo tiene siempre en su [área de clientes](/funcionalidades/portal-del-inquilino), con su código QR. Puedes darle tarjetas o llaveros, accesos extra para familiares o empleados y códigos de un solo uso para visitas.',
         points: [
           'Apertura desde el móvil del inquilino',
-          'Reconocimiento facial, como complemento de pago*',
           'Códigos de visita que caducan el mismo día',
         ],
       },
@@ -294,7 +293,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
     related: ['gestion-de-impagos', 'portal-del-inquilino', 'reserva-online'],
     shot: 'portal',
     shotAlt: 'Área de clientes en el móvil con el código de acceso a la puerta del inquilino',
-    plans: { base: false, features: ['access_control', 'cameras', 'facial_access'] },
+    plans: { base: false, features: ['access_control', 'cameras'] },
   },
   {
     slug: 'reserva-online',
