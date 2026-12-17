@@ -1443,3 +1443,19 @@ Arreglos (#1101, fusionada, DEPLOYMENT §268), con tres decisiones del dueño: s
 ### Paquetes de respuestas de IA (2026-12-11, #1103, fusionada)
 
 Dos extras mensuales de precio fijo (+500 respuestas, 15 € de serie) para la IA de WhatsApp y el chat con IA de la web, y límite de WhatsApp por plan. Decisión del dueño: paquetes de precio fijo, no pago por uso. DEPLOYMENT §270.
+
+### Gateway de accesos (2026-12-17/18, #1133–#1136; programa en el repo privado `trasteros-gateway`)
+
+Un equipo por local (Raspberry por defecto) que habla con las controladoras de las puertas y llama él a TrasterOS por HTTPS: funciona detrás de CG-NAT, sin IP pública ni puertos abiertos. Sustituye a la conexión directa con Dahua, que se retira. Decisión del dueño: el inquilino teclea solo el PIN; caducidad, usos y franjas los lleva el gateway poniendo y quitando códigos, y el toque de queda lo hace la controladora. El plan completo está en `docs/PLAN.md` del repo del gateway.
+
+| PR  | Qué                                                                                   | Estado    |
+| --- | ------------------------------------------------------------------------------------- | --------- |
+| 1   | Driver de Dahua (probado con el equipo real)                                          | ✅        |
+| 2   | Parte de la nube: órdenes con estados y espera larga (#1134–#1135)                    | ✅        |
+| 3   | Agente del gateway                                                                    | ✅        |
+| 4   | Pantallas del super admin y del negocio, fin de la conexión directa con Dahua (#1136) | ✅        |
+| 5   | Imagen para la Raspberry, actualizaciones firmadas, vigilancia y avisos               | Pendiente |
+| 6   | Mantenimiento a distancia con WireGuard, con motivo, caducidad y registro             | Pendiente |
+| 7   | Contenedor en nuestro servidor para VPN e IP directa                                  | Pendiente |
+
+Mientras no esté la PR 5, la instalación en la Raspberry es a mano: `docs/INSTALAR_RASPBERRY.md` del repo del gateway (usuario propio, alta con el código del panel y servicio de systemd que lo arranca solo). Falta probar con la puerta real: toque de queda que cruce medianoche, abrir a distancia con la puerta cerrada por horario y pase nocturno (`docs/PROBAR_DAHUA.md`). DEPLOYMENT §295–§296.
