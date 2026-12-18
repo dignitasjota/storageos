@@ -31,6 +31,8 @@ export function AccessCredentialItem({
   onPay: () => void;
 }) {
   const t = useTranslations('portal.consume.access');
+  // Puertas con gateway: se teclea el número de usuario delante del PIN.
+  const keypad = c.method === 'pin' ? (c.keypad ?? []) : [];
   const { locale } = usePortalLocale();
   const [shown, setShown] = useState(false);
   // Cambiar el código deja sin valer el anterior: se pide confirmación.
@@ -194,7 +196,7 @@ export function AccessCredentialItem({
           className="flex w-full flex-col items-center gap-1 rounded-md bg-muted/50 py-6 text-sm text-muted-foreground hover:bg-muted"
         >
           <span className="font-mono text-2xl tracking-[0.3em]">
-            {c.method === 'qr' ? '▦▦▦' : '••••••'}
+            {c.method === 'qr' ? '▦▦▦' : keypad[0] ? `${keypad[0].number}#••••#` : '••••••'}
           </span>
           {t('tapToShow')}
         </button>
@@ -206,6 +208,23 @@ export function AccessCredentialItem({
           <span className="break-all text-center font-mono text-[10px] text-muted-foreground">
             {c.value}
           </span>
+        </div>
+      ) : keypad.length > 0 ? (
+        <div className="space-y-2 text-center">
+          {keypad.map((k) => (
+            <div key={k.facilityId}>
+              {keypad.length > 1 && (
+                <p className="text-xs text-muted-foreground">{k.facilityName}</p>
+              )}
+              <span className="font-mono text-3xl tracking-[0.15em]">
+                {k.number}#{c.value}#
+              </span>
+              <p className="text-xs text-muted-foreground">
+                {t('keypadNumber', { number: k.number })}
+              </p>
+            </div>
+          ))}
+          <p className="text-xs text-muted-foreground">{t('keypadHint')}</p>
         </div>
       ) : (
         <div className="text-center">

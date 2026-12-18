@@ -9,6 +9,7 @@ import { CryptoService } from '../../../common/crypto/crypto.service';
 import { PrismaService } from '../../database/prisma.service';
 
 import { type DesiredCode, desiredCodes, type PlanOrder, planOrders } from './gateway-plan';
+import { KeypadNumbersService } from './keypad-numbers.service';
 
 import type { GatewayIdentity } from './gateway.guard';
 import type { Prisma } from '@storageos/database';
@@ -27,6 +28,7 @@ export class GatewayOrdersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly crypto: CryptoService,
+    private readonly keypad: KeypadNumbersService,
   ) {}
 
   /** Calcula qué falta en las controladoras del gateway y devuelve lo que tiene que hacer. */
@@ -56,6 +58,8 @@ export class GatewayOrdersService {
           ],
         },
       });
+      // Cada PIN va con su número de usuario de este local.
+      const numbers = await this.keypad.ensure(tx, gw.tenantId, gw.facilityId, credentials);
       const desired = new Map<string, Map<string, DesiredCode>>();
       for (const c of controllers) {
         const doors = c.doors.flatMap((d) =>
@@ -63,7 +67,7 @@ export class GatewayOrdersService {
             ? []
             : [{ door: d.controllerDoor, facilityId: d.facilityId, unitId: d.unitId }],
         );
-        const codes = desiredCodes(credentials, doors, now);
+        const codes = desiredCodes(credentials, doors, now, numbers);
         desired.set(c.id, codes);
         await this.plan(tx, gw.tenantId, c.id, codes, now);
       }

@@ -749,6 +749,7 @@ model Tenant {
   accessDevices           AccessDevice[]
   gateways Gateway[]
   accessControllers AccessController[]
+  accessKeypadNumbers AccessKeypadNumber[]
   accessOrders AccessOrder[]
   accessLogs              AccessLog[]
   supportTickets          SupportTicket[]
@@ -1670,6 +1671,7 @@ model Facility {
   productSales         ProductSale[]        @relation("ProductSaleFacility")
   accessDevices        AccessDevice[]       @relation("DeviceFacility")
   gateway Gateway?
+  accessKeypadNumbers AccessKeypadNumber[]
   cameraDevices        CameraDevice[]
   userFacilities       UserFacility[]
   cashClosures         CashClosure[]
@@ -5394,6 +5396,7 @@ model AccessCredential {
   logs        AccessLog[]
   orders      AccessOrder[]
   syncEntries AccessCredentialSync[]
+  keypadNumbers AccessKeypadNumber[]
 
   delinquencyPickups DelinquencyPickupRequest[]
   unitCessions       UnitCession[]
@@ -5562,6 +5565,25 @@ model AccessCredentialSync {
   @@unique([credentialId, deviceId])
   @@index([tenantId])
   @@map("access_credential_sync")
+}
+
+/// Número de usuario que se teclea antes del PIN en las puertas con gateway, por local.
+model AccessKeypadNumber {
+  id           String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  credentialId String   @map("credential_id") @db.Uuid
+  facilityId   String   @map("facility_id") @db.Uuid
+  number       Int
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant     Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  credential AccessCredential @relation(fields: [credentialId], references: [id], onDelete: Cascade)
+  facility   Facility         @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@unique([facilityId, number])
+  @@unique([credentialId, facilityId])
+  @@index([tenantId])
+  @@map("access_keypad_numbers")
 }
 
 /// Audit trail de cada intento de acceso (exitoso, denegado, error).

@@ -18,7 +18,6 @@ export type PlanCredential = Pick<
   | 'id'
   | 'status'
   | 'method'
-  | 'hardwareNumber'
   | 'rfidUid'
   | 'secretHash'
   | 'secretEncrypted'
@@ -66,9 +65,15 @@ const RETRY_REJECTED_MS = 60 * 60_000;
 /** Quitar un código, o uno que no se sabe si entró, corre más prisa. */
 const RETRY_SOON_MS = 5 * 60_000;
 
-/** Con qué número está en la controladora. Null: no es de los que ella lee. */
-export function codeRef(c: PlanCredential): string | null {
-  if (c.method === 'pin') return c.secretEncrypted ? String(c.hardwareNumber) : null;
+/**
+ * Con qué número está en la controladora. Null: no es de los que ella lee, o aún no tiene
+ * número en ese local. Un PIN va con su número de usuario del local (`keypad-numbers.ts`).
+ */
+export function codeRef(c: PlanCredential, numbers?: ReadonlyMap<string, number>): string | null {
+  if (c.method === 'pin') {
+    const number = numbers?.get(c.id);
+    return c.secretEncrypted && number !== undefined ? String(number) : null;
+  }
   if (c.method === 'rfid') return c.rfidUid?.toUpperCase() ?? null;
   return null; // QR y cara: estas controladoras no los leen
 }
@@ -77,6 +82,7 @@ export function desiredCodes(
   credentials: PlanCredential[],
   doors: PlanDoor[],
   now = new Date(),
+  numbers?: ReadonlyMap<string, number>,
 ): Map<string, DesiredCode> {
   const out = new Map<string, DesiredCode>();
   for (const c of credentials) {
@@ -84,7 +90,7 @@ export function desiredCodes(
     if (c.status !== 'active' || (c.expiresAt && c.expiresAt <= now) || isPassSpent(c, now)) {
       continue;
     }
-    const ref = codeRef(c);
+    const ref = codeRef(c, numbers);
     if (!ref) continue;
     const own = doors
       .filter((d) => syncRowShouldExist(c, d))

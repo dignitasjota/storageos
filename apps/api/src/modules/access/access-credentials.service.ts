@@ -25,6 +25,7 @@ import { FilesService } from '../files/files.service';
 
 import { GatewayCodesService } from './gateway/gateway-codes.service';
 import { GatewaySignalService } from './gateway/gateway-signal.service';
+import { type KeypadCredential, KeypadNumbersService } from './gateway/keypad-numbers.service';
 
 import type { RequestMeta } from '../auth/auth.service';
 import type {
@@ -37,6 +38,7 @@ import type {
 } from '@storageos/database';
 import type {
   AccessCredentialDto,
+  AccessKeypadNumberDto,
   AccessCredentialStatusValue,
   AccessCredentialWithSecretDto,
   AccessMethodValue,
@@ -107,6 +109,29 @@ const MAX_CREDENTIALS_PER_PREVIEW = 20;
 function generateRandomPin(): string {
   // 6 digitos: [100000, 999999]
   return randomInt(100000, 1000000).toString();
+}
+
+/** PIN de 4 cifras para teclear tras el número de usuario, sin los demasiado fáciles. */
+function generateKeypadPin(): string {
+  for (;;) {
+    const pin = randomInt(1000, 10000).toString();
+    if (!isTrivialPin(pin)) return pin;
+  }
+}
+
+/** 1111, 1234, 4321…: lo primero que probaría alguien. */
+function isTrivialPin(pin: string): boolean {
+  const d = [...pin].map(Number);
+  const steps = d.slice(1).map((n, i) => n - (d[i] as number));
+  return steps.every((x) => x === 0) || steps.every((x) => x === 1) || steps.every((x) => x === -1);
+}
+
+/**
+ * Lo que se guarda sin cifrar para reconocer un PIN. De uno corto (número + PIN) solo dos
+ * cifras: cuatro serían el PIN entero.
+ */
+function pinPreview(pin: string): string {
+  return pin.length >= 6 ? pin.slice(-4) : pin.slice(-2);
 }
 
 function generateQrToken(): string {
@@ -202,6 +227,7 @@ export class AccessCredentialsService {
     private readonly codes: GatewayCodesService,
     private readonly files: FilesService,
     private readonly admin: PrismaAdminService,
+    private readonly keypad: KeypadNumbersService,
   ) {}
 
   /** Cola por inquilino: los topes (adicionales, visitas) se cuentan de uno en uno. */
@@ -339,7 +365,7 @@ export class AccessCredentialsService {
           where: {
             tenantId,
             method: 'pin' as AccessMethod,
-            secretPreview: pin.slice(-4),
+            secretPreview: pinPreview(pin),
             status: {
               in: ['active', 'suspended', 'pending'] as AccessCredentialStatus[],
             },
@@ -388,6 +414,16 @@ export class AccessCredentialsService {
     tenantId: string,
     providedPin: string | undefined,
   ): Promise<string> {
+    // Puertas con gateway: se teclea el número de usuario y el PIN, que no tiene que ser único.
+    if (await this.keypadMode(tenantId)) {
+      return providedPin ?? generateKeypadPin();
+    }
+    if (providedPin !== undefined && providedPin.length < 6) {
+      throw new BadRequestException({
+        code: 'pin_too_short',
+        message: 'El PIN debe tener entre 6 y 8 dígitos',
+      });
+    }
     if (providedPin !== undefined) {
       if (await this.pinCollides(tenantId, providedPin)) {
         throw new ConflictException({
@@ -412,6 +448,21 @@ export class AccessCredentialsService {
       return pin;
     }
     return generateRandomPin(); // improbable tras 8 intentos; no bloquear el alta
+  }
+
+  /**
+   * ¿Los PIN del negocio se teclean con número de usuario delante? Sí si tiene gateway y
+   * ninguna cerradura que abra con el PIN solo (esas necesitan PIN largo y único).
+   */
+  private async keypadMode(tenantId: string): Promise<boolean> {
+    return this.prisma.withTenant(async (tx) => {
+      const gateways = await tx.gateway.count();
+      if (gateways === 0) return false;
+      const pinOnly = await tx.accessDevice.count({
+        where: { isActive: true, controllerId: null },
+      });
+      return pinOnly === 0;
+    }, tenantId);
   }
 
   /** Igual que `resolveUniquePin` pero para el token de QR (siempre auto-generado). */
@@ -453,17 +504,16 @@ export class AccessCredentialsService {
       }));
     }
     if (Object.keys(customer).length > 0) where.customer = customer;
-    const rows = await this.prisma.withTenant(
-      (tx) =>
-        tx.accessCredential.findMany({
-          where,
-          include: CUSTOMER_SELECT,
-          orderBy: [{ status: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }],
-          ...pageArgs(filters.page),
-        }),
-      tenantId,
-    );
-    return rows.map((r) => this.toDto(r));
+    return this.prisma.withTenant(async (tx) => {
+      const rows = await tx.accessCredential.findMany({
+        where,
+        include: CUSTOMER_SELECT,
+        orderBy: [{ status: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }],
+        ...pageArgs(filters.page),
+      });
+      const keypad = await this.keypad.forCredentials(tx, tenantId, rows);
+      return rows.map((r) => ({ ...this.toDto(r), keypad: keypad.get(r.id) ?? [] }));
+    }, tenantId);
   }
 
   /** Pases nocturnos del tenant (credenciales `metadata.source='night_pass'`) + ingresos. */
@@ -538,7 +588,20 @@ export class AccessCredentialsService {
     id: string,
     facilityScope?: string[] | null,
   ): Promise<AccessCredentialDto> {
-    return this.toDto(await this.findOrThrow(tenantId, id, facilityScope));
+    const row = await this.findOrThrow(tenantId, id, facilityScope);
+    return { ...this.toDto(row), keypad: await this.keypadOf(tenantId, row) };
+  }
+
+  /** Número que se teclea delante del PIN en cada local con gateway al que llega. */
+  async keypadOf(
+    tenantId: string,
+    row: KeypadCredential & { allowedFacilityIds: string[] },
+  ): Promise<AccessKeypadNumberDto[]> {
+    if (row.method !== 'pin') return [];
+    return this.prisma.withTenant(
+      async (tx) => (await this.keypad.forCredentials(tx, tenantId, [row])).get(row.id) ?? [],
+      tenantId,
+    );
   }
 
   async create(args: {
@@ -572,7 +635,7 @@ export class AccessCredentialsService {
     if (input.method === 'pin') {
       const pin = await this.resolveUniquePin(args.tenantId, input.pin);
       secretHash = await argonHash(pin);
-      secretPreview = pin.slice(-4);
+      secretPreview = pinPreview(pin);
       secretEncrypted = this.crypto.encryptString(pin, args.tenantId);
       revealedSecret = pin;
     } else if (input.method === 'qr') {
@@ -622,7 +685,11 @@ export class AccessCredentialsService {
     await this.writeAudit('access.credential_created', args, created.id);
     // Patrón B: propaga la credencial a los terminales autónomos del scope (best-effort).
     this.gateways.wake(args.tenantId);
-    return { ...this.toDto(created), revealedSecret };
+    return {
+      ...this.toDto(created),
+      revealedSecret,
+      keypad: await this.keypadOf(args.tenantId, created),
+    };
   }
 
   /**
@@ -762,7 +829,7 @@ export class AccessCredentialsService {
     if (existing.method === ('pin' as AccessMethod)) {
       const pin = await this.resolveUniquePin(args.tenantId, args.input.pin);
       data.secretHash = await argonHash(pin);
-      data.secretPreview = pin.slice(-4);
+      data.secretPreview = pinPreview(pin);
       data.secretEncrypted = this.crypto.encryptString(pin, args.tenantId);
       revealedSecret = pin;
     } else if (existing.method === ('qr' as AccessMethod)) {
@@ -795,7 +862,11 @@ export class AccessCredentialsService {
     );
     await this.writeAudit('access.credential_rotated', args, args.id);
     this.gateways.wake(args.tenantId);
-    return { ...this.toDto(updated), revealedSecret };
+    return {
+      ...this.toDto(updated),
+      revealedSecret,
+      keypad: await this.keypadOf(args.tenantId, updated),
+    };
   }
 
   async suspend(args: {
@@ -1272,7 +1343,7 @@ export class AccessCredentialsService {
             label: args.label?.trim() || 'Cesión',
             bypassCurfew: args.bypassCurfew ?? false,
             secretHash,
-            secretPreview: pin.slice(-4),
+            secretPreview: pinPreview(pin),
             secretEncrypted: this.crypto.encryptString(pin, args.tenantId),
             allowedFacilityIds: [args.facilityId],
             allowedUnitIds: [args.unitId],
@@ -1359,7 +1430,7 @@ export class AccessCredentialsService {
       revealedSecret = pin;
       secret = {
         secretHash: await argonHash(pin),
-        secretPreview: pin.slice(-4),
+        secretPreview: pinPreview(pin),
         secretEncrypted: this.crypto.encryptString(pin, args.tenantId),
       };
     } else {
@@ -1393,7 +1464,11 @@ export class AccessCredentialsService {
     );
     await this.writeAudit('access.credential_created', args, created.id);
     this.gateways.wake(args.tenantId);
-    return { ...this.toDto(created), revealedSecret };
+    return {
+      ...this.toDto(created),
+      revealedSecret,
+      keypad: await this.keypadOf(args.tenantId, created),
+    };
   }
 
   /**
@@ -1559,10 +1634,12 @@ export class AccessCredentialsService {
         ? await this.cutInvoices(tx, customerId, live)
         : [];
       const doors = await this.codes.doorsOf(tx, live);
+      const keypad = await this.keypad.forCredentials(tx, tenantId, live);
       return live.map((r) => {
         const own = doors.get(r.id) ?? [];
         return {
           ...this.portalDto(tenantId, r, debt),
+          keypad: keypad.get(r.id) ?? [],
           activating:
             own.some((d) => d.state === 'waiting' || d.state === 'failed') &&
             !own.some((d) => d.state === 'active' || d.state === 'scheduled'),
@@ -1734,7 +1811,7 @@ export class AccessCredentialsService {
     if (existing.method === ('pin' as AccessMethod)) {
       const pin = await this.resolveUniquePin(tenantId, undefined);
       data.secretHash = await argonHash(pin);
-      data.secretPreview = pin.slice(-4);
+      data.secretPreview = pinPreview(pin);
       data.secretEncrypted = this.crypto.encryptString(pin, tenantId);
     } else {
       const token = await this.resolveUniqueQrToken(tenantId);

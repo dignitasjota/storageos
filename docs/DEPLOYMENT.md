@@ -5531,3 +5531,16 @@ WHERE s.slug = 'addon-facial-access';
 ```
 
 Si algún día hay un lector facial que funcione con el gateway, se vuelve a activar en `/admin/addons`.
+
+## §298. Puertas con gateway: número de usuario + PIN de 4 cifras (2026-12-18)
+
+Migración `20270613100000_access_keypad_numbers` (se aplica sola): tabla `access_keypad_numbers` (RLS). Api, worker y web juntos, y la versión del gateway que desactiva «solo PIN» (repo `trasteros-gateway`, PR #5).
+
+Probado con el equipo real: con solo el PIN la controladora Dahua **no apunta quién entra**, así que no se sabe qué inquilino abrió ni se puede limitar un pase a una entrada. Con número de usuario delante del PIN sí. En las puertas con gateway se teclea ahora `número#PIN#`, por ejemplo `12#4567#`.
+
+- **Número de usuario por local**: el código principal de un inquilino lleva el número de su trastero (1-999; con varios, el más bajo). Lo demás, en series de 4 cifras: **5, 6 y 7** accesos adicionales, **8** visita, **9** pase nocturno (trastero 12 → 5012, 8012, 9012), y **4** correlativo (4001…) para lo que no va ligado a un trastero con número (trasteros con letras o de más de 999, accesos temporales, personal). Un número no se reutiliza hasta que el código anterior ya no vale y se ha quitado de las puertas.
+- **PIN de 4 cifras** en los negocios con gateway y sin cerraduras que abran con el PIN solo (ESP32, Shelly, HTTP, MQTT). Esos siguen con PIN de 6 cifras único.
+- El gateway desactiva al instalarse el modo «solo PIN» y la **coacción** (PIN + 1), y **bloquea** un código tras 5 PIN equivocados en 10 minutos: lo quita de la puerta 15 minutos y llega al negocio el aviso «Código bloqueado».
+- El inquilino ve en el área de clientes, en la página sin conexión y en el correo de acceso lo que tiene que teclear (`12#4567#`). El equipo lo ve en Accesos → Credenciales.
+
+**Antes de desplegar**: ningún negocio tiene todavía un gateway en producción, así que no hay inquilinos que avisar. Si lo hubiera, sus códigos cambian de número en cuanto el gateway pregunte: hay que avisarles de lo que tienen que teclear.

@@ -6,6 +6,16 @@ import type {
   AccessResultValue,
 } from './schemas';
 
+/**
+ * Número de usuario de un PIN en un local con gateway: en esas puertas se teclea el número,
+ * almohadilla, el PIN y almohadilla (`12#4567#`).
+ */
+export interface AccessKeypadNumberDto {
+  facilityId: string;
+  facilityName: string;
+  number: number;
+}
+
 export interface AccessCredentialDto {
   id: string;
   customerId: string | null;
@@ -35,6 +45,8 @@ export interface AccessCredentialDto {
   contractId: string | null;
   metadata: Record<string, unknown>;
   createdAt: string;
+  /** Número que se teclea delante del PIN en cada local con gateway. */
+  keypad?: AccessKeypadNumberDto[];
 }
 
 /**
@@ -166,6 +178,8 @@ export interface PortalAccessCredentialDto {
   validFrom?: string | null;
   /** Aún no ha llegado a ninguna puerta (la controladora no lo ha confirmado). */
   activating?: boolean;
+  /** Número que se teclea delante del PIN en cada local con gateway (`12#4567#`). */
+  keypad?: AccessKeypadNumberDto[];
   /**
    * Acceso suspendido: por un impago (con la factura y lo que falta por pagar)
    * u otro motivo del operador. `value` va a null mientras esté suspendido.

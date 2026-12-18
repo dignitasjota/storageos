@@ -410,7 +410,9 @@
         "retry": "Reintentar",
         "expiresField": "Vale hasta (opcional)",
         "fromField": "Desde las (opcional)",
-        "toField": "Hasta las (opcional)"
+        "toField": "Hasta las (opcional)",
+        "keypadHint": "En el lector de la puerta teclea tu número, #, tu PIN y #.",
+        "keypadNumber": "Tu número: {number}"
       },
       "incidents": {
         "title": "Incidencias",

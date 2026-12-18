@@ -2695,6 +2695,8 @@ export class AdminTenantsService {
           metadata: {},
         },
       });
+      // Los números que se tecleaban delante del PIN ya no sirven para nada.
+      await tx.accessKeypadNumber.deleteMany({ where: { tenantId } });
       await tx.pushSubscription.deleteMany({ where: { tenantId } });
       await tx.telegramChat.deleteMany({ where: { tenantId } });
       // Lo que escribieron los inquilinos o se anotó sobre ellos.
