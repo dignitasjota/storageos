@@ -27,6 +27,7 @@ import { GatewayAgentService } from './gateway/gateway-agent.service';
 import { GatewayCodesService } from './gateway/gateway-codes.service';
 import { GatewayOrdersService } from './gateway/gateway-orders.service';
 import { GatewaySignalService } from './gateway/gateway-signal.service';
+import { KeypadNumbersService } from './gateway/keypad-numbers.service';
 import { GatewayLockProvider } from './providers/gateway-lock.provider';
 import { HttpLockProvider } from './providers/http-lock.provider';
 import { LockProviderRegistry } from './providers/lock-provider.registry';
@@ -67,6 +68,7 @@ import { StubLockProvider } from './providers/stub-lock.provider';
     GatewayOrdersService,
     GatewayAgentService,
     GatewayCodesService,
+    KeypadNumbersService,
     ...(WORKERS_ENABLED_IN_API ? [AccessSweepCron] : []),
   ],
   exports: [
@@ -75,6 +77,7 @@ import { StubLockProvider } from './providers/stub-lock.provider';
     AccessVerifyService,
     GatewayCodesService,
     GatewaySignalService,
+    KeypadNumbersService,
   ],
 })
 export class AccessModule {}

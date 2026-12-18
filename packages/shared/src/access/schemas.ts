@@ -134,7 +134,7 @@ export const CreateCredentialSchema = z
     pin: z
       .string()
       .trim()
-      .regex(/^\d{6,8}$/, 'El PIN debe tener entre 6 y 8 dígitos')
+      .regex(/^\d{4,8}$/, 'El PIN debe tener entre 4 y 8 dígitos')
       .optional(),
     /**
      * Abre todos los locales y cerraduras. Hay que pedirlo: sin esto y sin locales
@@ -179,7 +179,7 @@ export const RotateCredentialSchema = z.object({
   pin: z
     .string()
     .trim()
-    .regex(/^\d{6,8}$/, 'El PIN debe tener entre 6 y 8 dígitos')
+    .regex(/^\d{4,8}$/, 'El PIN debe tener entre 4 y 8 dígitos')
     .optional(),
   rfidUid: z.string().trim().min(4).max(40).optional(),
 });
@@ -256,7 +256,7 @@ export const CreateTemporaryAccessSchema = z
     pin: z
       .string()
       .trim()
-      .regex(/^\d{6,8}$/, 'El PIN debe tener entre 6 y 8 dígitos')
+      .regex(/^\d{4,8}$/, 'El PIN debe tener entre 4 y 8 dígitos')
       .optional(),
     rfidUid: z.string().trim().min(4).max(40).optional(),
     allowedFacilityIds: z.array(z.string().uuid()).min(1, 'Elige al menos un local'),

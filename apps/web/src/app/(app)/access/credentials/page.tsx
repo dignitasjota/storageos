@@ -257,6 +257,9 @@ export default function CredentialsPage() {
       header: 'Código',
       cell: ({ row }) => (
         <span className="font-mono text-xs text-muted-foreground">
+          {row.original.keypad?.length
+            ? `Nº ${row.original.keypad.map((k) => k.number).join(' / ')} · `
+            : ''}
           {row.original.secretPreview ?? '—'}
         </span>
       ),
@@ -1189,6 +1192,19 @@ function RevealedSecretDialog({
           ) : (
             <div className="rounded-md border bg-muted/40 p-3 text-sm">
               Tarjeta guardada: <span className="font-mono">{credential.rfidUid}</span>
+            </div>
+          )}
+          {credential.revealedSecret && credential.keypad && credential.keypad.length > 0 && (
+            <div className="space-y-1 rounded-md border p-3 text-sm">
+              <p>En la puerta se teclea el número, #, el PIN y #:</p>
+              {credential.keypad.map((k) => (
+                <p key={k.facilityId}>
+                  {credential.keypad!.length > 1 && <>{k.facilityName}: </>}
+                  <span className="font-mono text-base font-semibold">
+                    {k.number}#{credential.revealedSecret}#
+                  </span>
+                </p>
+              ))}
             </div>
           )}
           <div className="text-xs text-muted-foreground">

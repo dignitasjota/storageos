@@ -14,11 +14,13 @@ import { PASS_VISIT_MINUTES } from '../../../common/access-pass';
 import { CryptoService } from '../../../common/crypto/crypto.service';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { PrismaService } from '../../database/prisma.service';
+import { AccessAlertsService } from '../access-alerts.service';
 import { AccessVerifyService } from '../access-verify.service';
 
 import { hashEnrolCode } from './gateway-code';
 import { GatewayOrdersService } from './gateway-orders.service';
 import { GatewaySignalService } from './gateway-signal.service';
+import { KeypadNumbersService } from './keypad-numbers.service';
 
 import type { GatewayIdentity } from './gateway.guard';
 import type { AccessMethod, AccessResult, Prisma } from '@storageos/database';
@@ -29,6 +31,11 @@ const NOTIFY_WITHIN_MS = 60 * 60_000;
 const REMOTE_MATCH_MS = 2 * 60_000;
 
 /** Lo que le contesta la nube al programa del gateway. */
+/** Lo que pone el gateway en `reason` cuando quita un código por PIN equivocados seguidos. */
+const LOCKED_OUT = 'locked_out';
+/** Lo que dura ese bloqueo en el gateway. */
+const LOCKED_OUT_MINUTES = 15;
+
 @Injectable()
 export class GatewayAgentService {
   constructor(
@@ -38,6 +45,8 @@ export class GatewayAgentService {
     private readonly orders: GatewayOrdersService,
     private readonly signal: GatewaySignalService,
     private readonly verify: AccessVerifyService,
+    private readonly keypad: KeypadNumbersService,
+    private readonly alerts: AccessAlertsService,
   ) {}
 
   /**
@@ -254,12 +263,17 @@ export class GatewayAgentService {
           .map((e) => ({ ...e, at: new Date(e.at) }))
           .filter((e) => e.at >= controller.createdAt);
         const refs = [...new Set(events.flatMap((e) => (e.ref ? [e.ref.toUpperCase()] : [])))];
-        const numbers = refs.filter((r) => /^\d{1,9}$/.test(r)).map(Number);
+        // Un PIN llega con su número de usuario de este local.
+        const byNumber = await this.keypad.existing(
+          tx,
+          gw.facilityId,
+          refs.filter((r) => /^\d{1,9}$/.test(r)).map(Number),
+        );
         const credentials = refs.length
           ? await tx.accessCredential.findMany({
               where: {
                 OR: [
-                  { method: 'pin', hardwareNumber: { in: numbers } },
+                  { method: 'pin', id: { in: [...byNumber.values()] } },
                   { method: 'rfid', rfidUid: { in: refs, mode: 'insensitive' } },
                 ],
               },
@@ -267,7 +281,6 @@ export class GatewayAgentService {
               select: {
                 id: true,
                 method: true,
-                hardwareNumber: true,
                 rfidUid: true,
                 customerId: true,
                 label: true,
@@ -276,12 +289,16 @@ export class GatewayAgentService {
               },
             })
           : [];
+        const byId = new Map(credentials.map((c) => [c.id, c]));
         const byRef = new Map(
-          credentials.map((c) => [
-            c.method === 'pin' ? String(c.hardwareNumber) : (c.rfidUid ?? '').toUpperCase(),
-            c,
-          ]),
+          credentials.flatMap((c) =>
+            c.method === 'rfid' ? [[(c.rfidUid ?? '').toUpperCase(), c] as const] : [],
+          ),
         );
+        for (const [number, id] of byNumber) {
+          const credential = byId.get(id);
+          if (credential) byRef.set(String(number), credential);
+        }
         const remote = events.filter((e) => e.method === 'remote');
         const opened = remote.length
           ? await tx.accessOrder.findMany({
@@ -334,7 +351,6 @@ export class GatewayAgentService {
           skipDuplicates: true,
           select: { credentialId: true, deviceId: true, occurredAt: true, result: true },
         });
-        const byId = new Map(credentials.map((c) => [c.id, c]));
         const uses = created
           .filter((l) => l.result === 'allowed' && l.credentialId)
           .sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
@@ -366,8 +382,15 @@ export class GatewayAgentService {
           data: { eventCursor: input.cursor },
         });
         const names = new Map(controller.doors.map((d) => [d.id, d.name]));
+        // El gateway quita un código tras varios PIN equivocados seguidos y lo avisa así.
+        const locked = events.flatMap((e) => {
+          const credential =
+            e.reason === LOCKED_OUT && e.ref ? byRef.get(e.ref.toUpperCase()) : undefined;
+          return credential ? [{ credential, door: doorOf.get(e.door)?.name ?? 'la puerta' }] : [];
+        });
         return {
           imported: created.length,
+          locked,
           notify: uses.flatMap((l) => {
             const credential = byId.get(l.credentialId as string);
             const recent = Date.now() - l.occurredAt.getTime() < NOTIFY_WITHIN_MS;
@@ -382,6 +405,18 @@ export class GatewayAgentService {
     );
     for (const n of used.notify) {
       await this.verify.notifyCodeUse(gw.tenantId, n.credential, n.door);
+    }
+    for (const l of used.locked) {
+      await this.alerts.notify(gw.tenantId, 'repeatedFailures', l.credential.id, {
+        type: 'access.code_locked',
+        title: `Código bloqueado: ${l.door}`,
+        body:
+          `Varios PIN equivocados seguidos con el número de ${l.credential.label ?? 'un código'}. ` +
+          `Se ha quitado de la puerta ${LOCKED_OUT_MINUTES} minutos y vuelve solo. ` +
+          'Revisa el registro y las cámaras.',
+        link: '/access/logs',
+        facilityId: gw.facilityId,
+      });
     }
     return { imported: used.imported };
   }

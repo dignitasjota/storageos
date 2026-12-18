@@ -182,7 +182,8 @@ describe('Gateway de accesos (e2e)', () => {
       controllerId: s.controllerId,
       code: { pin: credential.pin, doors: [1], validUntil: null, windows: [], usesLeft: null },
     });
-    expect(put!.code.ref).toMatch(/^1\d{6}$/);
+    // Sin trastero de número limpio, la serie 4.
+    expect(put!.code.ref).toMatch(/^4\d{3}$/);
     // Hasta que no confirme que la tiene, se le vuelve a mandar la misma.
     expect((await gateway.orders()).map((o) => o.id)).toEqual([put!.id]);
     expect((await s.syncRows())[0]).toMatchObject({ lastError: expect.any(String) });
@@ -581,6 +582,65 @@ describe('Gateway de accesos (e2e)', () => {
     await gateway.report(await gateway.orders(), 'applied');
     const gone = await http().delete(url).set(superadmin).expect(200);
     expect((gone.body as AdminGatewayDto).controllers[0]!.doors).toEqual([]);
+  });
+
+  it('número + PIN: el trastero da el número, las series el resto y un bloqueo avisa', async () => {
+    const s = await setup('gw-numero');
+    const { gateway } = s;
+    await db.unit.update({ where: { id: s.unitId }, data: { code: '12' } });
+    const main = await s.newPin();
+    // Con gateway y sin cerraduras de solo PIN: 4 cifras, que se teclean tras el número.
+    expect(main.pin).toMatch(/^\d{4}$/);
+    const extra = await s.newPin({ metadata: { source: 'portal_self_service' } });
+    const night = await s.newPin({ metadata: { source: 'night_pass' } });
+    const puts = (await gateway.orders()) as Put[];
+    const refOf = (pin: string) => puts.find((p) => p.code.pin === pin)?.code.ref;
+    expect(refOf(main.pin)).toBe('12');
+    expect(refOf(extra.pin)).toBe('5012');
+    expect(refOf(night.pin)).toBe('9012');
+
+    // El panel y el área de clientes dicen qué teclear.
+    const detail = await http().get(`/access/credentials/${main.id}`).set(s.auth).expect(200);
+    expect(detail.body.keypad).toEqual([
+      expect.objectContaining({ facilityId: s.facilityId, number: 12 }),
+    ]);
+
+    // Otro acceso adicional va a la siguiente casilla; uno de más, a la serie 4.
+    const second = await s.newPin({ metadata: { source: 'portal_self_service' } });
+    const third = await s.newPin({ metadata: { source: 'portal_self_service' } });
+    const fourth = await s.newPin({ metadata: { source: 'portal_self_service' } });
+    const more = (await gateway.orders()) as Put[];
+    const ref2 = (pin: string) => more.find((p) => p.code.pin === pin)?.code.ref;
+    expect([ref2(second.pin), ref2(third.pin), ref2(fourth.pin)]).toEqual(['6012', '7012', '4001']);
+
+    // Un acceso sube con su número y se casa con su inquilino.
+    await gateway.report([...puts, ...more], 'applied');
+    const at = new Date().toISOString();
+    await gateway
+      .post('events', {
+        controllerId: s.controllerId,
+        cursor: '2',
+        events: [
+          { id: '1', at, ref: '12', door: 1, allowed: true, method: 'pin' },
+          { id: '2', at, ref: '12', door: 1, allowed: false, method: 'pin', reason: 'locked_out' },
+        ],
+      })
+      .expect(200);
+    const logs = await db.accessLog.findMany({ where: { tenantId: s.tenantId } });
+    expect(logs.filter((l) => l.credentialId === main.id)).toHaveLength(2);
+    const notice = await db.notification.findFirst({
+      where: { tenantId: s.tenantId, type: 'access.code_locked' },
+    });
+    expect(notice?.title).toContain('Puerta 1');
+
+    // Revocado y quitado de la puerta, su número queda libre.
+    await http().post(`/access/credentials/${main.id}/revoke`).set(s.auth).send({}).expect(200);
+    const [remove] = await gateway.orders();
+    expect(remove).toMatchObject({ kind: 'remove', ref: '12' });
+    await gateway.report([remove!], 'applied');
+    const again = await s.newPin();
+    const [put] = (await gateway.orders()) as Put[];
+    expect(put).toMatchObject({ kind: 'put', code: { pin: again.pin, ref: '12' } });
   });
 
   it('aislamiento: un gateway no ve ni toca lo de otro', async () => {

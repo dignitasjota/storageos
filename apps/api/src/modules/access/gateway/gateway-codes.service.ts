@@ -17,6 +17,7 @@ import {
   type PlanCredential,
 } from './gateway-plan';
 import { GatewaySignalService } from './gateway-signal.service';
+import { type KeypadCredential, KeypadNumbersService } from './keypad-numbers.service';
 
 import type { Prisma } from '@storageos/database';
 
@@ -48,6 +49,7 @@ export class GatewayCodesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly signal: GatewaySignalService,
+    private readonly keypad: KeypadNumbersService,
   ) {}
 
   private online(lastSeenAt: Date | null): boolean {
@@ -88,6 +90,7 @@ export class GatewayCodesService {
     }[],
     credentials: PlanCredential[],
     orders: LastOrder[],
+    numbers: Map<string, Map<string, number>>,
   ): number {
     return countPending(
       desiredCodes(
@@ -95,6 +98,8 @@ export class GatewayCodesService {
         doors.flatMap((d) =>
           d.isActive && d.controllerDoor !== null ? [{ ...d, door: d.controllerDoor }] : [],
         ),
+        undefined,
+        numbers.get(doors[0]?.facilityId ?? ''),
       ),
       orders.filter((o) => o.controllerId === controllerId),
     );
@@ -116,11 +121,16 @@ export class GatewayCodesService {
         controllers.map((c) => c.id),
       );
       const credentials = controllers.length > 0 ? await this.liveCredentials(tx) : [];
+      const numbers = await this.keypad.ensureMany(
+        tx,
+        controllers.flatMap((c) => c.doors.map((d) => d.facilityId)),
+        credentials,
+      );
       return new Map(
         controllers.map((c) => [
           c.id,
           {
-            pending: this.pendingIn(c.id, c.doors, credentials, orders),
+            pending: this.pendingIn(c.id, c.doors, credentials, orders, numbers),
             failed: orders.filter((o) => o.controllerId === c.id && BAD.has(o.status)).length,
           },
         ]),
@@ -161,6 +171,11 @@ export class GatewayCodesService {
         gateways.flatMap((g) => g.controllers.map((c) => c.id)),
       );
       const credentials = await this.liveCredentials(tx);
+      const numbers = await this.keypad.ensureMany(
+        tx,
+        gateways.map((g) => g.facilityId),
+        credentials,
+      );
       const bad = orders.filter((o) => BAD.has(o.status));
       const holders = new Map(
         (
@@ -187,7 +202,7 @@ export class GatewayCodesService {
               isOnline: online && c.isOnline,
               lastError: c.lastError,
               doors: c.doors.filter((d) => d.isActive).map((d) => d.name),
-              codesPending: this.pendingIn(c.id, c.doors, credentials, orders),
+              codesPending: this.pendingIn(c.id, c.doors, credentials, orders, numbers),
               codesFailed: own.length,
               issues: own.slice(0, MAX_ISSUES).map((o) => ({
                 credentialId: o.credentialId,
@@ -309,7 +324,7 @@ export class GatewayCodesService {
    */
   async doorsOf(
     tx: Prisma.TransactionClient,
-    credentials: PlanCredential[],
+    credentials: (PlanCredential & KeypadCredential)[],
     facilityScope: string[] | null = null,
     now = new Date(),
   ): Promise<Map<string, AccessCodeDoorDto[]>> {
@@ -325,7 +340,9 @@ export class GatewayCodesService {
       select: {
         id: true,
         isOnline: true,
-        gateway: { select: { lastSeenAt: true, facility: { select: { name: true } } } },
+        gateway: {
+          select: { facilityId: true, lastSeenAt: true, facility: { select: { name: true } } },
+        },
         doors: {
           where: { isActive: true, controllerDoor: { not: null } },
           orderBy: { controllerDoor: 'asc' },
@@ -335,10 +352,17 @@ export class GatewayCodesService {
       orderBy: { createdAt: 'asc' },
     });
     if (controllers.length === 0) return out;
+    const numbers = await this.keypad.ensureMany(
+      tx,
+      controllers.map((c) => c.gateway.facilityId),
+      credentials,
+    );
     const orders = await this.lastOrders(
       tx,
       controllers.map((c) => c.id),
-      credentials.flatMap((c) => codeRef(c) ?? []),
+      credentials.flatMap((c) =>
+        controllers.flatMap((ctl) => codeRef(c, numbers.get(ctl.gateway.facilityId)) ?? []),
+      ),
     );
     const synced = await tx.accessCredentialSync.findMany({
       where: { credentialId: { in: credentials.map((c) => c.id) }, hardwareRef: { not: '' } },
@@ -346,11 +370,12 @@ export class GatewayCodesService {
     });
 
     for (const credential of credentials) {
-      const ref = codeRef(credential);
       const list: AccessCodeDoorDto[] = [];
       for (const controller of controllers) {
+        const local = numbers.get(controller.gateway.facilityId);
+        const ref = codeRef(credential, local);
         const doors = controller.doors.map((d) => ({ ...d, door: d.controllerDoor as number }));
-        const desired = ref ? desiredCodes([credential], doors, now).get(ref) : undefined;
+        const desired = ref ? desiredCodes([credential], doors, now, local).get(ref) : undefined;
         const order = orders.find((o) => o.controllerId === controller.id && o.ref === ref);
         const reason = !this.online(controller.gateway.lastSeenAt)
           ? ('gateway_offline' as const)

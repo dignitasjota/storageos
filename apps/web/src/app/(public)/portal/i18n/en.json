@@ -410,7 +410,9 @@
         "retry": "Try again",
         "expiresField": "Valid until (optional)",
         "fromField": "From (optional)",
-        "toField": "Until (optional)"
+        "toField": "Until (optional)",
+        "keypadHint": "On the door keypad, type your number, #, your PIN and #.",
+        "keypadNumber": "Your number: {number}"
       },
       "incidents": {
         "title": "Issues",

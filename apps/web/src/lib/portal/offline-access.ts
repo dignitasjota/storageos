@@ -40,7 +40,9 @@ export function saveOfflineAccess(
       .map((c) => ({
         label: c.label,
         method: c.method as 'pin' | 'qr',
-        value: c.value!,
+        // En las puertas con gateway se teclea el número de usuario delante del PIN.
+        value:
+          c.method === 'pin' && c.keypad?.[0] ? `${c.keypad[0].number}#${c.value!}#` : c.value!,
         qrSvg:
           c.method === 'qr'
             ? renderToStaticMarkup(

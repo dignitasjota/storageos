@@ -37,6 +37,12 @@ export type AccessCutOutcome =
  *     del customer (entry point lo invoca DunningService).
  *   - `invoice.paid` -> reanudar credenciales suspendidas por dunning.
  */
+/** Lo que se teclea: el PIN o, en las puertas con gateway, `número#PIN#`. */
+function typedCode(pin: string, keypad: { number: number }[] | undefined): string {
+  const first = keypad?.[0];
+  return first ? `${first.number}#${pin}#` : pin;
+}
+
 @Injectable()
 export class AccessIntegrationsService {
   private readonly logger = new Logger(AccessIntegrationsService.name);
@@ -114,7 +120,8 @@ export class AccessIntegrationsService {
       templateCode: 'access_credential_issued_email',
       variables: {
         customer: args.scope.customer ?? {},
-        credential: { secret: created.revealedSecret },
+        // En las puertas con gateway se teclea el número de usuario delante del PIN.
+        credential: { secret: typedCode(created.revealedSecret, created.keypad) },
         // Los eventos no siempre traen trastero/local/tenant (el del primer
         // pago no los trae): se completan con el contrato vivo y el tenant.
         unit: args.scope.unit?.code ? args.scope.unit : { code: unitCode ?? '' },
@@ -503,7 +510,16 @@ export class AccessIntegrationsService {
             maxUses: null,
           },
           orderBy: { createdAt: 'desc' },
-          select: { secretEncrypted: true },
+          select: {
+            id: true,
+            method: true,
+            customerId: true,
+            metadata: true,
+            allowedUnitIds: true,
+            allowedFacilityIds: true,
+            createdAt: true,
+            secretEncrypted: true,
+          },
         }),
       ]);
       return { customer, credential };
@@ -533,7 +549,10 @@ export class AccessIntegrationsService {
       variables: {
         customer: data.customer,
         credential: {
-          secret: this.crypto.decryptString(data.credential.secretEncrypted, tenantId),
+          secret: typedCode(
+            this.crypto.decryptString(data.credential.secretEncrypted, tenantId),
+            await this.credentials.keypadOf(tenantId, data.credential),
+          ),
         },
         unit: { code: unitCode ?? '' },
         facility: { name: facilityName ?? '' },

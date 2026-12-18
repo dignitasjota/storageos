@@ -28,6 +28,7 @@ const TREATED_ON_ANONYMIZE = [
   'access_controllers',
   'access_credentials',
   'access_devices',
+  'access_keypad_numbers',
   'access_logs',
   'access_orders',
   'ai_conversations',

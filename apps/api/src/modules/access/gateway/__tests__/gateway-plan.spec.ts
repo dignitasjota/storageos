@@ -14,7 +14,6 @@ function credential(over: Partial<PlanCredential> = {}): PlanCredential {
     id: 'c1',
     status: 'active',
     method: 'pin',
-    hardwareNumber: 1000001,
     rfidUid: null,
     secretHash: 'h1',
     secretEncrypted: 'e1',
@@ -37,7 +36,7 @@ const DOORS = [
   { door: 3, facilityId: F, unitId: 'u2' },
 ];
 const desired = (over: Partial<PlanCredential> = {}, doors = DOORS) =>
-  desiredCodes([credential(over)], doors, NOW);
+  desiredCodes([credential(over)], doors, NOW, new Map([['c1', 1000001]]));
 
 function order(over: Partial<PlanOrder> = {}): Map<string, PlanOrder> {
   const o = {
