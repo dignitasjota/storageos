@@ -2,12 +2,12 @@
 # deploy/wg-hub/Dockerfile - Concentrador WireGuard del mantenimiento de gateways.
 #
 # Contexto de compilación: la raíz del repositorio (como las demás imágenes).
-# Necesita NET_ADMIN, /dev/net/tun (por si el núcleo no tiene el módulo y tira de
-# wireguard-go) y net.ipv4.ip_forward=1: lo pone docker-compose.portainer.yml.
+# Necesita NET_ADMIN y net.ipv4.ip_forward=1 (lo pone docker-compose.portainer.yml)
+# y el módulo WireGuard cargado en el servidor (`modprobe wireguard`).
 # =============================================================================
 FROM alpine:3.20
 
-RUN apk add --no-cache nodejs iproute2 iptables wireguard-tools wireguard-go
+RUN apk add --no-cache nodejs iproute2 iptables wireguard-tools
 
 WORKDIR /app
 COPY deploy/wg-hub/rules.mjs deploy/wg-hub/server.mjs ./

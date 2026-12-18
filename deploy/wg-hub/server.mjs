@@ -7,12 +7,15 @@
 // - Cortafuegos: lo que entra por el túnel no llega al contenedor ni sale a ninguna red; solo
 //   pasa el técnico de cada sesión al puerto 22 del gateway de esa sesión.
 //
-// Sin dependencias: Node, `ip`, `wg`, `iptables-restore` y, si el núcleo no tiene el módulo
-// de WireGuard, `wireguard-go`.
+// Sin dependencias: Node, `ip`, `wg` e `iptables-restore`. Necesita el módulo WireGuard
+// cargado en el servidor (`modprobe wireguard`).
 
-import { execFile, spawn } from 'node:child_process';
-import { timingSafeEqual } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import {
   buildRestore,
@@ -54,6 +57,8 @@ function run(cmd, args, input) {
       if (err) reject(new Error(`${cmd} ${args[0] ?? ''}: ${stderr.trim() || err.message}`));
       else resolve(stdout);
     });
+    // Si el programa sale sin leer, que no tumbe el proceso: ya lo dice su error.
+    child.stdin.on('error', () => {});
     if (input !== undefined) child.stdin.end(input);
   });
 }
@@ -71,25 +76,23 @@ async function ensureInterface() {
   if (!(await interfaceExists())) {
     try {
       await run('ip', ['link', 'add', INTERFACE, 'type', 'wireguard']);
-      log('wg0 con el módulo del núcleo');
     } catch (err) {
-      log(`sin módulo del núcleo (${err.message}); con wireguard-go`);
-      const child = spawn('wireguard-go', ['-f', INTERFACE], { stdio: 'inherit' });
-      child.on('exit', (code) => {
-        console.error(`wireguard-go ha terminado (${code})`);
-        process.exit(1);
-      });
-      for (let i = 0; i < 50 && !(await interfaceExists()); i++) {
-        await new Promise((r) => setTimeout(r, 100));
-      }
+      console.error(
+        `No se pudo crear ${INTERFACE} (${err.message}). Carga el módulo en el servidor: ` +
+          '`sudo modprobe wireguard` (ver docs/DEPLOYMENT.md §302).',
+      );
+      process.exit(1);
     }
   }
-  // La clave entra por la entrada estándar: ni en los argumentos ni en disco.
-  await run(
-    'wg',
-    ['set', INTERFACE, 'listen-port', String(LISTEN_PORT), 'private-key', '/dev/stdin'],
-    `${PRIVATE_KEY}\n`,
-  );
+  // La clave va en un fichero 0600 que se borra en el acto, nunca en los argumentos. (Node
+  // pasa la entrada estándar como socket y `wg` no puede abrir `/dev/stdin` sobre él.)
+  const keyFile = join(tmpdir(), `wg-hub-${randomBytes(8).toString('hex')}`);
+  writeFileSync(keyFile, `${PRIVATE_KEY}\n`, { mode: 0o600 });
+  try {
+    await run('wg', ['set', INTERFACE, 'listen-port', String(LISTEN_PORT), 'private-key', keyFile]);
+  } finally {
+    rmSync(keyFile, { force: true });
+  }
   await run('ip', ['address', 'replace', HUB_CIDR, 'dev', INTERFACE]);
   await run('ip', ['link', 'set', INTERFACE, 'up']);
 }

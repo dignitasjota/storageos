@@ -5589,7 +5589,7 @@ El concentrador (`wg-hub`) solo deja pasar al técnico de cada sesión al puerto
 **Para activarlo (una vez):**
 
 1. Crea la clave del concentrador: `docker run --rm alpine sh -c 'apk add -q wireguard-tools && wg genkey'` (o `wg genkey` donde tengas las herramientas). Guárdala también en el gestor de contraseñas.
-2. En el servidor, carga el módulo de WireGuard para que arranque con él: `sudo modprobe wireguard` y `echo wireguard | sudo tee /etc/modules-load.d/wireguard.conf`. Sin él el contenedor usa `wireguard-go`, que también vale pero es más lento.
+2. En el servidor, carga el módulo de WireGuard y déjalo para cada arranque: `sudo modprobe wireguard` y `echo wireguard | sudo tee /etc/modules-load.d/wireguard.conf`. Sin él el contenedor `wg-hub` no arranca (lo dice en su registro). Ubuntu lo trae desde el núcleo 5.6.
 3. Abre el puerto **UDP 51820** en el cortafuegos del VPS (y en el del proveedor, si tiene). No pasa por Nginx Proxy Manager.
 4. Un registro DNS para la dirección del túnel, p. ej. `vpn.trasteros.pro` → IP del VPS (sin proxy de Cloudflare: es UDP).
 5. En Portainer, variables del stack:
