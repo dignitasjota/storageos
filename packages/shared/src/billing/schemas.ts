@@ -460,6 +460,12 @@ export type UpdateInvoiceInput = z.infer<typeof UpdateInvoiceSchema>;
 
 export const CancelInvoiceSchema = z.object({
   reason: optionalText(500),
+  /**
+   * Solo al anular un justificante de fianza: el contrato se queda además sin
+   * fianza (el inquilino no la va a pagar). Si no, la fianza sigue pendiente
+   * y se puede cobrar en el local.
+   */
+  waiveDeposit: z.boolean().optional(),
 });
 export type CancelInvoiceInput = z.infer<typeof CancelInvoiceSchema>;
 

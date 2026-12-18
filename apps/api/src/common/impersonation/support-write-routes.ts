@@ -352,7 +352,7 @@ export const SUPPORT_WRITE_ROUTES: Record<
     allow: ['broadcast', 'createCanned', 'deleteCanned', 'updateCanned', 'updateSettings'],
   },
   CustomersController: {
-    allow: ['clearEmailBlock', 'create', 'delete', 'setKyc', 'setMarketing', 'update'],
+    allow: ['clearEmailBlock', 'create', 'delete', 'setBillTo', 'setKyc', 'setMarketing', 'update'],
   },
   DailyOpsController: {
     allow: ['incidentExpense', 'incidentTask', 'reminderTask', 'reply', 'taskExpense'],

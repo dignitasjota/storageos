@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
-import { NON_CASH_PAYMENT_METHODS } from '@storageos/shared';
+import { billToParty, NON_CASH_PAYMENT_METHODS } from '@storageos/shared';
 
 import {
   DOMAIN_EVENTS,
@@ -305,7 +305,11 @@ export class HoldedSyncService {
       let sent = false;
       try {
         const contactId = invoice.customer
-          ? await this.contactFor(client, invoice.customer)
+          ? await this.contactFor(client, {
+              // Con «Facturar a otros datos», el contacto de Holded es ese.
+              ...billToParty(invoice.customer),
+              email: invoice.customer.email,
+            })
           : await this.genericContact(client);
         const lines = await this.buildLines(client, invoice.items, isCreditNote);
         sent = true;
@@ -683,7 +687,11 @@ export class HoldedSyncService {
     let sent = false;
     try {
       const contactId = invoice.customer
-        ? await this.contactFor(client, invoice.customer)
+        ? await this.contactFor(client, {
+            // Con «Facturar a otros datos», el contacto de Holded es ese.
+            ...billToParty(invoice.customer),
+            email: invoice.customer.email,
+          })
         : await this.genericContact(client);
 
       const lines = await this.buildLines(client, invoice.items, isCreditNote);

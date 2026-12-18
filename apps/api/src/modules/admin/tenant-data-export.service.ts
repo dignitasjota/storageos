@@ -223,6 +223,13 @@ export class TenantDataExportService {
       { header: 'Ciudad', value: (c) => c.city },
       { header: 'Código postal', value: (c) => c.postalCode },
       { header: 'País', value: (c) => c.country },
+      { header: 'Facturar a', value: (c) => c.billToName },
+      { header: 'NIF de facturación', value: (c) => c.billToTaxId },
+      {
+        header: 'Dirección de facturación',
+        value: (c) =>
+          [c.billToAddress, c.billToPostalCode, c.billToCity].filter(Boolean).join(', ') || null,
+      },
       { header: 'Sin fianza', value: (c) => c.depositExempt },
       { header: 'Baja de comunicaciones comerciales', value: (c) => c.marketingOptOutAt },
       { header: 'Borrado', value: (c) => c.deletedAt },

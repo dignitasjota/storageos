@@ -8,6 +8,7 @@ import {
   Param,
   ParseUUIDPipe,
   Patch,
+  Put,
   Post,
   Query,
   Req,
@@ -17,6 +18,7 @@ import {
   CreateCustomerSchema,
   type CustomerDto,
   type CustomerEmailStatusDto,
+  SetCustomerBillToSchema,
   SetKycVerifiedSchema,
   SetMarketingPreferenceSchema,
   UpdateCustomerSchema,
@@ -40,6 +42,7 @@ import type { Request } from 'express';
 
 class CreateCustomerDto extends createZodDto(CreateCustomerSchema) {}
 class UpdateCustomerDto extends createZodDto(UpdateCustomerSchema) {}
+class SetCustomerBillToDto extends createZodDto(SetCustomerBillToSchema) {}
 class SetKycVerifiedDto extends createZodDto(SetKycVerifiedSchema) {}
 class SetMarketingPreferenceDto extends createZodDto(SetMarketingPreferenceSchema) {}
 
@@ -142,6 +145,23 @@ export class CustomersController {
     @Req() req: Request,
   ): Promise<CustomerDto> {
     return this.customers.update({
+      tenantId: user.tenantId,
+      userId: user.sub,
+      customerId: id,
+      input,
+      meta: extractMeta(req),
+    });
+  }
+
+  @RequirePermission('customers:write')
+  @Put(':id/bill-to')
+  async setBillTo(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: SetCustomerBillToDto,
+    @Req() req: Request,
+  ): Promise<CustomerDto> {
+    return this.customers.setBillTo({
       tenantId: user.tenantId,
       userId: user.sub,
       customerId: id,

@@ -6,6 +6,7 @@ import { liveRefetchInterval } from '../realtime/store';
 
 import type {
   CustomerDuplicateDto,
+  SetCustomerBillToInput,
   BulkSignatureResultDto,
   ContractAccountDto,
   ContractMoveOutDto,
@@ -113,6 +114,18 @@ export function useUpdateCustomer() {
   return useMutation({
     mutationFn: (args: { id: string; input: UpdateCustomerInput }) =>
       apiFetch<CustomerDto>(`/customers/${args.id}`, { method: 'PATCH', json: args.input }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['customers'] });
+    },
+  });
+}
+
+/** «Facturar a otros datos»; `billTo: null` vuelve a los de contacto. */
+export function useSetCustomerBillTo() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { id: string; input: SetCustomerBillToInput }) =>
+      apiFetch<CustomerDto>(`/customers/${args.id}/bill-to`, { method: 'PUT', json: args.input }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['customers'] });
     },
