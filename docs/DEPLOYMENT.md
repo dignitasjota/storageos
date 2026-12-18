@@ -5545,6 +5545,10 @@ Probado con el equipo real: con solo el PIN la controladora Dahua **no apunta qu
 
 **Antes de desplegar**: ningún negocio tiene todavía un gateway en producción, así que no hay inquilinos que avisar. Si lo hubiera, sus códigos cambian de número en cuanto el gateway pregunte: hay que avisarles de lo que tienen que teclear.
 
+## §299. Anular la fianza de un inquilino «sin fianza» (2026-12-18)
+
+Sin migración. Al anular el justificante de fianza (`FZ-…`) de un contrato vivo, la ventana de confirmación ofrece **«Quitar también la fianza del contrato»**, marcada de serie si el inquilino está marcado «Sin fianza». Con ella, el contrato pasa a fianza 0 y queda anotado en su historial («Sin fianza»). Antes, la fianza de un contrato firmado no se podía quitar y la ficha seguía diciendo «pendiente de cobro» con el botón de cobrarla en el local.
+
 ## §300. Datos de facturación propios del inquilino (2026-12-18)
 
 Migración `20270614100000_customer_bill_to` (se aplica sola): columnas `bill_to_*` en `customers`.

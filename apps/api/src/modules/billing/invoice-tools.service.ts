@@ -539,6 +539,7 @@ export class InvoiceToolsService {
         accessRestored: false,
         creditNoteTotal: null,
         blockedReason: null,
+        deposit: null,
       } satisfies Partial<InvoiceCancelPreviewDto>;
       const blocked = (reason: string): InvoiceCancelPreviewDto => ({
         ...base,
@@ -556,7 +557,32 @@ export class InvoiceToolsService {
         if (await hasPaymentInFlight(tx, invoiceId)) {
           return blocked('Tiene un cobro en curso o está en una remesa SEPA sin confirmar.');
         }
-        return { ...base, action: 'cancel_receipt' as const };
+        const contract = dto.contractId
+          ? await tx.contract.findFirst({
+              where: {
+                id: dto.contractId,
+                deletedAt: null,
+                status: { in: ['draft', 'active', 'ending'] },
+              },
+              select: {
+                contractNumber: true,
+                depositAmount: true,
+                customer: { select: { depositExempt: true } },
+              },
+            })
+          : null;
+        return {
+          ...base,
+          action: 'cancel_receipt' as const,
+          deposit:
+            contract && Number(contract.depositAmount) > 0
+              ? {
+                  contractNumber: contract.contractNumber,
+                  amount: Number(contract.depositAmount),
+                  customerExempt: contract.customer.depositExempt,
+                }
+              : null,
+        };
       }
       // Saldo del sistema anterior: «Anular saldo» (sin rectificativa: no es una factura).
       if (dto.kind === 'legacy_balance') {

@@ -182,8 +182,11 @@ function cancelEffects(p: InvoiceCancelPreviewDto): string[] {
     out.push(
       'Un justificante de fianza no es una factura: se anula sin rectificativa y no cuenta en ningún libro.',
     );
+    if (!p.deposit) return out;
     out.push(
-      'Si el contrato sigue adelante, su fianza queda pendiente: puedes cobrarla en el local desde la ficha del contrato.',
+      p.deposit.customerExempt
+        ? `El inquilino está marcado «Sin fianza»: lo normal es quitar también la fianza del contrato ${p.deposit.contractNumber}.`
+        : `Si no quitas la fianza del contrato ${p.deposit.contractNumber}, sigue pendiente y puedes cobrarla en el local desde su ficha.`,
     );
     return out;
   }
@@ -614,14 +617,33 @@ export default function InvoiceDetailPage() {
               placeholder: receipt ? 'No pagó la reserva' : 'Se facturó por error',
             },
           }),
+      ...(receipt && preview.deposit
+        ? {
+            checkbox: {
+              label: `Quitar también la fianza del contrato (${formatEur(preview.deposit.amount)})`,
+              hint: 'El inquilino no la pagará. Queda anotado en el historial del contrato.',
+              defaultChecked: preview.deposit.customerExempt,
+            },
+          }
+        : {}),
     });
     if (!confirmed) return;
     const reason =
       confirmed.value ||
       (receipt ? 'Fianza sin cobrar' : isDraft ? 'Borrador descartado' : 'Anulación manual');
     await safe(
-      () => cancel.mutateAsync({ id: i.id, body: { reason } }),
-      receipt ? 'Justificante anulado.' : isDraft ? 'Borrador cancelado.' : 'Factura anulada.',
+      () =>
+        cancel.mutateAsync({
+          id: i.id,
+          body: { reason, ...(receipt && confirmed.checked ? { waiveDeposit: true } : {}) },
+        }),
+      receipt
+        ? confirmed.checked
+          ? 'Justificante anulado y contrato sin fianza.'
+          : 'Justificante anulado.'
+        : isDraft
+          ? 'Borrador cancelado.'
+          : 'Factura anulada.',
     );
   }
 

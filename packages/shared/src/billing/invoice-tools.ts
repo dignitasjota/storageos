@@ -213,6 +213,11 @@ export interface InvoiceCancelPreviewDto {
   accessRestored: boolean;
   /** Es la cuota de un periodo: no se vuelve a generar sola. */
   periodic: boolean;
+  /**
+   * Justificante de fianza de un contrato vivo: la fianza del contrato y si el
+   * inquilino está marcado «Sin fianza» (para proponer quitarla del contrato).
+   */
+  deposit: { contractNumber: string; amount: number; customerExempt: boolean } | null;
 }
 
 // ============================================================================

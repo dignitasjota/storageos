@@ -30,10 +30,20 @@ export interface ConfirmOptions {
     /** Con `password` el texto se devuelve tal cual, sin recortar espacios. */
     type?: 'text' | 'email' | 'password' | 'date';
   };
+  /** Pide además marcar o desmarcar algo; se devuelve en `checked`. */
+  checkbox?: {
+    label: string;
+    /** Texto pequeño debajo. */
+    hint?: string;
+    defaultChecked?: boolean;
+  };
 }
 
-/** `false` si se cancela; si no, `{ value }` con el texto escrito (o ''). */
-type ConfirmResult = false | { value: string };
+/**
+ * `false` si se cancela; si no, `{ value, checked }` con el texto escrito (o '')
+ * y la casilla (false si no se pidió).
+ */
+type ConfirmResult = false | { value: string; checked: boolean };
 
 type ConfirmFn = (options: ConfirmOptions) => Promise<ConfirmResult>;
 
@@ -46,11 +56,13 @@ const ConfirmContext = createContext<ConfirmFn | null>(null);
 export function ConfirmProvider({ children }: { children: ReactNode }) {
   const [options, setOptions] = useState<ConfirmOptions | null>(null);
   const [value, setValue] = useState('');
+  const [checked, setChecked] = useState(false);
   const resolver = useRef<((r: ConfirmResult) => void) | null>(null);
 
   const confirm = useCallback<ConfirmFn>((opts) => {
     setOptions(opts);
     setValue(opts.input?.defaultValue ?? '');
+    setChecked(opts.checkbox?.defaultChecked ?? false);
     return new Promise<ConfirmResult>((resolve) => {
       resolver.current = resolve;
     });
@@ -84,6 +96,24 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
               />
             </div>
           )}
+          {options?.checkbox && (
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5 size-4"
+                checked={checked}
+                onChange={(e) => setChecked(e.target.checked)}
+              />
+              <span>
+                {options.checkbox.label}
+                {options.checkbox.hint && (
+                  <span className="mt-0.5 block text-xs text-muted-foreground">
+                    {options.checkbox.hint}
+                  </span>
+                )}
+              </span>
+            </label>
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => close(false)}>
               Cancelar
@@ -92,7 +122,10 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
               variant={options?.destructive ? 'destructive' : 'default'}
               disabled={!!options?.input?.required && !value.trim()}
               onClick={() =>
-                close({ value: options?.input?.type === 'password' ? value : value.trim() })
+                close({
+                  value: options?.input?.type === 'password' ? value : value.trim(),
+                  checked: !!options?.checkbox && checked,
+                })
               }
             >
               {options?.confirmLabel ?? 'Confirmar'}
