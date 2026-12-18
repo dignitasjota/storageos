@@ -8,6 +8,7 @@ import {
   type GatewayEventsInput,
   type GatewayOrdersDto,
   type GatewayStatusInput,
+  type GatewayStatusResultDto,
 } from '@storageos/shared';
 
 import { PASS_VISIT_MINUTES } from '../../../common/access-pass';
@@ -19,7 +20,13 @@ import { AccessVerifyService } from '../access-verify.service';
 
 import { hashEnrolCode } from './gateway-code';
 import { GatewayOrdersService } from './gateway-orders.service';
+import { GatewayReleasesService } from './gateway-releases.service';
 import { GatewaySignalService } from './gateway-signal.service';
+import {
+  GATEWAY_DISK_LOW_MB,
+  GATEWAY_DISK_OK_MB,
+  GatewayWatchService,
+} from './gateway-watch.service';
 import { KeypadNumbersService } from './keypad-numbers.service';
 
 import type { GatewayIdentity } from './gateway.guard';
@@ -47,6 +54,8 @@ export class GatewayAgentService {
     private readonly verify: AccessVerifyService,
     private readonly keypad: KeypadNumbersService,
     private readonly alerts: AccessAlertsService,
+    private readonly releases: GatewayReleasesService,
+    private readonly watch: GatewayWatchService,
   ) {}
 
   /**
@@ -421,13 +430,59 @@ export class GatewayAgentService {
     return { imported: used.imported };
   }
 
-  /** Cómo está el equipo y qué controladoras le contestan. */
-  async status(gw: GatewayIdentity, input: GatewayStatusInput): Promise<void> {
+  /**
+   * Cómo está el equipo y qué controladoras le contestan. Devuelve la versión que le
+   * toca instalar, si hay una.
+   */
+  async status(gw: GatewayIdentity, input: GatewayStatusInput): Promise<GatewayStatusResultDto> {
     const now = new Date();
+    const before = await this.admin.gateway.findUniqueOrThrow({
+      where: { id: gw.id },
+      select: {
+        name: true,
+        lastUpdate: true,
+        failedVersions: true,
+        offlineNotifiedAt: true,
+        diskNotifiedAt: true,
+        tenant: { select: { name: true } },
+      },
+    });
+    const update = input.update;
+    // El gateway repite el resultado hasta que contestamos: solo cuenta la primera vez.
+    const previous = before.lastUpdate as { version?: string; at?: string } | null;
+    const freshUpdate =
+      !!update && (previous?.version !== update.version || previous?.at !== update.at);
+    const failedVersions =
+      update && !update.ok && !before.failedVersions.includes(update.version)
+        ? [...before.failedVersions, update.version]
+        : before.failedVersions;
+    const diskLow =
+      input.health.diskFreeMb !== undefined && input.health.diskFreeMb < GATEWAY_DISK_LOW_MB;
+    const diskOk =
+      input.health.diskFreeMb !== undefined && input.health.diskFreeMb >= GATEWAY_DISK_OK_MB;
     await this.prisma.withTenant(async (tx) => {
       await tx.gateway.update({
         where: { id: gw.id },
-        data: { version: input.version, health: input.health, lastSeenAt: now },
+        data: {
+          version: input.version,
+          health: input.health,
+          lastSeenAt: now,
+          offlineNotifiedAt: null,
+          ...(input.arch ? { arch: input.arch } : {}),
+          ...(freshUpdate && update
+            ? {
+                lastUpdate: {
+                  version: update.version,
+                  ok: update.ok,
+                  error: update.error ?? null,
+                  at: update.at,
+                },
+                failedVersions,
+              }
+            : {}),
+          ...(diskLow && !before.diskNotifiedAt ? { diskNotifiedAt: now } : {}),
+          ...(diskOk && before.diskNotifiedAt ? { diskNotifiedAt: null } : {}),
+        },
       });
       for (const c of input.controllers) {
         const known = await tx.accessController.updateMany({
@@ -452,5 +507,32 @@ export class GatewayAgentService {
         });
       }
     }, gw.tenantId);
+
+    const where = `${before.name} (${before.tenant.name})`;
+    if (before.offlineNotifiedAt) {
+      await this.watch.backOnline(gw, before.name);
+    }
+    if (freshUpdate && update && !update.ok) {
+      await this.watch.superAdmin({
+        type: 'gateway.update_failed',
+        title: `${where} ha vuelto a la versión anterior`,
+        body: `No funcionó con la ${update.version}: ${update.error ?? 'sin detalle'}. No se le vuelve a ofrecer.`,
+        link: `/admin/tenants/${gw.tenantId}?tab=gateways`,
+      });
+    }
+    if (diskLow && !before.diskNotifiedAt) {
+      await this.watch.superAdmin({
+        type: 'gateway.disk_low',
+        title: `A ${where} le queda poco espacio`,
+        body: `Quedan ${input.health.diskFreeMb} MB en la tarjeta. Si se llena, deja de guardar el historial.`,
+        link: `/admin/tenants/${gw.tenantId}?tab=gateways`,
+      });
+    }
+
+    const row = await this.admin.gateway.findUniqueOrThrow({
+      where: { id: gw.id },
+      select: { version: true, arch: true, updateChannel: true, failedVersions: true },
+    });
+    return { update: await this.releases.offerFor(row) };
   }
 }

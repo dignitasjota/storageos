@@ -87,6 +87,7 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
   'Gateways de accesos': {
     'admin.gateway.created': { label: 'Gateway creado' },
     'admin.gateway.updated': { label: 'Gateway modificado' },
+    'admin.gateway_release.published': { label: 'Versión del gateway publicada o retirada' },
     'admin.gateway.code_renewed': { label: 'Código de gateway nuevo' },
     'admin.gateway.disconnected': { label: 'Gateway desconectado', tone: 'destructive' },
     'admin.gateway.controller_added': { label: 'Controladora añadida' },

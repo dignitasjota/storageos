@@ -4,6 +4,7 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Param,
   Post,
   Query,
   Res,
@@ -19,6 +20,7 @@ import {
   GatewayOrdersQuerySchema,
   GatewayResultsSchema,
   GatewayStatusSchema,
+  type GatewayStatusResultDto,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
 
@@ -27,6 +29,7 @@ import { ThrottleLogin } from '../../../common/decorators/throttle-presets';
 
 import { GatewayAgentService } from './gateway-agent.service';
 import { GatewayOrdersService } from './gateway-orders.service';
+import { GatewayReleasesService } from './gateway-releases.service';
 import {
   CurrentGateway,
   GatewayEnrolGuard,
@@ -53,6 +56,7 @@ export class GatewayAgentController {
   constructor(
     private readonly agent: GatewayAgentService,
     private readonly orders: GatewayOrdersService,
+    private readonly releases: GatewayReleasesService,
   ) {}
 
   @ThrottleLogin()
@@ -104,10 +108,28 @@ export class GatewayAgentController {
     return this.agent.events(gw, input);
   }
 
+  /** Estado del equipo; contesta con la versión que le toca instalar, si hay. */
   @UseGuards(GatewayGuard)
   @Post('status')
-  @HttpCode(HttpStatus.NO_CONTENT)
-  status(@CurrentGateway() gw: GatewayIdentity, @Body() input: GatewayStatusDto): Promise<void> {
+  @HttpCode(HttpStatus.OK)
+  status(
+    @CurrentGateway() gw: GatewayIdentity,
+    @Body() input: GatewayStatusDto,
+  ): Promise<GatewayStatusResultDto> {
     return this.agent.status(gw, input);
+  }
+
+  /** El binario de una versión publicada (el gateway comprueba la firma antes de usarlo). */
+  @UseGuards(GatewayGuard)
+  @Get('releases/:version/:arch')
+  async release(
+    @Param('version') version: string,
+    @Param('arch') arch: string,
+    @Res() res: Response,
+  ): Promise<void> {
+    const body = await this.releases.binary(version, arch);
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Length', String(body.length));
+    res.end(body);
   }
 }

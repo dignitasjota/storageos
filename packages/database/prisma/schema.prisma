@@ -5480,8 +5480,17 @@ model Gateway {
   enrolCodeExpiresAt DateTime? @map("enrol_code_expires_at") @db.Timestamptz(6)
   enrolCodeUsedAt    DateTime? @map("enrol_code_used_at") @db.Timestamptz(6)
   version            String?
+  /// arm64 | armv7 | amd64, lo dice el equipo.
+  arch               String?
   health             Json      @default("{}")
   lastSeenAt         DateTime? @map("last_seen_at") @db.Timestamptz(6)
+  /// stable | testing | paused.
+  updateChannel      String    @default("stable") @map("update_channel")
+  /// Última actualización: {version, ok, error, at}.
+  lastUpdate         Json?     @map("last_update")
+  failedVersions     String[]  @default([]) @map("failed_versions")
+  offlineNotifiedAt  DateTime? @map("offline_notified_at") @db.Timestamptz(6)
+  diskNotifiedAt     DateTime? @map("disk_notified_at") @db.Timestamptz(6)
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -5491,6 +5500,39 @@ model Gateway {
 
   @@index([tenantId])
   @@map("gateways")
+}
+
+/// Versión del programa del gateway (global, sin RLS: solo la conexión de administración).
+model GatewayRelease {
+  id            String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  version       String    @unique
+  notes         String?
+  /// null = sin publicar; testing | stable.
+  channel       String?
+  publishedAt   DateTime? @map("published_at") @db.Timestamptz(6)
+  publishedById String?   @map("published_by_id") @db.Uuid
+  /// Binarios subidos y comprobados; sin esto no se publica.
+  uploadedAt    DateTime? @map("uploaded_at") @db.Timestamptz(6)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  files GatewayReleaseFile[]
+
+  @@map("gateway_releases")
+}
+
+model GatewayReleaseFile {
+  id         String @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  releaseId  String @map("release_id") @db.Uuid
+  arch       String
+  storageKey String @map("storage_key")
+  sha256     String
+  size       Int
+  signature  String
+
+  release GatewayRelease @relation(fields: [releaseId], references: [id], onDelete: Cascade)
+
+  @@unique([releaseId, arch])
+  @@map("gateway_release_files")
 }
 
 /// Controladora de puertas que lleva un gateway. Sus puertas son `access_devices`.

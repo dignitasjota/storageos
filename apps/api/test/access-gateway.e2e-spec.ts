@@ -397,7 +397,7 @@ describe('Gateway de accesos (e2e)', () => {
           { id: s.controllerId, online: true, model: 'ASC4202C-D', serial: 'X1', doors: 2 },
         ],
       })
-      .expect(204);
+      .expect(200);
     const detail = await s.detail();
     expect(detail).toMatchObject({
       isOnline: true,
@@ -456,7 +456,7 @@ describe('Gateway de accesos (e2e)', () => {
           health: {},
           controllers: [{ id: s.controllerId, online: controller }],
         })
-        .expect(204);
+        .expect(200);
     await online();
     const pin = await s.newPin();
     const doors = async (id = pin.id) => (await get(`/access/credentials/${id}/doors`)).body;
@@ -658,7 +658,7 @@ describe('Gateway de accesos (e2e)', () => {
         version: '1',
         controllers: [{ id: a.controllerId, online: true, model: 'pirata' }],
       })
-      .expect(204);
+      .expect(200);
     expect((await a.detail()).controllers[0]!.model).toBeNull();
 
     // Otro centro del mismo negocio: tampoco ve los códigos que no son del suyo.

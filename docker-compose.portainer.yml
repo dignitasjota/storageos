@@ -45,6 +45,9 @@ x-app-env: &app-env
   REDIS_PASSWORD: ${REDIS_PASSWORD}
   # Llamadas del servidor del web al API sin contar en los límites por IP (opcional, ≥32 caracteres).
   INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
+  # Versiones del TrasterOS Gateway (opcionales): token de la CI y clave pública de las firmas.
+  GATEWAY_RELEASE_TOKEN: ${GATEWAY_RELEASE_TOKEN:-}
+  GATEWAY_RELEASE_PUBLIC_KEY: ${GATEWAY_RELEASE_PUBLIC_KEY:-}
   REDIS_DB: '0'
   MINIO_ENDPOINT: minio
   MINIO_PORT: '9000'

@@ -14,7 +14,10 @@ import {
   GATEWAY_OFFLINE_SECONDS,
   type GatewayConnectionMode,
   type GatewayEnrolCodeDto,
+  type GatewayArch,
   type GatewayHealth,
+  type GatewayLastUpdateDto,
+  type GatewayUpdateChannel,
   type UpdateControllerDoorInput,
   type UpdateControllerInput,
   type UpdateGatewayInput,
@@ -105,6 +108,8 @@ export class AdminGatewaysService {
       data: {
         ...(input.name !== undefined ? { name: input.name } : {}),
         ...(input.connectionMode !== undefined ? { connectionMode: input.connectionMode } : {}),
+        ...(input.updateChannel !== undefined ? { updateChannel: input.updateChannel } : {}),
+        ...(input.retryFailedUpdates ? { failedVersions: [] } : {}),
       },
     });
     return this.changed(tenantId, id);
@@ -393,7 +398,11 @@ export class AdminGatewaysService {
       isOnline: online,
       lastSeenAt: g.lastSeenAt?.toISOString() ?? null,
       version: g.version,
+      arch: (g.arch as GatewayArch | null) ?? null,
       health: (g.health ?? {}) as GatewayHealth,
+      updateChannel: g.updateChannel as GatewayUpdateChannel,
+      lastUpdate: (g.lastUpdate as GatewayLastUpdateDto | null) ?? null,
+      failedVersions: g.failedVersions,
       controllers: g.controllers.map((c) => ({
         id: c.id,
         vendor: c.vendor as ControllerVendor,

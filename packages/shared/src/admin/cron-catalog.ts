@@ -301,6 +301,11 @@ export const ADMIN_CRON_INFO: Record<string, AdminCronInfo> = {
     'Conexión de las puertas',
     'Comprueba qué dispositivos de acceso han dejado de responder.',
   ),
+  'access.gateway-health': cron(
+    'access',
+    'Conexión de los gateways',
+    'Avisa al negocio y al super admin cuando un gateway deja de hablar con TrasterOS.',
+  ),
   'inventory.reconciliation': cron(
     'access',
     'Descuadres de trasteros',

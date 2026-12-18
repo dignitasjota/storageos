@@ -8,6 +8,8 @@ import type {
   CreateControllerInput,
   CreateGatewayInput,
   GatewayEnrolCodeDto,
+  GatewayReleaseChannel,
+  GatewayReleaseDto,
   UpdateControllerDoorInput,
   UpdateControllerInput,
   UpdateGatewayInput,
@@ -64,3 +66,26 @@ export function useGatewayActions(tenantId: string) {
   };
 }
 export type GatewayActions = ReturnType<typeof useGatewayActions>;
+
+const releasesKey = ['admin', 'gateway-releases'] as const;
+
+/** Versiones del programa del gateway que ha subido la CI de su repositorio. */
+export function useGatewayReleases() {
+  return useQuery({
+    queryKey: releasesKey,
+    queryFn: () => adminApiFetch<GatewayReleaseDto[]>('/admin/gateway-releases'),
+  });
+}
+
+/** Publicar para pruebas o para todos, o retirar (`null`). */
+export function usePublishGatewayRelease() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, channel }: { id: string; channel: GatewayReleaseChannel | null }) =>
+      adminApiFetch<GatewayReleaseDto>(`/admin/gateway-releases/${id}/publish`, {
+        method: 'POST',
+        json: { channel },
+      }),
+    onSettled: () => qc.invalidateQueries({ queryKey: releasesKey }),
+  });
+}

@@ -50,6 +50,7 @@ import { AdminFinanceController } from './admin-finance.controller';
 import { AdminFinanceService } from './admin-finance.service';
 import { AdminFollowupsInboxService } from './admin-followups-inbox.service';
 import { AdminFollowupsController } from './admin-followups.controller';
+import { AdminGatewayReleasesController } from './admin-gateway-releases.controller';
 import { AdminGatewaysController } from './admin-gateways.controller';
 import { AdminGatewaysService } from './admin-gateways.service';
 import { AdminHealthInsightsController } from './admin-health-insights.controller';
@@ -275,6 +276,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     AdminTenantLifecycleController,
     AdminBusinessController,
     AdminGatewaysController,
+    AdminGatewayReleasesController,
     AdminPushController,
     AdminTenantsOverviewController,
     AdminPlanImpactController,

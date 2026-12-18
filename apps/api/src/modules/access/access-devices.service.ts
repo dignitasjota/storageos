@@ -19,6 +19,7 @@ import { PrismaService } from '../database/prisma.service';
 
 import { AccessAlertsService } from './access-alerts.service';
 import { GatewaySignalService } from './gateway/gateway-signal.service';
+import { GATEWAY_WATCH_OFFLINE_MINUTES } from './gateway/gateway-watch.service';
 import { LockProviderRegistry } from './providers/lock-provider.registry';
 
 import type { RequestMeta } from '../auth/auth.service';
@@ -109,7 +110,9 @@ export class AccessDevicesService {
         facility: { deletedAt: null },
         OR: [{ controlUrl: { not: null } }, { lastHeartbeatAt: { not: null } }],
       },
+      include: { controller: { select: { gateway: { select: { lastSeenAt: true } } } } },
     });
+    const gatewayLimit = now.getTime() - GATEWAY_WATCH_OFFLINE_MINUTES * 60_000;
     const limit = now.getTime() - DEVICE_OFFLINE_MINUTES * 60_000;
     let online = 0;
     let offline = 0;
@@ -141,7 +144,10 @@ export class AccessDevicesService {
         where: { id: device.id, offlineNotifiedAt: null },
         data: { isOnline: false, offlineNotifiedAt: now },
       });
-      if (claimed.count === 1) {
+      // Si se ha caído el gateway entero, ya se avisa una vez por él: no una por puerta.
+      const gatewaySeen = device.controller?.gateway.lastSeenAt?.getTime();
+      const gatewayDown = gatewaySeen !== undefined && gatewaySeen < gatewayLimit;
+      if (claimed.count === 1 && !gatewayDown) {
         await this.alerts.notify(device.tenantId, 'deviceOffline', device.id, {
           type: 'access.device_offline',
           title: `${device.name} se ha quedado sin conexión`,

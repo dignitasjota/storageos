@@ -131,7 +131,7 @@ export async function runGateway(
         health: {},
         controllers: dto.controllers.map((c) => ({ id: c.id, online: !broken.has(c.id) })),
       })
-      .expect(204);
+      .expect(200);
   await status();
   const loop = (async () => {
     while (running) {
