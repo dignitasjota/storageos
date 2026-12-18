@@ -5504,7 +5504,7 @@ Si en Portainer está puesta `LOCK_PROVIDER=dahua`, se trata como `stub`: cámbi
 **Dar de alta un gateway** (solo superadmin; soporte lo ve): Tenants → el negocio → pestaña **Accesos**.
 
 1. «Añadir gateway»: local y forma de conexión («Equipo en el centro» por defecto). Sale un código que se enseña una vez y vale 7 días.
-2. En el equipo del local: `trasteros-gateway enrol -code XXXX-XXXX-XXXX` y `trasteros-gateway run`.
+2. En el equipo del local: `trasteros-gateway enrol -code XXXX-XXXX-XXXX` y `trasteros-gateway run`. En una Raspberry, con su propio usuario y un servicio que lo arranca solo al encenderla, sigue `docs/INSTALAR_RASPBERRY.md` del repositorio `trasteros-gateway`.
 3. «Añadir controladora» (su dirección en la red del local, usuario y contraseña) y después sus puertas.
 4. Los códigos de los inquilinos de ese local llegan solos en unos segundos.
 
