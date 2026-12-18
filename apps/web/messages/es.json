@@ -173,8 +173,8 @@
         "description": "Importa inquilinos, trasteros, contratos y mandatos SEPA desde CSV o Excel, y activa en bloque los contratos que ya facturabas sin avisar a nadie."
       },
       "cameras": {
-        "title": "Cámaras, alarma y acceso facial*",
-        "description": "Eventos y capturas de tus cámaras y alarmas convertidos en incidencias, y acceso por reconocimiento facial como extra."
+        "title": "Cámaras y alarma*",
+        "description": "Eventos y capturas de tus cámaras y alarmas convertidos en incidencias."
       },
       "collections": {
         "title": "Gestión de impagos*",
