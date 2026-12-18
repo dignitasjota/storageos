@@ -181,14 +181,6 @@ export const DEFAULT_SAAS_ADDONS: DefaultAddon[] = [
     feature: 'cameras',
   },
   {
-    slug: 'addon-facial-access',
-    name: 'Acceso por reconocimiento facial',
-    description:
-      '«Tu cara es la llave»: el inquilino entra con reconocimiento facial en el terminal.',
-    priceMonthly: 20,
-    feature: 'facial_access',
-  },
-  {
     slug: 'addon-web-premium',
     name: 'Web Premium',
     description:

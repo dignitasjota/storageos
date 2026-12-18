@@ -5514,4 +5514,20 @@ Lo que ve el negocio: en Accesos → Dispositivos, si el gateway tiene conexión
 - Para borrar una puerta o una controladora hay que desactivarla antes y esperar a que el gateway retire sus códigos.
 - Vaciar los datos de prueba de un negocio con códigos en sus puertas queda bloqueado hasta quitarlos.
 - Las controladoras con gateway no leen QR ni caras: en esas puertas hace falta PIN o tarjeta.
-- El extra **«Acceso por reconocimiento facial»** se queda sin equipo que lo use: solo llegaba al terminal por la conexión directa, y nunca se probó con uno real. Si no se va a vender, se desactiva en `/admin/addons`.
+- El extra **«Acceso por reconocimiento facial»** se queda sin equipo que lo use y se retira: ver §297.
+
+## §297. Se retira el extra de reconocimiento facial (2026-12-17)
+
+Migración `20270612100000_retire_facial_addon` (se aplica sola): desactiva `addon-facial-access` en el catálogo, así que no se puede contratar, probar ni proponer. Desaparece también de trasteros.pro (precios, página de control de accesos y portada). Api y web juntos.
+
+Quien ya lo tuviera contratado **lo conserva y lo sigue pagando**: hay que quitárselo a mano en su ficha → Pagos. Para saber si hay alguno:
+
+```sql
+SELECT t.slug, a.price_monthly, a.suspended_at, a.cancelled_at
+FROM tenant_subscription_addons a
+JOIN subscription_addons s ON s.id = a.addon_id
+JOIN tenants t ON t.id = a.tenant_id
+WHERE s.slug = 'addon-facial-access';
+```
+
+Si algún día hay un lector facial que funcione con el gateway, se vuelve a activar en `/admin/addons`.
