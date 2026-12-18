@@ -19,6 +19,21 @@ export const GATEWAY_CONNECTION_MODE_LABELS: Record<GatewayConnectionMode, strin
   public_ip: 'IP pública de la controladora',
 };
 
+export const GatewayArchEnum = z.enum(['arm64', 'armv7', 'amd64']);
+export type GatewayArch = z.infer<typeof GatewayArchEnum>;
+
+/**
+ * Grupo de actualizaciones de un gateway: `stable` recibe lo publicado para todos;
+ * `testing`, también lo publicado para pruebas; `paused`, nada.
+ */
+export const GatewayUpdateChannelEnum = z.enum(['stable', 'testing', 'paused']);
+export type GatewayUpdateChannel = z.infer<typeof GatewayUpdateChannelEnum>;
+export const GATEWAY_UPDATE_CHANNEL_LABELS: Record<GatewayUpdateChannel, string> = {
+  stable: 'Todos',
+  testing: 'Pruebas',
+  paused: 'Sin actualizar',
+};
+
 export const ControllerVendorEnum = z.enum(['dahua']);
 export type ControllerVendor = z.infer<typeof ControllerVendorEnum>;
 
@@ -40,8 +55,11 @@ export const UpdateGatewaySchema = z
   .object({
     name: z.string().trim().min(1).max(80).optional(),
     connectionMode: GatewayConnectionModeEnum.optional(),
+    updateChannel: GatewayUpdateChannelEnum.optional(),
+    /** Olvida las versiones con las que volvió atrás: se le pueden ofrecer otra vez. */
+    retryFailedUpdates: z.literal(true).optional(),
   })
-  .refine((v) => v.name !== undefined || v.connectionMode !== undefined, {
+  .refine((v) => Object.values(v).some((x) => x !== undefined), {
     message: 'Debes enviar al menos un campo',
   });
 export type UpdateGatewayInput = z.infer<typeof UpdateGatewaySchema>;
@@ -241,13 +259,25 @@ export type GatewayEventsInput = z.infer<typeof GatewayEventsSchema>;
 export const GatewayHealthSchema = z.object({
   temperatureC: z.number().min(-50).max(200).optional(),
   diskFreeMb: z.number().int().min(0).optional(),
+  memoryAvailableMb: z.number().int().min(0).optional(),
   uptimeSeconds: z.number().int().min(0).optional(),
 });
 export type GatewayHealth = z.infer<typeof GatewayHealthSchema>;
 
 export const GatewayStatusSchema = z.object({
   version: z.string().trim().max(40),
+  /** Arquitectura del equipo, para darle el binario que le corresponde. */
+  arch: GatewayArchEnum.optional(),
   health: GatewayHealthSchema.default({}),
+  /** Resultado de la última actualización; lo repite hasta que la nube contesta. */
+  update: z
+    .object({
+      version: z.string().trim().min(1).max(40),
+      ok: z.boolean(),
+      error: z.string().trim().max(300).optional(),
+      at: z.string().datetime(),
+    })
+    .optional(),
   controllers: z
     .array(
       z.object({
@@ -263,6 +293,80 @@ export const GatewayStatusSchema = z.object({
     .max(50),
 });
 export type GatewayStatusInput = z.infer<typeof GatewayStatusSchema>;
+
+/** Una versión que el gateway debe instalar (se aplica de 03:00 a 05:00 en su hora). */
+export interface GatewayReleaseOfferDto {
+  version: string;
+  sha256: string;
+  size: number;
+  /** Ed25519, base64, de `TRASTEROS-GW-RELEASE\n{version}\n{arch}\n{sha256}`. */
+  signature: string;
+}
+
+export interface GatewayStatusResultDto {
+  update: GatewayReleaseOfferDto | null;
+}
+
+// ============================================================================
+// Versiones del programa del gateway
+// ============================================================================
+
+export const GATEWAY_ARCHES = ['arm64', 'armv7', 'amd64'] as const;
+
+/** Mensaje que firma la CI del gateway por cada binario. */
+export function gatewayReleaseMessage(version: string, arch: string, sha256: string): string {
+  return `TRASTEROS-GW-RELEASE\n${version}\n${arch}\n${sha256.toLowerCase()}`;
+}
+
+/** Versión semántica `1.2.3` (con sufijo opcional `-beta.1`). */
+export const GATEWAY_VERSION_REGEX = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/;
+
+/** A quién se ofrece una versión: null = aún sin publicar. */
+export const GatewayReleaseChannelEnum = z.enum(['testing', 'stable']);
+export type GatewayReleaseChannel = z.infer<typeof GatewayReleaseChannelEnum>;
+
+export const PublishGatewayReleaseSchema = z.object({
+  channel: GatewayReleaseChannelEnum.nullable(),
+});
+export type PublishGatewayReleaseInput = z.infer<typeof PublishGatewayReleaseSchema>;
+
+export interface GatewayReleaseFileDto {
+  arch: GatewayArch;
+  sha256: string;
+  size: number;
+}
+
+export interface GatewayReleaseDto {
+  id: string;
+  version: string;
+  notes: string | null;
+  channel: GatewayReleaseChannel | null;
+  publishedAt: string | null;
+  createdAt: string;
+  files: GatewayReleaseFileDto[];
+  /** Gateways que ya la llevan. */
+  installed: number;
+  /** Gateways que volvieron atrás con ella. */
+  failed: number;
+}
+
+/** `GET /public/gateway-releases/latest/:arch`, para el script de instalación. */
+export interface GatewayLatestReleaseDto {
+  version: string;
+  sha256: string;
+  size: number;
+  signature: string;
+  /** Descarga temporal del binario. */
+  url: string;
+}
+
+/** Resultado de la última actualización de un gateway. */
+export interface GatewayLastUpdateDto {
+  version: string;
+  ok: boolean;
+  error: string | null;
+  at: string;
+}
 
 // ============================================================================
 // Panel del super admin
@@ -307,7 +411,12 @@ export interface AdminGatewayDto {
   isOnline: boolean;
   lastSeenAt: string | null;
   version: string | null;
+  arch: GatewayArch | null;
   health: GatewayHealth;
+  updateChannel: GatewayUpdateChannel;
+  lastUpdate: GatewayLastUpdateDto | null;
+  /** Versiones con las que volvió atrás: no se le vuelven a ofrecer. */
+  failedVersions: string[];
   controllers: AdminControllerDto[];
 }
 

@@ -5,7 +5,10 @@ import {
   type AdminControllerDto,
   type AdminGatewayDto,
   GATEWAY_CONNECTION_MODE_LABELS,
+  GATEWAY_UPDATE_CHANNEL_LABELS,
   type GatewayEnrolCodeDto,
+  type GatewayUpdateChannel,
+  GatewayUpdateChannelEnum,
 } from '@storageos/shared';
 import { DoorOpen, Loader2, MoreHorizontal, Plus, Router } from 'lucide-react';
 import { useState } from 'react';
@@ -191,10 +194,38 @@ function GatewayItem({
     }
   }
 
+  async function retryFailed() {
+    const ok = await ask({
+      title: `¿Volver a ofrecer ${g.failedVersions.join(', ')}?`,
+      description:
+        'Hazlo si volvió atrás por un motivo pasajero (un corte de internet en la ventana). La intentará otra vez la próxima madrugada; si vuelve a fallar, regresa sola a la anterior.',
+      confirmLabel: 'Volver a ofrecer',
+    });
+    if (!ok) return;
+    try {
+      await actions.update(g.id, { retryFailedUpdates: true });
+      toast.success('Se la volverá a ofrecer esta madrugada.');
+    } catch (err) {
+      toast.error(errorText(err));
+    }
+  }
+
+  async function setChannel(channel: GatewayUpdateChannel) {
+    try {
+      await actions.update(g.id, { updateChannel: channel });
+      toast.success(`Actualizaciones: ${GATEWAY_UPDATE_CHANNEL_LABELS[channel].toLowerCase()}.`);
+    } catch (err) {
+      toast.error(errorText(err));
+    }
+  }
+
   const facts = [
     GATEWAY_CONNECTION_MODE_LABELS[g.connectionMode],
-    g.version ? `versión ${g.version}` : null,
+    g.version ? `versión ${g.version}${g.arch ? ` (${g.arch})` : ''}` : null,
     g.health.temperatureC !== undefined ? `${Math.round(g.health.temperatureC)} °C` : null,
+    g.health.memoryAvailableMb !== undefined
+      ? `${g.health.memoryAvailableMb} MB de memoria libres`
+      : null,
     g.health.diskFreeMb !== undefined
       ? `${(g.health.diskFreeMb / 1024).toFixed(1).replace('.', ',')} GB libres`
       : null,
@@ -212,6 +243,42 @@ function GatewayItem({
           <p className="text-xs text-muted-foreground">
             {g.name} · {facts.join(' · ')}
           </p>
+          {g.enrolledAt && (
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <label htmlFor={`gw-channel-${g.id}`}>Actualizaciones:</label>
+              <select
+                id={`gw-channel-${g.id}`}
+                className="rounded-md border bg-background px-2 py-1 text-xs"
+                value={g.updateChannel}
+                disabled={!canEdit || actions.isPending}
+                onChange={(e) => void setChannel(e.target.value as GatewayUpdateChannel)}
+              >
+                {GatewayUpdateChannelEnum.options.map((c) => (
+                  <option key={c} value={c}>
+                    {GATEWAY_UPDATE_CHANNEL_LABELS[c]}
+                  </option>
+                ))}
+              </select>
+              {g.lastUpdate && (
+                <span className={g.lastUpdate.ok ? undefined : 'text-destructive'}>
+                  {g.lastUpdate.ok
+                    ? `Actualizado a la ${g.lastUpdate.version} el ${formatDateTime(g.lastUpdate.at)}`
+                    : `Volvió a la anterior con la ${g.lastUpdate.version} (${formatDateTime(g.lastUpdate.at)}): ${g.lastUpdate.error ?? 'sin detalle'}`}
+                </span>
+              )}
+              {canEdit && g.failedVersions.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="link"
+                  className="h-auto p-0 text-xs"
+                  disabled={actions.isPending}
+                  onClick={() => void retryFailed()}
+                >
+                  Volver a ofrecer
+                </Button>
+              )}
+            </div>
+          )}
           {g.enrolCodeExpiresAt && (
             <p className="text-xs text-amber-700 dark:text-amber-300">
               Hay un código de alta sin usar, válido hasta el {formatDateTime(g.enrolCodeExpiresAt)}

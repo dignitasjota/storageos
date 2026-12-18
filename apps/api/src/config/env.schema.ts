@@ -30,6 +30,19 @@ const envSchemaBase = z.object({
     (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
     z.string().min(32).optional(),
   ),
+  /**
+   * Versiones del gateway: token con el que la CI de su repositorio las sube (mínimo 32)
+   * y clave pública Ed25519 (base64 de 32 bytes) con la que se comprueban sus firmas.
+   * Sin ellas no se pueden subir versiones; lo demás funciona igual.
+   */
+  GATEWAY_RELEASE_TOKEN: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    z.string().min(32).optional(),
+  ),
+  GATEWAY_RELEASE_PUBLIC_KEY: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    z.string().min(40).max(60).optional(),
+  ),
 
   // --- Postgres ---
   /** URL para el rol restringido `storageos_app` (RLS activo). */

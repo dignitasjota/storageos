@@ -97,6 +97,7 @@ export const STAFF_PUSH_TYPES: Record<string, string> = {
   'access.cut_attempt': 'Un inquilino con el acceso cortado intenta entrar',
   'access.night_attempt': 'Alguien intenta entrar fuera de horario',
   'access.device_offline': 'Una puerta se ha quedado sin conexión',
+  'access.gateway_offline': 'El gateway de un local se ha quedado sin conexión',
   'business_reminder.due': 'Se acerca un vencimiento del negocio',
   'unit.cession_expiring': 'Vence pronto la cesión de un trastero',
   'unit.cession_expired': 'Ha vencido la cesión de un trastero',
@@ -263,6 +264,9 @@ export const SUPER_ADMIN_PUSH_TYPES: Record<string, string> = {
   'sales.appointment': 'Te ponen una cita con un cliente',
   'sales.appointment_reminder': 'Recordatorio de una cita',
   'sales.month_closed': 'Tramo o bonus por objetivo del mes',
+  'gateway.offline': 'Un gateway de accesos se ha quedado sin conexión',
+  'gateway.update_failed': 'Un gateway ha vuelto a la versión anterior',
+  'gateway.disk_low': 'A un gateway le queda poco espacio',
 };
 
 export function isSuperAdminPushType(type: string): boolean {

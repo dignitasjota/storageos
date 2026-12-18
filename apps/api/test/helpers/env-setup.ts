@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import process from 'node:process';
 
+import { RELEASE_PUBLIC_KEY, RELEASE_TOKEN } from './gateway-release-key';
+
 /**
  * Carga el `.env` de apps/api antes de instanciar el AppModule. Si los
  * tests se corren via `pnpm test:e2e`, el cwd es `apps/api` y este path
@@ -79,3 +81,6 @@ process.env.RESEND_WEBHOOK_SECRET =
 // por defecto; los e2e de pagos lo prueban activado (el caso desactivado lo
 // cubre `tenant-card-payments.e2e-spec.ts` forzando el valor).
 process.env.TENANT_CARD_PAYMENTS_ENABLED = process.env.TENANT_CARD_PAYMENTS_ENABLED || 'true';
+// Versiones del gateway: token de la CI y clave pública fija de `gateway-release-key`.
+process.env.GATEWAY_RELEASE_TOKEN = RELEASE_TOKEN;
+process.env.GATEWAY_RELEASE_PUBLIC_KEY = RELEASE_PUBLIC_KEY;

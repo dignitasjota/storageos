@@ -5544,3 +5544,24 @@ Probado con el equipo real: con solo el PIN la controladora Dahua **no apunta qu
 - El inquilino ve en el área de clientes, en la página sin conexión y en el correo de acceso lo que tiene que teclear (`12#4567#`). El equipo lo ve en Accesos → Credenciales.
 
 **Antes de desplegar**: ningún negocio tiene todavía un gateway en producción, así que no hay inquilinos que avisar. Si lo hubiera, sus códigos cambian de número en cuanto el gateway pregunte: hay que avisarles de lo que tienen que teclear.
+
+## §301. Actualizaciones del gateway y avisos de conexión (2026-12-18)
+
+Migración `20270615100000_gateway_releases` (se aplica sola): tablas globales `gateway_releases` y `gateway_release_files`, y en `gateways` la arquitectura, el grupo de actualizaciones, la última actualización, las versiones con las que volvió atrás y los avisos.
+
+Va con la PR de actualizaciones de `trasteros-gateway` (script de instalación, descarga firmada y vuelta atrás).
+
+**Para activar las actualizaciones (una vez):**
+
+1. En una terminal con Go, en el repositorio del gateway: `go run ./cmd/gwtool keygen`. Da una clave privada y una pública.
+2. En GitHub, repositorio `trasteros-gateway` → Settings → Secrets and variables → Actions: secreto `RELEASE_SIGNING_KEY` con la privada, variable `RELEASE_PUBLIC_KEY` con la pública, secreto `TRASTEROS_API_URL` (`https://api.trasteros.pro`) y secreto `TRASTEROS_RELEASE_TOKEN` con un texto aleatorio de 32 caracteres o más.
+3. En Portainer, variables del stack: `GATEWAY_RELEASE_PUBLIC_KEY` (la pública) y `GATEWAY_RELEASE_TOKEN` (el mismo texto del paso 2). Redesplegar.
+4. Guardar la clave privada también fuera de GitHub (gestor de contraseñas): sin ella no se pueden firmar versiones y los gateways instalados no aceptan otra.
+
+**Publicar una versión:** crear la etiqueta `v1.2.3` en el repositorio del gateway. La CI compila, firma y la sube a TrasterOS sin publicar. En el panel admin → Seguridad y sistema → **Versiones del gateway**, publicarla primero «para pruebas» (los gateways con «Actualizaciones: Pruebas» en la ficha de su negocio) y, cuando funcione, «para todos». Cada gateway la instala de 03:00 a 05:00 en la hora de su centro; si no conecta con ella en 3 minutos, vuelve solo a la anterior, no se le vuelve a ofrecer y llega el aviso «Un gateway ha vuelto a la versión anterior».
+
+**Avisos:** si un gateway pasa 10 minutos sin hablar con TrasterOS, aviso al super admin y al negocio (uno por caída, y otro cuando vuelve). Mientras el gateway está caído no se avisa además por cada puerta. Al super admin también le llega si a la tarjeta le quedan menos de 500 MB.
+
+**Volver a ofrecer:** si un gateway volvió atrás por algo pasajero (un corte de internet justo en la ventana), en la ficha de su negocio, tarjeta del gateway, «Volver a ofrecer» la deja otra vez disponible; el gateway olvida por su cuenta las versiones fallidas a las 24 horas.
+
+**Pendiente:** `install.sh` está en las releases de un repositorio privado; por ahora se baja con `gh release download` y se copia a la Raspberry (lo explica `docs/INSTALAR_RASPBERRY.md` del gateway).

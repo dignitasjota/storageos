@@ -158,6 +158,7 @@ export const NOTICE_GROUP_INFO: Record<NoticeGroup, NoticeGroupInfo> = {
       'access.cut_attempt',
       'access.night_attempt',
       'access.device_offline',
+      'access.gateway_offline',
     ],
   },
   deadlines: {
@@ -243,6 +244,7 @@ export const NOTICE_TYPE_PERMISSIONS: Record<string, Permission> = {
   'access.cut_attempt': 'access:read',
   'access.night_attempt': 'access:read',
   'access.device_offline': 'access:read',
+  'access.gateway_offline': 'access:read',
 };
 
 /** ¿Quiere este usuario este aviso por este canal (y tiene permiso para verlo)? */

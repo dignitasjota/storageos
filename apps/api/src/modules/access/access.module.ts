@@ -26,7 +26,10 @@ import { GatewayAgentController } from './gateway/gateway-agent.controller';
 import { GatewayAgentService } from './gateway/gateway-agent.service';
 import { GatewayCodesService } from './gateway/gateway-codes.service';
 import { GatewayOrdersService } from './gateway/gateway-orders.service';
+import { GatewayReleasesController } from './gateway/gateway-releases.controller';
+import { GatewayReleasesService } from './gateway/gateway-releases.service';
 import { GatewaySignalService } from './gateway/gateway-signal.service';
+import { GatewayWatchService } from './gateway/gateway-watch.service';
 import { KeypadNumbersService } from './gateway/keypad-numbers.service';
 import { GatewayLockProvider } from './providers/gateway-lock.provider';
 import { HttpLockProvider } from './providers/http-lock.provider';
@@ -47,6 +50,7 @@ import { StubLockProvider } from './providers/stub-lock.provider';
     AccessToolsController,
     AccessRevocationsController,
     GatewayAgentController,
+    GatewayReleasesController,
   ],
   providers: [
     AccessCredentialsService,
@@ -69,9 +73,12 @@ import { StubLockProvider } from './providers/stub-lock.provider';
     GatewayAgentService,
     GatewayCodesService,
     KeypadNumbersService,
+    GatewayReleasesService,
+    GatewayWatchService,
     ...(WORKERS_ENABLED_IN_API ? [AccessSweepCron] : []),
   ],
   exports: [
+    GatewayReleasesService,
     AccessCredentialsService,
     AccessIntegrationsService,
     AccessVerifyService,

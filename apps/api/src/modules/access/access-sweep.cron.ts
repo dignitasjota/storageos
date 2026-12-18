@@ -3,6 +3,7 @@ import { Cron } from '@nestjs/schedule';
 
 import { AccessCredentialsService } from './access-credentials.service';
 import { AccessDevicesService } from './access-devices.service';
+import { GatewayWatchService } from './gateway/gateway-watch.service';
 
 /**
  * Repaso de las credenciales: marca lo caducado o gastado (el gateway lo
@@ -15,6 +16,7 @@ export class AccessSweepCron {
   constructor(
     private readonly credentials: AccessCredentialsService,
     private readonly devices: AccessDevicesService,
+    private readonly gateways: GatewayWatchService,
   ) {}
 
   @Cron('*/15 * * * *', { name: 'access.sweep' })
@@ -28,5 +30,12 @@ export class AccessSweepCron {
   @Cron('*/10 * * * *', { name: 'access.device-health' })
   async health(): Promise<void> {
     await this.devices.checkAll();
+  }
+
+  /** Gateways que han dejado de hablar con TrasterOS. */
+  @Cron('*/5 * * * *', { name: 'access.gateway-health' })
+  async gatewayHealth(): Promise<void> {
+    const notified = await this.gateways.checkOffline();
+    if (notified > 0) this.logger.warn(`[access] ${notified} gateways sin conexión`);
   }
 }
