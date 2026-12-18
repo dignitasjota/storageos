@@ -82,6 +82,9 @@ jobs:
       - name: Unit tests API
         run: pnpm -F api test
 
+      - name: Pruebas del concentrador WireGuard (wg-hub)
+        run: node --test deploy/wg-hub/
+
       - name: Build
         run: pnpm build --concurrency=1
         env:

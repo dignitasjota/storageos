@@ -48,6 +48,10 @@ x-app-env: &app-env
   # Versiones del TrasterOS Gateway (opcionales): token de la CI y clave pública de las firmas.
   GATEWAY_RELEASE_TOKEN: ${GATEWAY_RELEASE_TOKEN:-}
   GATEWAY_RELEASE_PUBLIC_KEY: ${GATEWAY_RELEASE_PUBLIC_KEY:-}
+  # Mantenimiento a distancia de los gateways (opcional, perfil `maintenance`): el
+  # concentrador WireGuard interno y la dirección pública host:puerto del túnel.
+  GATEWAY_MAINTENANCE_HUB_URL: http://wg-hub:8080
+  GATEWAY_MAINTENANCE_ENDPOINT: ${GATEWAY_MAINTENANCE_ENDPOINT:-}
   REDIS_DB: '0'
   MINIO_ENDPOINT: minio
   MINIO_PORT: '9000'
@@ -476,6 +480,31 @@ services:
           fi
           sleep "$${BACKUP_INTERVAL_SECONDS}"
         done
+
+  # Concentrador WireGuard del mantenimiento a distancia de los gateways. Opcional:
+  # se activa con el perfil `maintenance` (COMPOSE_PROFILES=maintenance) y necesita
+  # WG_HUB_PRIVATE_KEY (`wg genkey`), INTERNAL_API_TOKEN y el puerto UDP 51820 abierto
+  # en el cortafuegos del servidor. Ver docs/DEPLOYMENT.md §302.
+  wg-hub:
+    image: ghcr.io/dignitasjota/storageos-wg-hub:${IMAGE_TAG:-latest}
+    pull_policy: always
+    profiles: ['maintenance']
+    restart: unless-stopped
+    mem_limit: 128m
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    sysctls:
+      net.ipv4.ip_forward: '1'
+    ports:
+      - '51820:51820/udp'
+    environment:
+      WG_HUB_PRIVATE_KEY: ${WG_HUB_PRIVATE_KEY:-}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
+      API_INTERNAL_URL: http://api:3001
+    networks:
+      - storageos-net
 
 networks:
   storageos-net:

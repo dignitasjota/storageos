@@ -25,6 +25,7 @@ on:
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
       - '.github/workflows/images.yml'
+      - 'deploy/wg-hub/**'
   workflow_dispatch:
 
 permissions:
@@ -57,6 +58,10 @@ jobs:
               NEXT_PUBLIC_API_URL=${{ vars.NEXT_PUBLIC_API_URL }}
               NEXT_PUBLIC_SITE_URL=${{ vars.NEXT_PUBLIC_SITE_URL }}
               MINIO_PUBLIC_URL=${{ vars.MINIO_PUBLIC_URL }}
+          # Concentrador WireGuard del mantenimiento de los gateways (sin código del monorepo).
+          - service: wg-hub
+            file: deploy/wg-hub/Dockerfile
+            build_args: ''
     steps:
       - uses: actions/checkout@v4
 
@@ -85,7 +90,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: apps/${{ matrix.service }}/Dockerfile
+          file: ${{ matrix.file || format('apps/{0}/Dockerfile', matrix.service) }}
           platforms: linux/amd64
           push: ${{ github.event_name != 'pull_request' }}
           tags: |
