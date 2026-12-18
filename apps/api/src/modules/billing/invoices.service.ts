@@ -2532,11 +2532,57 @@ export class InvoicesService {
         });
       }
       await assertNotInSepaRemittance(tx, args.invoiceId);
-      return tx.invoice.update({
+      const receipt = await tx.invoice.update({
         where: { id: args.invoiceId },
         data: { status: 'cancelled', cancelledAt: new Date() },
         include: this.includeRelations(),
       });
+      // El inquilino no la va a pagar: el contrato se queda sin fianza (si no,
+      // seguiría «pendiente de cobro» y con el botón de cobrarla en el local).
+      let waived: number | null = null;
+      if (args.input.waiveDeposit && fresh.contractId) {
+        const contract = await tx.contract.findFirst({
+          where: {
+            id: fresh.contractId,
+            deletedAt: null,
+            status: { in: ['draft', 'active', 'ending'] },
+          },
+          select: { depositAmount: true },
+        });
+        if (contract && isGreaterThan(contract.depositAmount, 0)) {
+          // Otro justificante de esta fianza ya cobrado: se devuelve liquidándola.
+          const collected = await tx.invoice.count({
+            where: {
+              contractId: fresh.contractId,
+              kind: 'deposit_receipt',
+              deletedAt: null,
+              amountPaid: { gt: 0 },
+            },
+          });
+          if (collected === 0) {
+            waived = Number(contract.depositAmount);
+            await tx.contract.update({
+              where: { id: fresh.contractId },
+              data: { depositAmount: 0, depositStatus: 'none' },
+            });
+            await tx.contractEvent.create({
+              data: {
+                tenantId: args.tenantId,
+                contractId: fresh.contractId,
+                eventType: 'note_added',
+                payload: {
+                  event: 'deposit_waived',
+                  amount: waived,
+                  receiptNumber: fresh.invoiceNumber,
+                  reason: args.input.reason ?? null,
+                } as Prisma.InputJsonValue,
+                createdByUserId: args.userId,
+              },
+            });
+          }
+        }
+      }
+      return { ...receipt, waived };
     }, args.tenantId);
     await this.audit.write({
       tenantId: args.tenantId,
@@ -2544,7 +2590,7 @@ export class InvoicesService {
       action: 'invoice.deposit_receipt_cancelled',
       entityType: 'Invoice',
       entityId: updated.id,
-      changes: { reason: args.input.reason ?? null },
+      changes: { reason: args.input.reason ?? null, depositWaived: updated.waived },
       ipAddress: args.meta.ipAddress ?? null,
       userAgent: args.meta.userAgent ?? null,
     });

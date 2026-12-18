@@ -112,6 +112,48 @@ describe('Documentos sin cobrar (e2e)', () => {
     expect(rectifications).toBe(0);
   });
 
+  it('anular el justificante de un inquilino «sin fianza» deja el contrato sin fianza', async () => {
+    const { auth, contractId, receipt } = await bookAndSign('pendwaive');
+    const contract = await admin.contract.findUniqueOrThrow({ where: { id: contractId } });
+    await http()
+      .patch(`/customers/${contract.customerId}`)
+      .set(auth)
+      .send({ depositExempt: true })
+      .expect(200);
+
+    const preview = await http()
+      .get(`/invoices/${receipt.id}/cancel-preview`)
+      .set(auth)
+      .expect(200);
+    expect(preview.body).toMatchObject({
+      action: 'cancel_receipt',
+      deposit: { amount: 60, customerExempt: true },
+    });
+
+    await http()
+      .post(`/invoices/${receipt.id}/cancel`)
+      .set(auth)
+      .send({ reason: 'No paga fianza', waiveDeposit: true })
+      .expect(200);
+    const after = await admin.contract.findUniqueOrThrow({ where: { id: contractId } });
+    expect(Number(after.depositAmount)).toBe(0);
+    expect(after.depositStatus).toBe('none');
+    const event = await admin.contractEvent.findFirst({
+      where: { contractId, payload: { path: ['event'], equals: 'deposit_waived' } },
+    });
+    expect(event?.payload).toMatchObject({ amount: 60, reason: 'No paga fianza' });
+
+    // Sin marcar la casilla, la fianza del contrato sigue pendiente.
+    const other = await bookAndSign('pendkeep');
+    await http()
+      .post(`/invoices/${other.receipt.id}/cancel`)
+      .set(other.auth)
+      .send({ reason: 'La cobraremos en el local' })
+      .expect(200);
+    const kept = await admin.contract.findUniqueOrThrow({ where: { id: other.contractId } });
+    expect(Number(kept.depositAmount)).toBe(60);
+  });
+
   it('la fianza espera al pago y, al registrar el cobro de la reserva, queda cobrada', async () => {
     const { auth, receipt } = await bookAndSign('pendpay');
     expect(receipt.status).toBe('draft');
