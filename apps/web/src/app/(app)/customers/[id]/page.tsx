@@ -9,6 +9,7 @@ import { toast } from 'sonner';
 import { CustomerAccessTab } from './access-tab';
 import { CustomerAccountCard } from './account-card';
 import { AuthorizedPersonsTab } from './authorized-persons-tab';
+import { BillToCard } from './bill-to-card';
 import { CededUnitsCard } from './ceded-units-card';
 import { CustomerChatTab } from './chat-tab';
 import { CustomerCommunicationsTab } from './communications-tab';
@@ -423,6 +424,7 @@ export default function CustomerDetailPage() {
               </div>
             </CardContent>
           </Card>
+          <BillToCard customer={c} />
           <DepositExemptCard customerId={c.id} exempt={c.depositExempt} />
           <MarketingPreferenceCard customerId={c.id} optOutAt={c.marketingOptOutAt} />
           <ReferralCodeCard customerId={c.id} />

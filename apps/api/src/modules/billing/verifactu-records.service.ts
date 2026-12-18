@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 
 import { Injectable } from '@nestjs/common';
-import { isValidSpanishTaxId, normalizeTaxId, type VerifactuRecordDto } from '@storageos/shared';
+import {
+  billToParty,
+  isValidSpanishTaxId,
+  normalizeTaxId,
+  type VerifactuRecordDto,
+} from '@storageos/shared';
 
 import {
   breakdownFromItems,
@@ -14,6 +19,7 @@ import { computeAltaHash, computeAnulacionHash } from './verifactu-hash';
 import { ownerInstallationNumber, verifactuInstallationNumber } from './verifactu-installation';
 
 import type { Customer, Invoice, InvoiceItem, Prisma, VerifactuRecord } from '@storageos/database';
+import type { BillToParty } from '@storageos/shared';
 
 type Db = Prisma.TransactionClient;
 
@@ -74,7 +80,7 @@ export function recipientId(
  * empresa o nombre y apellidos (la AEAT exige el campo siempre).
  */
 export function recipientName(
-  customer: Pick<Customer, 'customerType' | 'companyName' | 'firstName' | 'lastName'> | null,
+  customer: Pick<BillToParty, 'customerType' | 'companyName' | 'firstName' | 'lastName'> | null,
 ): string {
   if (!customer) return 'Cliente sin identificar';
   if (customer.customerType === 'business') return customer.companyName ?? 'Empresa sin nombre';
@@ -539,8 +545,9 @@ export class VerifactuRecordsService {
       ...(invoice.customer
         ? {
             recipient: {
-              name: recipientName(invoice.customer),
-              ...recipientId(invoice.customer),
+              // Con «Facturar a otros datos», el destinatario es ese.
+              name: recipientName(billToParty(invoice.customer)),
+              ...recipientId(billToParty(invoice.customer)),
             },
           }
         : {}),

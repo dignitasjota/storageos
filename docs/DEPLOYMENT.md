@@ -5544,3 +5544,9 @@ Probado con el equipo real: con solo el PIN la controladora Dahua **no apunta qu
 - El inquilino ve en el área de clientes, en la página sin conexión y en el correo de acceso lo que tiene que teclear (`12#4567#`). El equipo lo ve en Accesos → Credenciales.
 
 **Antes de desplegar**: ningún negocio tiene todavía un gateway en producción, así que no hay inquilinos que avisar. Si lo hubiera, sus códigos cambian de número en cuanto el gateway pregunte: hay que avisarles de lo que tienen que teclear.
+
+## §300. Datos de facturación propios del inquilino (2026-12-18)
+
+Migración `20270614100000_customer_bill_to` (se aplica sola): columnas `bill_to_*` en `customers`.
+
+En la ficha del inquilino (pestaña Datos), la tarjeta **«Datos de facturación»** permite **«Facturar a otros datos»**: razón social o nombre, NIF o CIF, dirección fiscal, código postal, ciudad y país. Desde ese momento sus facturas nuevas salen a nombre de esos datos (PDF, Veri\*Factu, Holded, libro de IVA, 347 y exportación para la asesoría, que usan los datos congelados al emitir). El contrato, el área de clientes y los avisos siguen con sus datos de contacto. Las facturas ya emitidas no cambian; para corregir una, rectificarla.

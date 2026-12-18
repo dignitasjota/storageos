@@ -2063,6 +2063,14 @@ model Customer {
   mergedIntoCustomerId  String?      @map("merged_into_customer_id") @db.Uuid
   /// Empresas: a dónde van las facturas si no es el email de contacto.
   billingEmail          String?      @map("billing_email")
+  /// Facturar a otros datos (p. ej. su empresa): nombre o razón social y NIF
+  /// van juntos; si están, las facturas salen con estos datos.
+  billToName            String?      @map("bill_to_name")
+  billToTaxId           String?      @map("bill_to_tax_id")
+  billToAddress         String?      @map("bill_to_address")
+  billToPostalCode      String?      @map("bill_to_postal_code")
+  billToCity            String?      @map("bill_to_city")
+  billToCountry         String?      @map("bill_to_country")
   /// Días para pagar sus facturas; null = los del negocio (`tenants.invoice_due_days`).
   invoiceDueDays        Int?         @map("invoice_due_days")
   /// Plan Administrador: cliente que representa a un propietario (facturas de

@@ -803,6 +803,8 @@ export class InvoiceToolsService {
               email: true,
               billingEmail: true,
               documentNumber: true,
+              billToName: true,
+              billToTaxId: true,
             },
           },
         },
@@ -845,7 +847,10 @@ export class InvoiceToolsService {
         ) {
           warnings.push('contract_ending');
         }
-        if (c?.customerType === 'business' && !c.documentNumber) warnings.push('no_tax_id');
+        // Con «Facturar a otros datos» se factura con ese NIF.
+        if (c?.customerType === 'business' && !c.documentNumber && !c.billToTaxId) {
+          warnings.push('no_tax_id');
+        }
         if (debts.some((d) => d.customerId === i.customerId && d.id !== i.id)) {
           warnings.push('previous_debt');
         }
