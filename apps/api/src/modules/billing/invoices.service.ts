@@ -25,6 +25,7 @@ import {
   legacyBalanceNumber,
 } from '@storageos/shared';
 
+import { BILL_TO_SELECT, billToParty } from '../../common/bill-to';
 import { assertCashDayOpen, invoiceFacilityId } from '../../common/cash-day';
 import { customerScopeWhere } from '../../common/customer-scope';
 import { assertFacilityAllowed, invoiceFacilityWhere } from '../../common/facility-scope';
@@ -3483,10 +3484,11 @@ export class InvoicesService {
         message: 'Una factura completa necesita un cliente identificado',
       });
     }
-    const c = await tx.customer.findUnique({
+    const row = await tx.customer.findUnique({
       where: { id: invoice.customerId },
-      select: { documentNumber: true, country: true },
+      select: BILL_TO_SELECT,
     });
+    const c = row ? billToParty(row) : null;
     const doc = (c?.documentNumber ?? '').trim();
     const spanish = (c?.country ?? 'ES').toUpperCase() === 'ES';
     if (!doc || (spanish && !isValidSpanishTaxId(doc))) {
@@ -5705,20 +5707,13 @@ export async function customerSnapshot(
   customerAddressSnapshot?: string | null;
 }> {
   if (!customerId) return {};
-  const c = await tx.customer.findUnique({
+  const row = await tx.customer.findUnique({
     where: { id: customerId },
-    select: {
-      customerType: true,
-      firstName: true,
-      lastName: true,
-      companyName: true,
-      documentNumber: true,
-      address: true,
-      postalCode: true,
-      city: true,
-    },
+    select: BILL_TO_SELECT,
   });
-  if (!c) return {};
+  if (!row) return {};
+  // Con «Facturar a otros datos», la factura queda a nombre de esos datos.
+  const c = billToParty(row);
   const name =
     c.customerType === 'business'
       ? (c.companyName ?? 'Empresa')

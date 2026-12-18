@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { isValidSpanishTaxId, normalizeTaxId, suggestEmailFix } from '@storageos/shared';
+import { billToDto, isValidSpanishTaxId, normalizeTaxId, suggestEmailFix } from '@storageos/shared';
 
 import { customerScopeWhere } from '../../common/customer-scope';
 import { insensitiveContains, insensitiveEquals } from '../../common/insensitive-match';
@@ -29,6 +29,7 @@ import type {
   CustomerDto,
   CustomerDuplicateDto,
   CustomerEmailStatusDto,
+  SetCustomerBillToInput,
   SetKycVerifiedInput,
   UpdateCustomerInput,
 } from '@storageos/shared';
@@ -273,6 +274,59 @@ export class CustomersService {
       entityType: 'Customer',
       entityId: updated.id,
       changes: changes as Prisma.InputJsonValue,
+      ipAddress: args.meta.ipAddress ?? null,
+      userAgent: args.meta.userAgent ?? null,
+    });
+    return this.toDto(updated);
+  }
+
+  /**
+   * «Facturar a otros datos»: sus facturas salen a nombre de estos datos (p. ej.
+   * su empresa). Las ya emitidas no cambian (llevan los datos congelados).
+   */
+  async setBillTo(args: {
+    tenantId: string;
+    userId: string;
+    customerId: string;
+    input: SetCustomerBillToInput;
+    meta: RequestMeta;
+  }): Promise<CustomerDto> {
+    await this.findOrThrow(args.tenantId, args.customerId);
+    const b = args.input.billTo;
+    const blank = (v: string | undefined) => (v?.trim() ? v.trim() : null);
+    const data = b
+      ? {
+          billToName: b.name,
+          billToTaxId: b.country === 'ES' ? normalizeTaxId(b.taxId) : b.taxId.trim(),
+          billToAddress: blank(b.address),
+          billToPostalCode: blank(b.postalCode),
+          billToCity: blank(b.city),
+          billToCountry: b.country,
+        }
+      : {
+          billToName: null,
+          billToTaxId: null,
+          billToAddress: null,
+          billToPostalCode: null,
+          billToCity: null,
+          billToCountry: null,
+        };
+    const updated = await this.prisma.withTenant(
+      (tx) =>
+        tx.customer.update({
+          where: { id: args.customerId },
+          data,
+          include: CUSTOMER_COUNTS,
+        }),
+      args.tenantId,
+    );
+    await this.audit.write({
+      tenantId: args.tenantId,
+      userId: args.userId,
+      action: b ? 'customer.bill_to_set' : 'customer.bill_to_removed',
+      entityType: 'Customer',
+      entityId: updated.id,
+      changes: data as Prisma.InputJsonValue,
       ipAddress: args.meta.ipAddress ?? null,
       userAgent: args.meta.userAgent ?? null,
     });
@@ -608,6 +662,7 @@ export class CustomersService {
       emergencyContactName: row.emergencyContactName,
       emergencyContactPhone: row.emergencyContactPhone,
       billingEmail: row.billingEmail,
+      billTo: billToDto(row),
       invoiceDueDays: row.invoiceDueDays,
       notes: row.notes,
       tags: row.tags,

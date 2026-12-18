@@ -3,6 +3,7 @@ import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NON_CASH_PAYMENT_METHODS, type InvoiceDto } from '@storageos/shared';
 
+import { BILL_TO_SELECT, billToParty } from '../../common/bill-to';
 import { loadPendingFirstPayment } from '../../common/first-payment';
 import { todayInTimezone } from '../../common/format';
 import { invoiceDownloadKey, invoiceDownloadUrl } from '../../common/invoice-download-token';
@@ -268,28 +269,20 @@ export class InvoicePdfService implements OnModuleDestroy {
             .join(', '),
         };
     // En una simplificada puede no haber destinatario (cliente no identificado).
-    const customer = invoice.customerId
+    const row = invoice.customerId
       ? await this.prisma.withTenant(
           (tx) =>
             tx.customer.findUniqueOrThrow({
               where: { id: invoice.customerId as string },
-              select: {
-                firstName: true,
-                lastName: true,
-                companyName: true,
-                customerType: true,
-                documentType: true,
-                documentNumber: true,
-                email: true,
-                address: true,
-                city: true,
-                postalCode: true,
-                country: true,
-              },
+              select: { ...BILL_TO_SELECT, email: true },
             }),
           tenantId,
         )
       : null;
+    // Con «Facturar a otros datos», la factura va a nombre de esos datos.
+    const party = row ? billToParty(row) : null;
+    const customer =
+      row && party ? { ...party, country: party.country ?? 'ES', email: row.email } : null;
     return { tenant, owner, issuer, customer };
   }
 

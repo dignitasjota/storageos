@@ -1,3 +1,4 @@
+import type { CustomerBillToDto } from './bill-to';
 import type { ContractPreOpeningDto } from '../contracts/pre-opening';
 import type { MessageAttachmentDto } from '../messages';
 import type {
@@ -49,6 +50,8 @@ export interface CustomerDto {
   portalAccessEnabled: boolean;
   /** Empresas: a dónde van las facturas si no es el email de contacto. */
   billingEmail: string | null;
+  /** Facturar a otros datos (p. ej. su empresa); null = los de contacto. */
+  billTo: CustomerBillToDto | null;
   /** Días para pagar sus facturas; null = los del negocio. */
   invoiceDueDays: number | null;
   activeContracts: number;
