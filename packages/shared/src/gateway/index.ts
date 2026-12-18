@@ -499,3 +499,5 @@ export const UpdateControllerDoorSchema = z
     message: 'Debes enviar al menos un campo',
   });
 export type UpdateControllerDoorInput = z.infer<typeof UpdateControllerDoorSchema>;
+
+export * from './maintenance';

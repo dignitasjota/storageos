@@ -306,6 +306,11 @@ export const ADMIN_CRON_INFO: Record<string, AdminCronInfo> = {
     'Conexión de los gateways',
     'Avisa al negocio y al super admin cuando un gateway deja de hablar con TrasterOS.',
   ),
+  'access.gateway-maintenance': cron(
+    'access',
+    'Mantenimiento de los gateways',
+    'Cierra los mantenimientos vencidos y avisa de los que no levantan el túnel.',
+  ),
   'inventory.reconciliation': cron(
     'access',
     'Descuadres de trasteros',

@@ -3,6 +3,7 @@ import { Cron } from '@nestjs/schedule';
 
 import { AccessCredentialsService } from './access-credentials.service';
 import { AccessDevicesService } from './access-devices.service';
+import { GatewayMaintenanceService } from './gateway/gateway-maintenance.service';
 import { GatewayWatchService } from './gateway/gateway-watch.service';
 
 /**
@@ -17,6 +18,7 @@ export class AccessSweepCron {
     private readonly credentials: AccessCredentialsService,
     private readonly devices: AccessDevicesService,
     private readonly gateways: GatewayWatchService,
+    private readonly maintenance: GatewayMaintenanceService,
   ) {}
 
   @Cron('*/15 * * * *', { name: 'access.sweep' })
@@ -37,5 +39,14 @@ export class AccessSweepCron {
   async gatewayHealth(): Promise<void> {
     const notified = await this.gateways.checkOffline();
     if (notified > 0) this.logger.warn(`[access] ${notified} gateways sin conexión`);
+  }
+
+  /** Mantenimientos vencidos (se cierran) y los que no levantan el túnel (aviso). */
+  @Cron('* * * * *', { name: 'access.gateway-maintenance' })
+  async gatewayMaintenance(): Promise<void> {
+    const { expired, notReady } = await this.maintenance.sweep();
+    if (expired + notReady > 0) {
+      this.logger.log(`[access] mantenimiento: ${expired} vencidos, ${notReady} sin túnel`);
+    }
   }
 }

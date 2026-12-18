@@ -5494,12 +5494,44 @@ model Gateway {
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  facility    Facility           @relation(fields: [facilityId], references: [id], onDelete: Cascade)
-  controllers AccessController[]
+  tenant              Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  facility            Facility                    @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  controllers         AccessController[]
+  maintenanceSessions GatewayMaintenanceSession[]
 
   @@index([tenantId])
   @@map("gateways")
+}
+
+/// Sesión de mantenimiento a distancia (túnel WireGuard bajo demanda). Global, sin RLS:
+/// solo la conexión de administración.
+model GatewayMaintenanceSession {
+  id                  String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  gatewayId           String    @map("gateway_id") @db.Uuid
+  tenantId            String    @map("tenant_id") @db.Uuid
+  openedById          String?   @map("opened_by_id") @db.Uuid
+  reason              String
+  slot                Int
+  gatewayAddress      String    @map("gateway_address")
+  technicianAddress   String    @map("technician_address")
+  technicianPublicKey String    @map("technician_public_key")
+  gatewayPublicKey    String?   @map("gateway_public_key")
+  sshPublicKey        String    @map("ssh_public_key")
+  sshHostKey          String?   @map("ssh_host_key")
+  expiresAt           DateTime  @map("expires_at") @db.Timestamptz(6)
+  readyAt             DateTime? @map("ready_at") @db.Timestamptz(6)
+  notReadyNotifiedAt  DateTime? @map("not_ready_notified_at") @db.Timestamptz(6)
+  closedAt            DateTime? @map("closed_at") @db.Timestamptz(6)
+  /// expired | closed_by_admin | closed_by_cloud | gateway_error | gateway_removed.
+  closedReason        String?   @map("closed_reason")
+  closeError          String?   @map("close_error")
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  gateway  Gateway     @relation(fields: [gatewayId], references: [id], onDelete: Cascade)
+  openedBy SuperAdmin? @relation("GatewayMaintenanceOpener", fields: [openedById], references: [id], onDelete: SetNull)
+
+  @@index([gatewayId, createdAt(sort: Desc)])
+  @@map("gateway_maintenance_sessions")
 }
 
 /// Versión del programa del gateway (global, sin RLS: solo la conexión de administración).
@@ -5764,6 +5796,9 @@ enum SupportTicketPriority {
 /// (JWT con purpose='superadmin', SUPER_ADMIN_JWT_SECRET).
 model SuperAdmin {
   approvalsRequested AdminApprovalRequest[] @relation("ApprovalRequester")
+  maintenanceSessions GatewayMaintenanceSession[] @relation("GatewayMaintenanceOpener")
+  /// Clave pública SSH para entrar en los gateways durante un mantenimiento.
+  sshPublicKey       String?                @map("ssh_public_key")
   approvalsDecided   AdminApprovalRequest[] @relation("ApprovalDecider")
   id                              String         @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   email                           String         @unique
