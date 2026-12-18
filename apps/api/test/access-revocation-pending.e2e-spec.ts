@@ -212,13 +212,18 @@ describe('Bloqueo del realquiler con la revocación pendiente (e2e)', () => {
     expect(retryOffline.status).toBe(200);
     expect(retryOffline.body.removed).toBe(false);
 
-    // Vuelve la conexión: se quita en el momento y el A ya se puede alquilar.
+    // Vuelve la conexión: se quita en el momento y el A ya se puede alquilar. El gateway sigue
+    // trabajando y puede quitarlo él solo antes que el reintento: entonces la fila ya no existe.
     await gw.setBroken('Pasillo', false);
     const retry = await request(server)
       .post(`/access/pending-revocations/${syncId}/retry`)
       .set(auth);
-    expect(retry.status).toBe(200);
-    expect(retry.body.removed).toBe(true);
+    if (retry.status === 404) {
+      expect(await eventually(async () => !(await inLock(credId)))).toBe(true);
+    } else {
+      expect(retry.status).toBe(200);
+      expect(retry.body.removed).toBe(true);
+    }
     expect(await inLock(credId)).toBe(false);
     // El otro PIN de Ana (el de la firma) lo quita el gateway en su siguiente intento.
     await Promise.all(
