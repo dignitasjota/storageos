@@ -119,6 +119,17 @@ function noteText(p: Record<string, unknown>): { title: string; detail: string |
         title: 'Plazo para firmar y pagar ampliado',
         detail: [`Hasta el ${dayTime(p.to)}`, str(p.reason)].filter(Boolean).join(' · '),
       };
+    case 'deposit_waived':
+      return {
+        title: 'Sin fianza',
+        detail: [
+          `Se quita la fianza de ${formatEur(num(p.amount))}`,
+          str(p.receiptNumber) ? `justificante ${str(p.receiptNumber)} anulado` : '',
+          str(p.reason),
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      };
     case 'deposit_settled':
       return {
         title: 'Fianza liquidada',
