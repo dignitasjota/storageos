@@ -276,6 +276,11 @@ export const GatewayStatusSchema = z.object({
       ok: z.boolean(),
       error: z.string().trim().max(300).optional(),
       at: z.string().datetime(),
+      /**
+       * Volvió atrás por algo ajeno a la versión (sin conexión durante el plazo): se puede
+       * volver a intentar, no se apunta como fallida.
+       */
+      retryable: z.boolean().optional(),
     })
     .optional(),
   controllers: z
@@ -366,6 +371,8 @@ export interface GatewayLastUpdateDto {
   ok: boolean;
   error: string | null;
   at: string;
+  /** Volvió atrás por algo ajeno a la versión: se vuelve a intentar. */
+  retryable?: boolean;
 }
 
 // ============================================================================

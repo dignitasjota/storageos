@@ -1,3 +1,5 @@
+import { pipeline } from 'node:stream/promises';
+
 import {
   Body,
   Controller,
@@ -30,6 +32,7 @@ import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../../common/decorators/public.decorator';
 import { ThrottleLogin } from '../../../common/decorators/throttle-presets';
+import { PrismaAdminService } from '../../database/prisma-admin.service';
 
 import { GatewayAgentService } from './gateway-agent.service';
 import { GatewayMaintenanceService } from './gateway-maintenance.service';
@@ -65,6 +68,7 @@ export class GatewayAgentController {
     private readonly orders: GatewayOrdersService,
     private readonly releases: GatewayReleasesService,
     private readonly maintenance: GatewayMaintenanceService,
+    private readonly admin: PrismaAdminService,
   ) {}
 
   @ThrottleLogin()
@@ -131,14 +135,25 @@ export class GatewayAgentController {
   @UseGuards(GatewayGuard)
   @Get('releases/:version/:arch')
   async release(
+    @CurrentGateway() gw: GatewayIdentity,
     @Param('version') version: string,
     @Param('arch') arch: string,
     @Res() res: Response,
   ): Promise<void> {
-    const body = await this.releases.binary(version, arch);
+    const { updateChannel } = await this.admin.gateway.findUniqueOrThrow({
+      where: { id: gw.id },
+      select: { updateChannel: true },
+    });
+    // En flujo: todos actualizan en la misma franja y el binario no cabe muchas veces en memoria.
+    const { stream, size } = await this.releases.binary(version, arch, { updateChannel });
     res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('Content-Length', String(body.length));
-    res.end(body);
+    res.setHeader('Content-Length', String(size));
+    try {
+      await pipeline(stream, res);
+    } catch {
+      // El gateway cortó la descarga (o se cayó el almacén a mitad): ya no hay respuesta que dar.
+      res.destroy();
+    }
   }
 
   /** Sesión de mantenimiento abierta para este equipo (lo pregunta su servicio aparte). */

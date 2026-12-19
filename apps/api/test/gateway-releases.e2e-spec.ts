@@ -44,8 +44,12 @@ describe('Versiones del gateway (e2e)', () => {
     superadmin = { Authorization: `Bearer ${login.body.accessToken as string}` };
   });
 
+  // Las de la segunda prueba: un número propio para no chocar con ninguna otra.
+  const line = `77.${Date.now() % 100000}`;
+  const lineVersions = [`${line}.0`, `${line}.1-beta.9`, `${line}.1-beta.10`];
+
   afterAll(async () => {
-    await db.gatewayRelease.deleteMany({ where: { version } });
+    await db.gatewayRelease.deleteMany({ where: { version: { in: [version, ...lineVersions] } } });
     await app.close();
     await db.$disconnect();
     await cleanupTestTenants();
@@ -208,5 +212,116 @@ describe('Versiones del gateway (e2e)', () => {
     expect(await db.notification.count({ where: { tenantId, type: 'access.gateway_back' } })).toBe(
       1,
     );
+  });
+
+  /** Sube y publica una versión; devuelve el binario y la dirección de subida. */
+  async function release(v: string, channel: 'testing' | 'stable') {
+    const bin = Buffer.from(`binario ${v}`);
+    const sha = createHash('sha256').update(bin).digest('hex');
+    const signature = signRelease(gatewayReleaseMessage(v, 'arm64', sha));
+    const created = await http()
+      .post('/gateway-releases')
+      .set(ci)
+      .send({ version: v, files: [{ arch: 'arm64', sha256: sha, size: bin.length, signature }] })
+      .expect(201);
+    const uploadUrl = created.body.uploads[0].url as string;
+    await fetch(uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: bin,
+    });
+    const id = created.body.id as string;
+    await http().post(`/gateway-releases/${id}/complete`).set(ci).expect(200);
+    await http()
+      .post(`/admin/gateway-releases/${id}/publish`)
+      .set(superadmin)
+      .send({ channel })
+      .expect(201);
+    return { id, bin, uploadUrl };
+  }
+
+  it('nunca hacia atrás, sufijos numéricos, la anterior no fallida, en flujo y sin sustituir', async () => {
+    const [v0, v9, v10] = lineVersions as [string, string, string];
+    const r0 = await release(v0, 'testing');
+    await release(v9, 'testing');
+    const r10 = await release(v10, 'testing');
+
+    const owner = await registerVerifiedUser(app, 'gwrel2');
+    await setTenantPlan(owner.slug, 'starter');
+    const me = await http()
+      .get('/auth/me')
+      .set({ Authorization: `Bearer ${owner.accessToken}` });
+    const tenantId = me.body.tenant.id as string;
+    const { facilityId } = await createFacilityWithUnits(app, owner.accessToken, { unitsCount: 1 });
+    const base = `/admin/tenants/${tenantId}/gateways`;
+    const gw = await http()
+      .post(base)
+      .set(superadmin)
+      .send({ facilityId, name: 'Pruebas' })
+      .expect(201);
+    const gateway = new FakeGateway(app);
+    await gateway.enrol(gw.body.code as string);
+    const status = async (installed: string, extra: object = {}) =>
+      (
+        await gateway
+          .post('status', { version: installed, arch: 'arm64', controllers: [], ...extra })
+          .expect(200)
+      ).body as GatewayStatusResultDto;
+    const download = (v: string) =>
+      gateway
+        .get(`releases/${v}/arm64`)
+        .buffer(true)
+        .parse((res, cb) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (c: Buffer) => chunks.push(c));
+          res.on('end', () => cb(null, Buffer.concat(chunks)));
+        });
+
+    // En el grupo estable no ve las de pruebas, ni las puede descargar.
+    expect((await status(v0)).update).toBeNull();
+    expect((await download(v0)).status).toBe(404);
+
+    await http()
+      .patch(`${base}/${gateway.id}`)
+      .set(superadmin)
+      .send({ updateChannel: 'testing' })
+      .expect(200);
+    // beta.10 es más nueva que beta.9.
+    expect((await status(v0)).update).toMatchObject({ version: v10 });
+
+    // Volvió atrás por algo ajeno a la versión: no se apunta, se vuelve a ofrecer.
+    const at = () => new Date(Date.now() + Math.random() * 1000).toISOString();
+    const retryable = { version: v10, ok: false, retryable: true, error: 'sin conexión', at: at() };
+    expect((await status(v0, { update: retryable })).update).toMatchObject({ version: v10 });
+    let row = await db.gateway.findUniqueOrThrow({ where: { id: gateway.id } });
+    expect(row.failedVersions).not.toContain(v10);
+    expect(row.lastUpdate).toMatchObject({ version: v10, ok: false, retryable: true });
+
+    // Falló de verdad con la más nueva: se le ofrece la anterior que no ha fallado.
+    const failed = { version: v10, ok: false, error: 'no arranca', at: at() };
+    expect((await status(v0, { update: failed })).update).toMatchObject({ version: v9 });
+    row = await db.gateway.findUniqueOrThrow({ where: { id: gateway.id } });
+    expect(row.failedVersions).toContain(v10);
+
+    // Con la beta.10 ya instalada y retirada, no se le baja a ninguna anterior.
+    await http().patch(`${base}/${gateway.id}`).set(superadmin).send({ retryFailedUpdates: true });
+    await http()
+      .post(`/admin/gateway-releases/${r10.id}/publish`)
+      .set(superadmin)
+      .send({ channel: null })
+      .expect(201);
+    expect((await status(v10)).update).toBeNull();
+    // La retirada ya no se descarga.
+    expect((await download(v10)).status).toBe(404);
+
+    // Lo comprobado no lo sustituye la dirección de subida (aún vale unos minutos).
+    await fetch(r0.uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: Buffer.from('binario cambiado'),
+    });
+    const got = await download(v0).expect(200);
+    expect(Buffer.compare(got.body as Buffer, r0.bin)).toBe(0);
+    expect(got.headers['content-length']).toBe(String(r0.bin.length));
   });
 });

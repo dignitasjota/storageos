@@ -267,7 +267,7 @@ function GatewayItem({
                 <span className={g.lastUpdate.ok ? undefined : 'text-destructive'}>
                   {g.lastUpdate.ok
                     ? `Actualizado a la ${g.lastUpdate.version} el ${formatDateTime(g.lastUpdate.at)}`
-                    : `Volvió a la anterior con la ${g.lastUpdate.version} (${formatDateTime(g.lastUpdate.at)}): ${g.lastUpdate.error ?? 'sin detalle'}`}
+                    : `Volvió a la anterior con la ${g.lastUpdate.version} (${formatDateTime(g.lastUpdate.at)}): ${g.lastUpdate.error ?? 'sin detalle'}${g.lastUpdate.retryable ? '. Lo vuelve a intentar la próxima madrugada' : ''}`}
                 </span>
               )}
               {canEdit && g.failedVersions.length > 0 && (

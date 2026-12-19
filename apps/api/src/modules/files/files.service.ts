@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
 
 import {
+  CopyObjectCommand,
   CreateBucketCommand,
   DeleteObjectCommand,
   GetObjectCommand,
@@ -400,6 +402,33 @@ export class FilesService implements OnModuleInit {
     );
     const bytes = await res.Body!.transformToByteArray();
     return Buffer.from(bytes);
+  }
+
+  /** El objeto en flujo, sin cargarlo entero en memoria (binarios grandes). */
+  async getObjectStream(args: {
+    bucket: PresignArgs['bucket'];
+    key: string;
+  }): Promise<{ stream: Readable; size: number | null }> {
+    const res = await this.s3.send(
+      new GetObjectCommand({ Bucket: this.bucketMap[args.bucket], Key: args.key }),
+    );
+    const body = res.Body;
+    if (!body) throw new Error(`objeto vacío: ${args.key}`);
+    const stream =
+      body instanceof Readable ? body : Readable.from(body as AsyncIterable<Uint8Array>);
+    return { stream, size: res.ContentLength ?? null };
+  }
+
+  /** Copia un objeto dentro del mismo bucket (p. ej. a su sitio definitivo). */
+  async copyObject(bucket: PresignArgs['bucket'], from: string, to: string): Promise<void> {
+    const name = this.bucketMap[bucket];
+    await this.s3.send(
+      new CopyObjectCommand({
+        Bucket: name,
+        Key: to,
+        CopySource: `${name}/${from.split('/').map(encodeURIComponent).join('/')}`,
+      }),
+    );
   }
 
   /**

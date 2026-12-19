@@ -26,6 +26,7 @@ import { FilesService } from '../../files/files.service';
 import { verifyGatewaySignature } from './gateway-signature';
 
 import type { Prisma } from '@storageos/database';
+import type { Readable } from 'node:stream';
 
 /** Tamaño máximo de un binario. */
 export const GATEWAY_RELEASE_MAX_BYTES = 64 * 1024 * 1024;
@@ -57,11 +58,17 @@ export type CreateGatewayReleaseInput = z.infer<typeof CreateGatewayReleaseSchem
 
 type ReleaseWithFiles = Prisma.GatewayReleaseGetPayload<{ include: { files: true } }>;
 
-/** Compara `1.10.0` con `1.9.3`: >0 si a es más nueva. Un sufijo (`-beta`) va antes. */
+/**
+ * Compara `1.10.0` con `1.9.3`: >0 si a es más nueva. Un sufijo (`-beta`) va antes, y sus
+ * partes se comparan como en semver: las numéricas como números (`beta.10` > `beta.9`), y
+ * un número antes que un texto.
+ */
 export function compareVersions(a: string, b: string): number {
   const parse = (v: string) => {
-    const [core, pre] = v.split('-', 2) as [string, string | undefined];
-    return { nums: core.split('.').map((n) => Number(n) || 0), pre: pre ?? null };
+    const dash = v.indexOf('-');
+    const core = dash === -1 ? v : v.slice(0, dash);
+    const pre = dash === -1 ? null : v.slice(dash + 1);
+    return { nums: core.split('.').map((n) => Number(n) || 0), pre };
   };
   const x = parse(a);
   const y = parse(b);
@@ -72,7 +79,30 @@ export function compareVersions(a: string, b: string): number {
   if (x.pre === y.pre) return 0;
   if (x.pre === null) return 1;
   if (y.pre === null) return -1;
-  return x.pre < y.pre ? -1 : 1;
+  const xs = x.pre.split('.');
+  const ys = y.pre.split('.');
+  for (let i = 0; i < Math.max(xs.length, ys.length); i++) {
+    const p = xs[i];
+    const q = ys[i];
+    if (p === undefined) return -1;
+    if (q === undefined) return 1;
+    const pn = /^\d+$/.test(p);
+    const qn = /^\d+$/.test(q);
+    if (pn && qn) {
+      const d = Number(p) - Number(q);
+      if (d !== 0) return d;
+    } else if (pn !== qn) {
+      return pn ? -1 : 1;
+    } else if (p !== q) {
+      return p < q ? -1 : 1;
+    }
+  }
+  return 0;
+}
+
+/** Qué grupos de versiones le valen a un gateway según su canal. */
+function channelsFor(updateChannel: string): GatewayReleaseChannel[] {
+  return updateChannel === 'testing' ? ['testing', 'stable'] : ['stable'];
 }
 
 /**
@@ -115,8 +145,17 @@ export class GatewayReleasesService {
     return key;
   }
 
+  /** Donde sube la CI (con la dirección de subida). */
   private storageKey(version: string, arch: GatewayArch): string {
     return `platform/gateway-releases/${version}/trasteros-gateway-${arch}`;
+  }
+
+  /**
+   * Donde queda tras comprobarlo: la dirección de subida (vale 15 min) ya no lo puede
+   * sustituir.
+   */
+  private verifiedKey(version: string, arch: string): string {
+    return `platform/gateway-releases/${version}/verified/trasteros-gateway-${arch}`;
   }
 
   /** Paso 1: comprueba las firmas y da las direcciones para subir los binarios. */
@@ -195,22 +234,58 @@ export class GatewayReleasesService {
     }
     if (!release.uploadedAt) {
       for (const f of release.files) {
-        const body = await this.files
-          .getObject({ bucket: 'uploads', key: f.storageKey })
-          .catch(() => null);
-        const sha = body ? createHash('sha256').update(body).digest('hex') : null;
-        if (!body || body.length !== f.size || sha !== f.sha256) {
+        const check = await this.hashObject(f.storageKey).catch(() => null);
+        if (!check || check.size !== f.size || check.sha256 !== f.sha256) {
           throw new BadRequestException({
             code: 'file_mismatch',
-            message: body
+            message: check
               ? `El binario ${f.arch} subido no coincide con el firmado`
               : `Falta subir el binario ${f.arch}`,
           });
         }
       }
+      // Se pasa a su sitio definitivo y se vuelve a comprobar allí: lo que se sirve es
+      // exactamente lo verificado.
+      for (const f of release.files) {
+        const target = this.verifiedKey(release.version, f.arch);
+        if (f.storageKey === target) continue;
+        await this.files.copyObject('uploads', f.storageKey, target);
+        const check = await this.hashObject(target);
+        if (check.size !== f.size || check.sha256 !== f.sha256) {
+          throw new BadRequestException({
+            code: 'file_mismatch',
+            message: `El binario ${f.arch} ha cambiado mientras se comprobaba. Súbelo otra vez.`,
+          });
+        }
+        await this.admin.gatewayReleaseFile.update({
+          where: { id: f.id },
+          data: { storageKey: target },
+        });
+        await this.files.deleteObjects('uploads', [f.storageKey]).catch(() => undefined);
+      }
       await this.admin.gatewayRelease.update({ where: { id }, data: { uploadedAt: new Date() } });
     }
     return this.detail(id);
+  }
+
+  /** sha256 y tamaño de un objeto, leyéndolo en flujo. */
+  private async hashObject(key: string): Promise<{ sha256: string; size: number }> {
+    const { stream } = await this.files.getObjectStream({ bucket: 'uploads', key });
+    const hash = createHash('sha256');
+    let size = 0;
+    for await (const chunk of stream) {
+      const buf = chunk as Buffer;
+      size += buf.length;
+      if (size > GATEWAY_RELEASE_MAX_BYTES) {
+        stream.destroy();
+        throw new BadRequestException({
+          code: 'file_too_large',
+          message: 'El binario pasa del tamaño máximo',
+        });
+      }
+      hash.update(buf);
+    }
+    return { sha256: hash.digest('hex'), size };
   }
 
   async list(): Promise<GatewayReleaseDto[]> {
@@ -272,9 +347,9 @@ export class GatewayReleasesService {
   }
 
   /**
-   * La versión que le toca a un gateway: la más nueva publicada para su grupo que tenga
-   * binario para su arquitectura. No se le ofrece la que ya lleva ni una con la que volvió
-   * atrás. Si se retira la versión que lleva, se le ofrece la anterior.
+   * La versión que le toca a un gateway: la más nueva publicada para su grupo, con binario
+   * para su arquitectura, más nueva que la que lleva y con la que no haya vuelto atrás. Nunca
+   * una más antigua que la instalada (retirar una versión no hace bajar a nadie).
    */
   async offerFor(gw: {
     version: string | null;
@@ -282,21 +357,8 @@ export class GatewayReleasesService {
     updateChannel: string;
     failedVersions: string[];
   }): Promise<GatewayReleaseOfferDto | null> {
-    const channel = gw.updateChannel as GatewayUpdateChannel;
-    if (channel === 'paused' || !gw.arch) return null;
-    const releases = await this.admin.gatewayRelease.findMany({
-      where: {
-        uploadedAt: { not: null },
-        channel: { in: channel === 'testing' ? ['testing', 'stable'] : ['stable'] },
-        files: { some: { arch: gw.arch } },
-      },
-      include: { files: { where: { arch: gw.arch } } },
-    });
-    releases.sort((a, b) => compareVersions(b.version, a.version));
-    const target = releases[0];
-    if (!target || target.version === gw.version || gw.failedVersions.includes(target.version)) {
-      return null;
-    }
+    const target = await this.pickRelease(gw);
+    if (!target) return null;
     const file = target.files[0]!;
     return {
       version: target.version,
@@ -306,36 +368,82 @@ export class GatewayReleasesService {
     };
   }
 
-  /** El binario, para la descarga firmada del gateway. */
-  async binary(version: string, arch: string): Promise<Buffer> {
+  private async pickRelease(gw: {
+    version: string | null;
+    arch: string | null;
+    updateChannel: string;
+    failedVersions: string[];
+  }) {
+    const channel = gw.updateChannel as GatewayUpdateChannel;
+    if (channel === 'paused' || !gw.arch) return null;
+    const releases = await this.admin.gatewayRelease.findMany({
+      where: {
+        uploadedAt: { not: null },
+        channel: { in: channelsFor(channel) },
+        files: { some: { arch: gw.arch } },
+      },
+      include: { files: { where: { arch: gw.arch } } },
+    });
+    const installed = gw.version && GATEWAY_VERSION_REGEX.test(gw.version) ? gw.version : null;
+    return (
+      releases
+        .filter((r) => !gw.failedVersions.includes(r.version))
+        .filter((r) => !installed || compareVersions(r.version, installed) > 0)
+        .sort((a, b) => compareVersions(b.version, a.version))[0] ?? null
+    );
+  }
+
+  /**
+   * El binario, en flujo, para la descarga firmada del gateway: solo de una versión publicada
+   * para su grupo.
+   */
+  async binary(
+    version: string,
+    arch: string,
+    gw: { updateChannel: string },
+  ): Promise<{ stream: Readable; size: number }> {
     const file = await this.admin.gatewayReleaseFile.findFirst({
-      where: { arch, release: { version, uploadedAt: { not: null }, channel: { not: null } } },
+      where: {
+        arch,
+        release: {
+          version,
+          uploadedAt: { not: null },
+          channel: { in: channelsFor(gw.updateChannel) },
+        },
+      },
     });
     if (!file) {
       throw new NotFoundException({ code: 'release_not_found', message: 'Versión no encontrada' });
     }
-    return this.files.getObject({ bucket: 'uploads', key: file.storageKey });
+    const { stream } = await this.files.getObjectStream({
+      bucket: 'uploads',
+      key: file.storageKey,
+    });
+    return { stream, size: file.size };
   }
 
   /** La última estable, para el script de instalación. */
   async latestStable(arch: string): Promise<GatewayLatestReleaseDto> {
-    const offer = await this.offerFor({
+    const release = await this.pickRelease({
       version: null,
       arch,
       updateChannel: 'stable',
       failedVersions: [],
     });
-    if (!offer) {
+    const file = release?.files[0];
+    if (!release || !file) {
       throw new NotFoundException({
         code: 'release_not_found',
         message: 'No hay ninguna versión publicada para esta arquitectura',
       });
     }
-    const url = await this.files.getPresignedGetUrl(
-      'uploads',
-      this.storageKey(offer.version, arch as GatewayArch),
-      15 * 60,
-    );
-    return { ...offer, url };
+    const url = await this.files.getPresignedGetUrl('uploads', file.storageKey, 15 * 60);
+    return {
+      version: release.version,
+      sha256: file.sha256,
+      size: file.size,
+      signature: file.signature,
+      url,
+    };
   }
 }
