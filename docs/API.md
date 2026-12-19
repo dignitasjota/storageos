@@ -4478,3 +4478,18 @@ Lo ve soporte; lo cambia el superadmin. Todo bajo `/admin/tenants/:tenantId/gate
 | PATCH, DELETE       | `/:id/controllers/:controllerId/doors/:deviceId` | `{name?, isActive?}`; borrar, solo sin códigos dentro (409 `door_has_codes`: antes se desactiva)                     |
 
 `POST /access/devices/:id/open` en una puerta con gateway espera hasta 10 s a que la controladora conteste; si no, `dispatched: false` con el motivo, y la orden caduca para que la puerta no se abra más tarde. `PATCH /access/devices/:id` no deja cambiar su conexión (400 `device_managed_by_gateway`).
+
+#### Revisión (2026-12-19, DEPLOYMENT §303)
+
+- `POST /v1/gateway/enrol` de un equipo nuevo: todas las órdenes de códigos del anterior (puestas y quitadas) pasan a `superseded`; el plan vuelve a poner lo que debe estar y manda quitar lo que salió y ya no debe estar.
+- `GET /v1/gateway/orders`: una orden `delivered` sin resultado en 30 min se sustituye por otra (salvo códigos con hora de inicio o franjas). Cada fallo seguido de un mismo código dobla la espera (`access_orders.attempt`; 5 min → 6 h, rechazos 1 h → 24 h) y no se reintenta mientras el gateway diga que la controladora no contesta. Si el gateway se desconecta durante la espera larga, contesta 401 `gateway_unauthorized` sin órdenes; sin Redis, la espera mira la base de datos cada 3 s.
+- `POST /v1/gateway/results`: el primer rechazo (`failed`) de un alta avisa al equipo (`access.code_rejected`). Tandas de hasta 30 s.
+- `POST /v1/gateway/events`: un acceso solo se apunta a un código si su número de usuario ya era suyo en la fecha del acceso (tarjeta reutilizada: la dada de alta entonces). Un registro nuevo con fecha anterior al alta de la controladora se guarda con `metadata.clockBehind: true`, sin contar usos, y avisa una vez al día (`access.controller_clock_behind`).
+- `POST /v1/gateway/status`: `update.retryable?: boolean`; con `true` se guarda en `lastUpdate` (con `retryable`) sin apuntar la versión en `failedVersions`. La oferta nunca es más antigua que la versión instalada y, si la más nueva falló, es la más nueva no fallida.
+- `GET /v1/gateway/releases/:version/:arch`: en flujo, solo versiones publicadas para el grupo del gateway (404 si no).
+- `GET /v1/gateway/maintenance`: 503 `maintenance_hub_unavailable` si el concentrador no da su clave (antes `{session: null}`). `GET /v1/internal/gateway-maintenance/peers` y lo que el API manda al concentrador llevan `expiresAt`. La sesión del panel: `ssh.command` = `ssh -p 2222 trasteros-soporte@<dirección>` y `ssh.knownHosts` = `[<dirección>]:2222 <tipo> <clave>`.
+- `GET /facilities/:id/delete-preview`: bloqueo `gateway_codes` con los códigos del gateway del local aún en las puertas (el borrado da 409 como con los demás bloqueos).
+- `GET /admin/tenants/:id/anonymize-preview`: aviso `gateway_connected`; `POST /admin/tenants/:id/anonymize` → 409 `gateway_connected` mientras haya un gateway conectado.
+- `POST /access/devices`: 409 `keypad_pins_exist` (`details.shortPins`) si el negocio tiene PIN de 4 cifras de número + PIN; `acceptKeypadPins: true` para darla de alta igualmente.
+- `POST /access/credentials`, `/rotate` y accesos temporales: un `rfidUid` de solo cifras dentro de los números de teclado (4001-9999, 40000-49999) → 400 (`rfid_like_keypad_number` en el servicio).
+- `GET /access/gateways` y `/access/credentials/:id/doors`: los errores de la controladora sin direcciones internas (el super admin los ve enteros). Ya no dan números de teclado: un PIN sin número aún cuenta como en camino.
