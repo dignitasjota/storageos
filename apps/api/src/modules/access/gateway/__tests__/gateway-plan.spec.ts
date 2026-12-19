@@ -111,7 +111,9 @@ describe('planOrders', () => {
 
   it('quita lo que salió, aunque no se sepa si llegó', () => {
     const plan = planOrders(new Map(), order({ status: 'delivered' }), sentPut, NOW);
-    expect(plan.create).toEqual([{ kind: 'remove', ref: '1000001', credentialId: 'c1' }]);
+    expect(plan.create).toEqual([
+      { kind: 'remove', ref: '1000001', credentialId: 'c1', attempt: 1 },
+    ]);
     expect(plan.supersede).toEqual(['o1']);
   });
 
@@ -148,6 +150,59 @@ describe('planOrders', () => {
       );
     expect(remove(3).create).toEqual([]);
     expect(kinds(remove(6))).toEqual(['remove']);
+  });
+
+  it('cada fallo seguido dobla la espera, y el intento se apunta', () => {
+    const ago = (min: number) => new Date(NOW.getTime() - min * 60_000);
+    const retry = (attempt: number, min: number) =>
+      planOrders(
+        new Map(),
+        order({ kind: 'remove', status: 'unconfirmed', attempt, finishedAt: ago(min) }),
+        sentPut,
+        NOW,
+      ).create;
+    expect(retry(3, 15)).toEqual([]); // 5 · 2² = 20 min
+    expect(retry(3, 21)).toEqual([
+      { kind: 'remove', ref: '1000001', credentialId: 'c1', attempt: 4 },
+    ]);
+    expect(retry(30, 6 * 60 - 1)).toEqual([]); // tope de 6 h
+    expect(retry(30, 6 * 60 + 1)).toHaveLength(1);
+  });
+
+  it('con la controladora sin conexión no se reintenta, pero lo nuevo sí se pide', () => {
+    const ago = new Date(NOW.getTime() - 24 * 60 * 60_000);
+    const failed = order({ status: 'failed', finishedAt: ago });
+    expect(planOrders(desired(), failed, sentPut, NOW, { controllerOnline: false }).create).toEqual(
+      [],
+    );
+    expect(
+      kinds(
+        planOrders(desired({ secretHash: 'h2' }), failed, sentPut, NOW, {
+          controllerOnline: false,
+        }),
+      ),
+    ).toEqual(['put']);
+  });
+
+  it('lo recogido y sin noticias en 30 minutos se vuelve a mandar', () => {
+    const at = (min: number) => new Date(NOW.getTime() - min * 60_000);
+    const plan = (min: number, over: Partial<PlanCredential> = {}) =>
+      planOrders(
+        desired(over),
+        order({
+          status: 'delivered',
+          deliveredAt: at(min),
+          fingerprint: desired(over).get('1000001')!.fingerprint,
+        }),
+        sentPut,
+        NOW,
+      );
+    expect(plan(10).create).toEqual([]);
+    const late = plan(31);
+    expect(late.supersede).toEqual(['o1']);
+    expect(late.create).toMatchObject([{ kind: 'put', attempt: 2 }]);
+    // Lo que el gateway guarda hasta su hora no caduca.
+    expect(plan(31, { validFrom: new Date('2027-01-01T00:00:00Z') }).create).toEqual([]);
   });
 });
 

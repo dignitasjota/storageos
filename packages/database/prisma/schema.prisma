@@ -5611,6 +5611,8 @@ model AccessOrder {
   fingerprint  String?
   doors        Int[]     @default([])
   error        String?
+  /// Intentos seguidos sin éxito con la misma referencia (1 = el primero).
+  attempt      Int       @default(1)
   expiresAt    DateTime? @map("expires_at") @db.Timestamptz(6)
   sentAt       DateTime? @map("sent_at") @db.Timestamptz(6)
   deliveredAt  DateTime? @map("delivered_at") @db.Timestamptz(6)

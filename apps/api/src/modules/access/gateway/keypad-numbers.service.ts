@@ -107,18 +107,49 @@ export class KeypadNumbersService {
     return row.id;
   }
 
-  /** Números que ya tienen los códigos en un local, sin dar ninguno nuevo. */
+  /**
+   * De quién es hoy cada número en un local, y desde cuándo, sin dar ninguno nuevo. Un
+   * acceso anterior a `since` era de otro código que tenía ese número.
+   */
   async existing(
     tx: Prisma.TransactionClient,
     facilityId: string,
     numbers: number[],
-  ): Promise<Map<number, string>> {
+  ): Promise<Map<number, { credentialId: string; since: Date }>> {
     if (numbers.length === 0) return new Map();
     const rows = await tx.accessKeypadNumber.findMany({
       where: { facilityId, number: { in: numbers } },
-      select: { credentialId: true, number: true },
+      select: { credentialId: true, number: true, createdAt: true },
     });
-    return new Map(rows.map((r) => [r.number, r.credentialId]));
+    return new Map(
+      rows.map((r) => [r.number, { credentialId: r.credentialId, since: r.createdAt }]),
+    );
+  }
+
+  /**
+   * Número de cada código en cada local, sin dar ninguno nuevo (para enseñar o contar).
+   * Solo los códigos que llegan a ese local.
+   */
+  async lookupMany(
+    tx: Prisma.TransactionClient,
+    facilityIds: string[],
+    credentials: (Pick<KeypadCredential, 'id' | 'method'> & { allowedFacilityIds: string[] })[],
+  ): Promise<Map<string, Map<string, number>>> {
+    const facilities = [...new Set(facilityIds)];
+    const out = new Map(facilities.map((f) => [f, new Map<string, number>()]));
+    const pins = credentials.filter((c) => c.method === 'pin');
+    if (facilities.length === 0 || pins.length === 0) return out;
+    const reach = new Map(pins.map((c) => [c.id, c.allowedFacilityIds]));
+    const rows = await tx.accessKeypadNumber.findMany({
+      where: { facilityId: { in: facilities }, credentialId: { in: pins.map((c) => c.id) } },
+      select: { credentialId: true, facilityId: true, number: true },
+    });
+    for (const r of rows) {
+      const allowed = reach.get(r.credentialId) ?? [];
+      if (allowed.length > 0 && !allowed.includes(r.facilityId)) continue;
+      out.get(r.facilityId)?.set(r.credentialId, r.number);
+    }
+    return out;
   }
 
   /**
@@ -128,22 +159,48 @@ export class KeypadNumbersService {
   async forCredentials(
     tx: Prisma.TransactionClient,
     tenantId: string,
-    credentials: (KeypadCredential & { allowedFacilityIds: string[] })[],
+    credentials: (KeypadCredential & {
+      allowedFacilityIds: string[];
+      status?: string;
+      expiresAt?: Date | null;
+    })[],
   ): Promise<Map<string, KeypadNumberView[]>> {
     const out = new Map<string, KeypadNumberView[]>();
     const pins = credentials.filter((c) => c.method === 'pin');
     if (pins.length === 0) return out;
+    // Siempre por el mismo orden (el de `ensureMany`): dos peticiones a la vez no se
+    // esperan una a otra en cruz.
     const gateways = await tx.gateway.findMany({
       where: { facility: { deletedAt: null } },
       select: { facilityId: true, facility: { select: { name: true } } },
-      orderBy: { createdAt: 'asc' },
+      orderBy: { facilityId: 'asc' },
     });
+    const now = new Date();
+    // Solo se da número a lo que vale: uno revocado o caducado se enseña con el que tenga.
+    const live = (c: (typeof pins)[number]) =>
+      (c.status === undefined || ['active', 'suspended', 'pending'].includes(c.status)) &&
+      (!c.expiresAt || c.expiresAt > now);
+    const seen = new Set<string>();
     for (const g of gateways) {
+      if (seen.has(g.facilityId)) continue;
+      seen.add(g.facilityId);
       const reach = pins.filter(
         (c) => c.allowedFacilityIds.length === 0 || c.allowedFacilityIds.includes(g.facilityId),
       );
       if (reach.length === 0) continue;
-      const numbers = await this.ensure(tx, tenantId, g.facilityId, reach);
+      const toAssign = reach.filter(live);
+      const numbers =
+        toAssign.length > 0
+          ? await this.ensure(tx, tenantId, g.facilityId, toAssign)
+          : new Map<string, number>();
+      const rest = reach.filter((c) => !live(c));
+      if (rest.length > 0) {
+        const rows = await tx.accessKeypadNumber.findMany({
+          where: { facilityId: g.facilityId, credentialId: { in: rest.map((c) => c.id) } },
+          select: { credentialId: true, number: true },
+        });
+        for (const r of rows) numbers.set(r.credentialId, r.number);
+      }
       for (const c of reach) {
         const number = numbers.get(c.id);
         if (number === undefined) continue;

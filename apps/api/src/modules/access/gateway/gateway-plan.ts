@@ -5,7 +5,7 @@ import { accessWindowsFrom } from '@storageos/shared';
 import { isPassSpent } from '../../../common/access-pass';
 import { syncRowShouldExist } from '../../../common/pending-access-revocation';
 
-import type { AccessCredential } from '@storageos/database';
+import type { AccessCredential, Prisma } from '@storageos/database';
 
 /**
  * Qué códigos tiene que tener una controladora y qué hay que pedirle para llegar ahí.
@@ -32,6 +32,56 @@ export type PlanCredential = Pick<
   | 'expiresAt'
 >;
 
+/**
+ * Lo que hace falta de una credencial para el plan y para darle número de usuario. Solo esto:
+ * el gateway pregunta cada pocos segundos.
+ */
+export const PLAN_CREDENTIAL_SELECT = {
+  id: true,
+  status: true,
+  method: true,
+  rfidUid: true,
+  secretHash: true,
+  secretEncrypted: true,
+  allowedFacilityIds: true,
+  allowedUnitIds: true,
+  allowedHours: true,
+  bypassCurfew: true,
+  maxUses: true,
+  usesCount: true,
+  firstUsedAt: true,
+  validFrom: true,
+  expiresAt: true,
+  customerId: true,
+  metadata: true,
+  createdAt: true,
+} satisfies Prisma.AccessCredentialSelect;
+
+/** Credenciales que pueden estar en las puertas de un local (las que llegan a él). */
+export function reachingFacilityWhere(
+  facilityId: string,
+  now = new Date(),
+): Prisma.AccessCredentialWhereInput {
+  return {
+    status: 'active',
+    method: { in: ['pin', 'rfid'] },
+    AND: [
+      {
+        OR: [
+          { allowedFacilityIds: { isEmpty: true } },
+          { allowedFacilityIds: { has: facilityId } },
+        ],
+      },
+      { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+    ],
+  };
+}
+
+/** ¿Esta credencial llega a ese local? */
+export function reachesFacility(c: { allowedFacilityIds: string[] }, facilityId: string): boolean {
+  return c.allowedFacilityIds.length === 0 || c.allowedFacilityIds.includes(facilityId);
+}
+
 export interface PlanDoor {
   door: number;
   facilityId: string;
@@ -54,16 +104,47 @@ export interface PlanOrder {
   status: string;
   fingerprint: string | null;
   finishedAt: Date | null;
+  /** Cuándo la recogió el gateway (`delivered`). */
+  deliveredAt?: Date | null;
+  /** Intentos seguidos sin éxito con esta referencia, contando esta orden (1 = el primero). */
+  attempt?: number;
 }
 
 export type PlannedOrder =
-  | { kind: 'put'; code: DesiredCode }
-  | { kind: 'remove'; ref: string; credentialId: string | null };
+  | { kind: 'put'; code: DesiredCode; attempt: number }
+  | { kind: 'remove'; ref: string; credentialId: string | null; attempt: number };
 
-/** Un código rechazado se vuelve a intentar pasado este tiempo. */
+/** Un código rechazado se vuelve a intentar pasado este tiempo (se dobla en cada fallo). */
 const RETRY_REJECTED_MS = 60 * 60_000;
+const RETRY_REJECTED_MAX_MS = 24 * 60 * 60_000;
 /** Quitar un código, o uno que no se sabe si entró, corre más prisa. */
 const RETRY_SOON_MS = 5 * 60_000;
+const RETRY_SOON_MAX_MS = 6 * 60 * 60_000;
+/**
+ * Una orden que el gateway recogió y de la que no ha dicho nada en este tiempo se da por no
+ * confirmada (se perdió en el camino o el gateway se reinició a mitad).
+ */
+export const DELIVERED_STALE_MS = 30 * 60_000;
+
+/** Lo que se espera antes de volver a mandar una orden que falló `attempt` veces seguidas. */
+export function retryDelayMs(kind: string, status: string, attempt: number): number {
+  const rejected = kind === 'put' && status === 'failed';
+  const base = rejected ? RETRY_REJECTED_MS : RETRY_SOON_MS;
+  const max = rejected ? RETRY_REJECTED_MAX_MS : RETRY_SOON_MAX_MS;
+  return Math.min(max, base * 2 ** Math.max(0, Math.min(attempt, 20) - 1));
+}
+
+/** Recogida por el gateway y sin noticias desde hace demasiado. */
+export function isStaleDelivered(
+  order: Pick<PlanOrder, 'status' | 'deliveredAt'>,
+  now: Date,
+): boolean {
+  return (
+    order.status === 'delivered' &&
+    !!order.deliveredAt &&
+    now.getTime() - order.deliveredAt.getTime() >= DELIVERED_STALE_MS
+  );
+}
 
 /**
  * Con qué número está en la controladora. Null: no es de los que ella lee, o aún no tiene
@@ -146,19 +227,21 @@ export function countPending(
   return pending;
 }
 
-const LIVE_OR_DONE = new Set(['pending', 'delivered', 'applied']);
-
 /**
  * @param last la orden más nueva de cada referencia, sin contar las sustituidas.
  * @param sent la más nueva de cada referencia que llegó a salir hacia el gateway: desde
  *   entonces el código puede estar en la controladora.
+ * @param opts.controllerOnline sin conexión con la controladora no se reintenta nada (lo
+ *   nuevo sí se pide: el gateway lo manda en cuanto vuelva).
  */
 export function planOrders(
   desired: Map<string, DesiredCode>,
   last: Map<string, PlanOrder>,
   sent: Map<string, { kind: string; credentialId: string | null }>,
   now = new Date(),
+  opts: { controllerOnline?: boolean } = {},
 ): { create: PlannedOrder[]; supersede: string[] } {
+  const online = opts.controllerOnline ?? true;
   const create: PlannedOrder[] = [];
   const supersede: string[] = [];
   const replace = (order: PlanOrder | undefined) => {
@@ -166,20 +249,36 @@ export function planOrders(
       supersede.push(order.id);
     }
   };
-  const waiting = (order: PlanOrder) => {
-    if (LIVE_OR_DONE.has(order.status)) return true;
-    const retryMs =
-      order.kind === 'put' && order.status === 'failed' ? RETRY_REJECTED_MS : RETRY_SOON_MS;
-    return !!order.finishedAt && now.getTime() - order.finishedAt.getTime() < retryMs;
+  /** ¿La orden no salió bien (o no se sabe) y ya no se espera noticia suya? */
+  const unsuccessful = (order: PlanOrder, scheduled: boolean) =>
+    order.status === 'failed' ||
+    order.status === 'unconfirmed' ||
+    (!scheduled && isStaleDelivered(order, now));
+  /** ¿Hay que esperar antes de pedirla otra vez? */
+  const waiting = (order: PlanOrder, scheduled: boolean) => {
+    if (order.status === 'pending' || order.status === 'applied') return true;
+    if (order.status === 'delivered') return scheduled || !isStaleDelivered(order, now);
+    if (!online) return true; // sin la controladora, reintentar solo llena la tabla
+    if (order.status === 'failed' || order.status === 'unconfirmed') {
+      const delay = retryDelayMs(order.kind, order.status, order.attempt ?? 1);
+      return !!order.finishedAt && now.getTime() - order.finishedAt.getTime() < delay;
+    }
+    return false;
   };
+  const nextAttempt = (prev: PlanOrder | undefined, kind: string, scheduled: boolean) =>
+    prev && prev.kind === kind && unsuccessful(prev, scheduled) ? (prev.attempt ?? 1) + 1 : 1;
 
   for (const code of desired.values()) {
     const prev = last.get(code.ref);
-    if (prev?.kind === 'put' && prev.fingerprint === code.fingerprint && waiting(prev)) {
-      continue;
-    }
+    const scheduled = isScheduled(code.credential, now);
+    const same = prev?.kind === 'put' && prev.fingerprint === code.fingerprint;
+    if (same && waiting(prev, scheduled)) continue;
     replace(prev);
-    create.push({ kind: 'put', code });
+    create.push({
+      kind: 'put',
+      code,
+      attempt: same ? nextAttempt(prev, 'put', scheduled) : 1,
+    });
   }
   for (const ref of new Set([...last.keys(), ...sent.keys()])) {
     if (desired.has(ref)) continue;
@@ -189,9 +288,14 @@ export function planOrders(
       replace(prev); // nunca salió: no hay nada que quitar
       continue;
     }
-    if (prev?.kind === 'remove' && waiting(prev)) continue;
+    if (prev?.kind === 'remove' && waiting(prev, false)) continue;
     replace(prev);
-    create.push({ kind: 'remove', ref, credentialId: before.credentialId });
+    create.push({
+      kind: 'remove',
+      ref,
+      credentialId: before.credentialId,
+      attempt: nextAttempt(prev, 'remove', false),
+    });
   }
   return { create, supersede };
 }
