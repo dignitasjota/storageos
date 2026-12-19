@@ -224,6 +224,30 @@ export class AccessDevicesService {
     return this.toDto(await this.findOrThrow(tenantId, id, facilityScope));
   }
 
+  /**
+   * Con gateway, los PIN son de 4 cifras y se teclean con el número de usuario delante: una
+   * cerradura que abre con el PIN solo no los entiende. Se avisa antes de darla de alta.
+   */
+  private async assertNoKeypadPins(tenantId: string): Promise<void> {
+    const short = await this.prisma.withTenant(async (tx) => {
+      if ((await tx.gateway.count()) === 0) return 0;
+      const [row] = await tx.$queryRaw<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM access_credentials
+        WHERE method = 'pin' AND status IN ('active', 'suspended', 'pending')
+          AND length(coalesce(secret_preview, '')) < 4`;
+      return row?.n ?? 0;
+    }, tenantId);
+    if (short === 0) return;
+    throw new ConflictException({
+      code: 'keypad_pins_exist',
+      message:
+        `Hay ${short === 1 ? 'un PIN' : `${short} PIN`} de 4 cifras con número de usuario (puertas con gateway). ` +
+        'Esta cerradura lee el PIN solo y no los aceptará: a quien tenga que abrirla habrá que cambiarle el PIN. ' +
+        'Los códigos nuevos serán de 6 a 8 cifras. Confirma para darla de alta igualmente.',
+      details: { shortPins: short },
+    });
+  }
+
   async create(args: {
     tenantId: string;
     userId: string;
@@ -235,6 +259,7 @@ export class AccessDevicesService {
     if (args.input.unitId) {
       await this.assertUnitInFacility(args.tenantId, args.input.unitId, args.input.facilityId);
     }
+    if (!args.input.acceptKeypadPins) await this.assertNoKeypadPins(args.tenantId);
     const apiKey = generateApiKey();
     const apiKeyHash = await argonHash(apiKey);
     const apiKeyPreview = apiKey.slice(0, 8);

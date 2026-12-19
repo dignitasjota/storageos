@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  activeSessions,
   buildRestore,
   desiredPeers,
   diffPeers,
   isTunnelAddress,
+  mergeReconcile,
   parseAllowedIps,
   validateSession,
 } from './rules.mjs';
@@ -82,7 +84,7 @@ test('lee la salida de wg', () => {
   assert.equal(m.get(K2), '(none)');
 });
 
-test('reglas: solo técnico → puerto 22 de su gateway, y nada sin la clave del gateway', () => {
+test('reglas: solo técnico → puerto 2222 de su gateway, y nada sin la clave del gateway', () => {
   const rules = buildRestore([
     session(),
     session({
@@ -91,7 +93,38 @@ test('reglas: solo técnico → puerto 22 de su gateway, y nada sin la clave del
       technicianAddress: '10.99.0.9',
     }),
   ]);
-  assert.match(rules, /-s 10\.99\.0\.5\/32 -d 10\.99\.0\.4\/32 -p tcp --dport 22/);
+  assert.match(rules, /-s 10\.99\.0\.5\/32 -d 10\.99\.0\.4\/32 -p tcp --dport 2222 /);
+  assert.doesNotMatch(rules, /--dport 22 /);
   assert.doesNotMatch(rules, /10\.99\.0\.9/);
   assert.match(rules, /-A TRST-MAINT -j DROP\nCOMMIT/);
+});
+
+test('caducidad: se lee y la vencida deja de contar', () => {
+  const at = '2026-12-19T10:00:00.000Z';
+  const s = validateSession(session({ expiresAt: at }));
+  assert.equal(s.expiresAt, Date.parse(at));
+  assert.equal(validateSession(session()).expiresAt, null);
+  assert.throws(() => validateSession(session({ expiresAt: 'mañana' })));
+  const now = Date.parse(at);
+  assert.deepEqual(activeSessions([s], now - 1), [s]);
+  assert.deepEqual(activeSessions([s], now), []);
+  assert.deepEqual(activeSessions([validateSession(session())], now + 1e9).length, 1);
+});
+
+test('repaso: no borra lo que se puso ni revive lo que se quitó mientras preguntaba', () => {
+  const a = validateSession(session());
+  const b = validateSession(session({ sessionId: '0193b1a2-7c3d-7e4f-8a9b-0c1d2e3f4a5c' }));
+  const c = validateSession(session({ sessionId: '0193b1a2-7c3d-7e4f-8a9b-0c1d2e3f4a5d' }));
+  // El repaso empezó en 10. b llegó por PUT en 11 (el API aún no la daba); c se quitó en 12
+  // (el API aún la daba); a la daba el API y nadie la tocó.
+  const current = new Map([
+    [a.sessionId, { session: a, gen: 3 }],
+    [b.sessionId, { session: b, gen: 11 }],
+  ]);
+  const removed = new Map([[c.sessionId, 12]]);
+  const next = mergeReconcile(current, [a, c], removed, 10);
+  assert.deepEqual([...next.keys()].sort(), [a.sessionId, b.sessionId].sort());
+  // Una puesta antes del repaso que el API ya no da, se va.
+  const old = mergeReconcile(new Map([[b.sessionId, { session: b, gen: 5 }]]), [], new Map(), 10);
+  assert.equal(old.size, 0);
 });

@@ -18,6 +18,9 @@ export function generateWireguardKeyPair(): { privateKey: string; publicKey: str
   return { privateKey: toStdBase64(jwk.d), publicKey: toStdBase64(jwk.x) };
 }
 
+/** Lo que vale la clave del concentrador antes de volver a pedirla. */
+const HUB_KEY_TTL_MS = 10 * 60_000;
+
 /** Clave pública del hub en pruebas (fija). */
 const STUB_HUB_PUBLIC_KEY = 'aHViLXB1YmxpYy1rZXktZm9yLWUyZS10ZXN0cy0wMDA=';
 
@@ -34,9 +37,12 @@ export class MaintenanceHubError extends Error {}
 @Injectable()
 export class GatewayMaintenanceHub {
   private readonly logger = new Logger(GatewayMaintenanceHub.name);
-  private cachedKey: string | null = null;
+  /** La clave del concentrador y cuándo se leyó (cambia si se redespliega con otra). */
+  private cachedKey: { key: string; at: number } | null = null;
   /** Solo en pruebas: lo que tendría el hub. */
   readonly stubSessions = new Map<string, GatewayMaintenanceHubPeerDto>();
+  /** Solo en pruebas: el concentrador no contesta al pedirle la clave. */
+  stubKeyDown = false;
 
   constructor(private readonly config: ConfigService) {}
 
@@ -63,15 +69,37 @@ export class GatewayMaintenanceHub {
     return this.stubbed || (!!this.hubUrl && !!this.token);
   }
 
+  /**
+   * La clave pública del concentrador. Se guarda unos minutos; si el concentrador no contesta
+   * al renovarla, vale la última conocida (solo cambia al redesplegarlo con otra clave). Si
+   * nunca la dio, lanza.
+   */
   async publicKey(): Promise<string> {
-    if (this.stubbed) return STUB_HUB_PUBLIC_KEY;
-    if (this.cachedKey) return this.cachedKey;
-    const info = (await this.call('GET', '/info')) as { publicKey?: unknown } | null;
-    if (typeof info?.publicKey !== 'string') {
-      throw new MaintenanceHubError('El concentrador no ha dado su clave');
+    if (this.stubbed) {
+      if (this.stubKeyDown) throw new MaintenanceHubError('El concentrador no responde');
+      return STUB_HUB_PUBLIC_KEY;
     }
-    this.cachedKey = info.publicKey;
-    return info.publicKey;
+    const cached = this.cachedKey;
+    if (cached && Date.now() - cached.at < HUB_KEY_TTL_MS) return cached.key;
+    try {
+      const info = (await this.call('GET', '/info')) as { publicKey?: unknown } | null;
+      if (typeof info?.publicKey !== 'string') {
+        throw new MaintenanceHubError('El concentrador no ha dado su clave');
+      }
+      this.cachedKey = { key: info.publicKey, at: Date.now() };
+      return info.publicKey;
+    } catch (err) {
+      if (cached) {
+        this.logger.warn(`hub: no se pudo renovar su clave, se usa la última (${String(err)})`);
+        return cached.key;
+      }
+      throw err;
+    }
+  }
+
+  /** Algo ha fallado al hablar con el concentrador: la próxima vez se vuelve a pedir su clave. */
+  private forgetKey(): void {
+    if (this.cachedKey) this.cachedKey = { ...this.cachedKey, at: 0 };
   }
 
   /** Crea o actualiza los peers de una sesión. Lanza si el hub no responde. */
@@ -100,6 +128,21 @@ export class GatewayMaintenanceHub {
     const base = this.hubUrl;
     const token = this.token;
     if (!base || !token) throw new MaintenanceHubError('Concentrador sin configurar');
+    try {
+      return await this.request(base, token, method, path, body);
+    } catch (err) {
+      this.forgetKey();
+      throw err;
+    }
+  }
+
+  private async request(
+    base: string,
+    token: string,
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<unknown> {
     let res: Response;
     try {
       res = await fetch(`${base.replace(/\/$/, '')}${path}`, {

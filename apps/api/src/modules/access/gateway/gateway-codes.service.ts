@@ -5,6 +5,7 @@ import {
   GATEWAY_OFFLINE_SECONDS,
 } from '@storageos/shared';
 
+import { sanitizeControllerError } from '../../../common/controller-error';
 import { assertFacilityAllowed } from '../../../common/facility-scope';
 import { holderNameOf, syncRowShouldExist } from '../../../common/pending-access-revocation';
 import { PrismaService } from '../../database/prisma.service';
@@ -12,9 +13,13 @@ import { PrismaService } from '../../database/prisma.service';
 import {
   codeRef,
   countPending,
+  DELIVERED_STALE_MS,
   desiredCodes,
   isScheduled,
+  isStaleDelivered,
+  PLAN_CREDENTIAL_SELECT,
   type PlanCredential,
+  reachesFacility,
 } from './gateway-plan';
 import { GatewaySignalService } from './gateway-signal.service';
 import { type KeypadCredential, KeypadNumbersService } from './keypad-numbers.service';
@@ -29,6 +34,7 @@ interface LastOrder {
   fingerprint: string | null;
   error: string | null;
   finishedAt: Date | null;
+  deliveredAt: Date | null;
   credentialId: string | null;
 }
 
@@ -36,6 +42,32 @@ interface LastOrder {
 const RETRY_WAIT_MS = 8_000;
 const MAX_ISSUES = 20;
 const BAD = new Set(['failed', 'unconfirmed']);
+
+/** Con problemas: rechazada, sin confirmar, o recogida y sin noticias (salvo si espera su hora). */
+function isBad(o: LastOrder, scheduled: Set<string>, now: Date): boolean {
+  if (BAD.has(o.status)) return true;
+  return isStaleDelivered(o, now) && !(o.credentialId && scheduled.has(o.credentialId));
+}
+
+/**
+ * Número de cada PIN en cada local, sin dar ninguno nuevo. El que aún no tiene (se le da
+ * cuando pregunta el gateway) lleva uno provisional negativo: cuenta como «en camino» y no
+ * coincide con ninguna orden.
+ */
+function withProvisional(
+  numbers: Map<string, Map<string, number>>,
+  credentials: Pick<PlanCredential, 'id' | 'method' | 'secretEncrypted' | 'allowedFacilityIds'>[],
+): Map<string, Map<string, number>> {
+  for (const [facilityId, local] of numbers) {
+    let next = -1;
+    for (const c of credentials) {
+      if (c.method !== 'pin' || !c.secretEncrypted || local.has(c.id)) continue;
+      if (!reachesFacility(c, facilityId)) continue;
+      local.set(c.id, next--);
+    }
+  }
+  return numbers;
+}
 
 const HOLDER = {
   holderName: true,
@@ -66,7 +98,8 @@ export class GatewayCodesService {
     return tx.$queryRaw<LastOrder[]>`
       SELECT DISTINCT ON (controller_id, ref)
              controller_id AS "controllerId", ref, kind, status, fingerprint, error,
-             finished_at AS "finishedAt", credential_id AS "credentialId"
+             finished_at AS "finishedAt", COALESCE(delivered_at, created_at) AS "deliveredAt",
+             credential_id AS "credentialId"
       FROM access_orders
       WHERE controller_id = ANY(${controllerIds}::uuid[])
         AND (${refs ?? null}::text[] IS NULL OR ref = ANY(${refs ?? null}::text[]))
@@ -75,9 +108,29 @@ export class GatewayCodesService {
   }
 
   private liveCredentials(tx: Prisma.TransactionClient) {
+    const now = new Date();
     return tx.accessCredential.findMany({
-      where: { status: 'active', method: { in: ['pin', 'rfid'] } },
+      where: {
+        status: 'active',
+        method: { in: ['pin', 'rfid'] },
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      },
+      select: PLAN_CREDENTIAL_SELECT,
     });
+  }
+
+  /** Números para contar y enseñar: se leen, nunca se dan aquí. */
+  private async numbersFor(
+    tx: Prisma.TransactionClient,
+    facilityIds: string[],
+    credentials: Pick<PlanCredential, 'id' | 'method' | 'secretEncrypted' | 'allowedFacilityIds'>[],
+  ): Promise<Map<string, Map<string, number>>> {
+    return withProvisional(await this.keypad.lookupMany(tx, facilityIds, credentials), credentials);
+  }
+
+  private scheduledIds(credentials: PlanCredential[]): Set<string> {
+    const now = new Date();
+    return new Set(credentials.filter((c) => isScheduled(c, now)).map((c) => c.id));
   }
 
   private pendingIn(
@@ -121,17 +174,20 @@ export class GatewayCodesService {
         controllers.map((c) => c.id),
       );
       const credentials = controllers.length > 0 ? await this.liveCredentials(tx) : [];
-      const numbers = await this.keypad.ensureMany(
+      const numbers = await this.numbersFor(
         tx,
         controllers.flatMap((c) => c.doors.map((d) => d.facilityId)),
         credentials,
       );
+      const scheduled = this.scheduledIds(credentials);
+      const now = new Date();
       return new Map(
         controllers.map((c) => [
           c.id,
           {
             pending: this.pendingIn(c.id, c.doors, credentials, orders, numbers),
-            failed: orders.filter((o) => o.controllerId === c.id && BAD.has(o.status)).length,
+            failed: orders.filter((o) => o.controllerId === c.id && isBad(o, scheduled, now))
+              .length,
           },
         ]),
       );
@@ -171,12 +227,14 @@ export class GatewayCodesService {
         gateways.flatMap((g) => g.controllers.map((c) => c.id)),
       );
       const credentials = await this.liveCredentials(tx);
-      const numbers = await this.keypad.ensureMany(
+      const numbers = await this.numbersFor(
         tx,
         gateways.map((g) => g.facilityId),
         credentials,
       );
-      const bad = orders.filter((o) => BAD.has(o.status));
+      const scheduled = this.scheduledIds(credentials);
+      const now = new Date();
+      const bad = orders.filter((o) => isBad(o, scheduled, now));
       const holders = new Map(
         (
           await tx.accessCredential.findMany({
@@ -200,14 +258,14 @@ export class GatewayCodesService {
               id: c.id,
               name: c.name,
               isOnline: online && c.isOnline,
-              lastError: c.lastError,
+              lastError: sanitizeControllerError(c.lastError),
               doors: c.doors.filter((d) => d.isActive).map((d) => d.name),
               codesPending: this.pendingIn(c.id, c.doors, credentials, orders, numbers),
               codesFailed: own.length,
               issues: own.slice(0, MAX_ISSUES).map((o) => ({
                 credentialId: o.credentialId,
                 holderName: (o.credentialId && holders.get(o.credentialId)) || 'Acceso borrado',
-                error: o.error ?? 'La controladora no lo ha confirmado',
+                error: sanitizeControllerError(o.error) ?? 'La controladora no lo ha confirmado',
               })),
             };
           }),
@@ -249,11 +307,16 @@ export class GatewayCodesService {
     controllerIds: string[],
     ref?: string,
   ): Promise<number> {
+    const stale = new Date(Date.now() - DELIVERED_STALE_MS);
     const { count } = await tx.accessOrder.updateMany({
       where: {
         controllerId: { in: controllerIds },
         kind: { not: 'open' },
-        status: { in: ['failed', 'unconfirmed'] },
+        OR: [
+          { status: { in: ['failed', 'unconfirmed'] } },
+          // Recogida y sin noticias: se vuelve a mandar también.
+          { status: 'delivered', deliveredAt: { lt: stale } },
+        ],
         ...(ref ? { ref } : {}),
       },
       data: { status: 'superseded' },
@@ -352,7 +415,7 @@ export class GatewayCodesService {
       orderBy: { createdAt: 'asc' },
     });
     if (controllers.length === 0) return out;
-    const numbers = await this.keypad.ensureMany(
+    const numbers = await this.numbersFor(
       tx,
       controllers.map((c) => c.gateway.facilityId),
       credentials,
@@ -403,7 +466,7 @@ export class GatewayCodesService {
                 since: order.finishedAt?.toISOString() ?? null,
               });
             } else if (current && order.status === 'failed') {
-              list.push({ ...base, state: 'failed', error: order.error });
+              list.push({ ...base, state: 'failed', error: sanitizeControllerError(order.error) });
             } else if (current && order.status === 'delivered' && isScheduled(credential, now)) {
               list.push({ ...base, state: 'scheduled' });
             } else {
@@ -411,11 +474,16 @@ export class GatewayCodesService {
                 ...base,
                 state: 'waiting',
                 reason,
-                error: current ? order.error : null,
+                error: current ? sanitizeControllerError(order.error) : null,
               });
             }
           } else if (row) {
-            list.push({ ...base, state: 'removing', reason, error: row.lastError });
+            list.push({
+              ...base,
+              state: 'removing',
+              reason,
+              error: sanitizeControllerError(row.lastError),
+            });
           } else if (
             !ref &&
             credential.status === 'active' &&

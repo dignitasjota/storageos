@@ -18,6 +18,11 @@ export const GATEWAY_MAINTENANCE_NOT_READY_MINUTES = 5;
 
 /** Usuario con el que se entra en la Raspberry. */
 export const GATEWAY_MAINTENANCE_SSH_USER = 'trasteros-soporte';
+/**
+ * Puerto del SSH del túnel en el gateway. No es el 22: con el SSH del sistema abierto en la
+ * red local (`--keep-lan-ssh`), ese ya lo ocupa él.
+ */
+export const GATEWAY_MAINTENANCE_SSH_PORT = 2222;
 
 /**
  * Direcciones de un hueco: el gateway la par, el técnico la siguiente. El hueco 0 empieza en
@@ -151,4 +156,6 @@ export interface GatewayMaintenanceHubPeerDto {
   technicianAddress: string;
   technicianPublicKey: string;
   gatewayPublicKey: string | null;
+  /** Hasta cuándo vale: el concentrador la quita solo al vencer, aunque no hable con el API. */
+  expiresAt: string;
 }

@@ -5582,9 +5582,9 @@ Migración `20270616100000_gateway_maintenance` (se aplica sola): tabla global `
 
 Va con la PR 7 de `trasteros-gateway` (servicio `trasteros-gateway-maintenance` en la Raspberry). Sin configurar, no cambia nada: el panel dice que el túnel no está configurado.
 
-**Cómo funciona:** en la ficha del tenant → Gateways, «Mantenimiento: Abrir» con motivo y duración (1 h por defecto, 4 como máximo). Se descarga un fichero de WireGuard para el Mac del técnico; el gateway lo ve en menos de un minuto, levanta el túnel y un SSH que solo escucha en él, y el panel enseña `ssh trasteros-soporte@10.99.x.y` y la línea de `known_hosts`. Se cierra solo al vencer (también en la Raspberry, aunque no tenga internet), desde el panel o al desconectar el gateway. Se avisa a los propietarios del negocio por correo y en la campana, queda en el registro del super admin, y si el equipo no levanta el túnel en 5 minutos llega el aviso `gateway.maintenance_not_ready`. Solo el rol superadmin abre y cierra; soporte ve el historial.
+**Cómo funciona:** en la ficha del tenant → Gateways, «Mantenimiento: Abrir» con motivo y duración (1 h por defecto, 4 como máximo). Se descarga un fichero de WireGuard para el Mac del técnico; el gateway lo ve en menos de un minuto, levanta el túnel y un SSH que solo escucha en él, y el panel enseña `ssh -p 2222 trasteros-soporte@10.99.x.y` (puerto 2222 desde §303) y la línea de `known_hosts`. Se cierra solo al vencer (también en la Raspberry, aunque no tenga internet), desde el panel o al desconectar el gateway. Se avisa a los propietarios del negocio por correo y en la campana, queda en el registro del super admin, y si el equipo no levanta el túnel en 5 minutos llega el aviso `gateway.maintenance_not_ready`. Solo el rol superadmin abre y cierra; soporte ve el historial.
 
-El concentrador (`wg-hub`) solo deja pasar al técnico de cada sesión al puerto 22 de su gateway: ni entre centros, ni a la red del cliente, ni a internet. Lo que entra por el túnel no llega al propio contenedor.
+El concentrador (`wg-hub`) solo deja pasar al técnico de cada sesión al puerto 2222 (antes 22, ver §303) de su gateway: ni entre centros, ni a la red del cliente, ni a internet. Lo que entra por el túnel no llega al propio contenedor.
 
 **Para activarlo (una vez):**
 
@@ -5603,3 +5603,27 @@ El concentrador (`wg-hub`) solo deja pasar al técnico de cada sesión al puerto
 **En la Raspberry** el instalador nuevo cierra el SSH de la red local (salvo `--keep-lan-ssh`), así que a partir de ahí solo se entra por el túnel o con teclado y pantalla.
 
 **Si no conecta:** el gateway necesita salir por UDP 51820; algunas redes de empresa lo bloquean (los accesos siguen funcionando igual, solo no habrá mantenimiento remoto). El registro de `wg-hub` dice cuántos peers tiene y si el API le contesta.
+
+## §303. Gateway de accesos: arreglos de la revisión (2026-12-19)
+
+Migración `20270617100000_gateway_revision` (se aplica sola): `access_orders.attempt` (intentos seguidos sin éxito con un mismo código) y dos índices parciales para lo que mira el gateway cada vez que pregunta.
+
+**El concentrador y los gateways van a la vez.** El SSH de mantenimiento del gateway pasa al **puerto 2222** (con `--keep-lan-ssh` el 22 lo ocupa el SSH del sistema). El concentrador nuevo solo deja pasar al técnico al 2222; un gateway con el programa anterior sigue escuchando en el 22, así que hasta que se actualice no se le podrá entrar por mantenimiento (los accesos no se ven afectados). Orden recomendado: redesplegar el stack (api, worker, web y `wg-hub` con «Re-pull image») y publicar el mismo día la versión del gateway que trae el puerto 2222 y el `retryable` del resultado de la actualización. El panel enseña ya `ssh -p 2222 …` y la línea de `known_hosts` con `[dirección]:2222`.
+
+**Qué cambia:**
+
+- **Equipo de repuesto:** al dar de alta una Raspberry nueva se olvidan todas las órdenes de códigos del equipo anterior (puestas y quitadas) y se calcula todo otra vez contra lo que llegó a salir: se vuelve a poner lo que debe estar y se manda quitar lo demás, también lo que se cortó mientras el equipo viejo estaba averiado. Antes, un código quitado y vuelto a poner y cortado durante la avería no se quitaba nunca.
+- **Órdenes que se pierden:** una orden que el gateway recogió y de la que no dice nada en 30 minutos se vuelve a mandar (salvo los códigos que el gateway guarda hasta su hora). «Reintentar» también las coge.
+- **Reintentos con freno:** cada fallo seguido con un mismo código dobla la espera (5 min → 6 h como mucho; un rechazo, 1 h → 24 h). Mientras el gateway diga que la controladora no contesta, no se reintenta. El primer rechazo de un alta avisa al equipo en la campana (`access.code_rejected`).
+- **Números de teclado:** solo se dan a los códigos que llegan a ese local; las pantallas (estado de los gateways, puertas de un acceso, ficha del super admin) ya no escriben. Un código aún sin número cuenta como «en camino».
+- **Versiones del gateway:** nunca se ofrece una más antigua que la instalada (retirar una versión no hace bajar a nadie); si la más nueva falló, se ofrece la más nueva que no falló; `beta.10` va después de `beta.9`; la descarga va en flujo, solo de versiones publicadas para el grupo del gateway, y lo comprobado se guarda en una clave aparte que la dirección de subida ya no puede sustituir. Un resultado `retryable: true` se guarda sin apuntar la versión como fallida.
+- **Mantenimiento:** si el concentrador no da su clave cuando pregunta el gateway, el API contesta 503 (antes decía «no hay sesión» y el gateway cerraba la que tenía). La clave se guarda 10 minutos y, si falla al renovarla, vale la última conocida. El concentrador recibe la caducidad de cada sesión y la quita solo al vencer, aunque no hable con el API, y un repaso que empezó antes de abrir una sesión ya no la borra.
+- **Borrar un local** con códigos del gateway en las puertas queda bloqueado (bloqueo `gateway_codes` en la vista previa): hay que revocar los accesos o desactivar las puertas y esperar a que se quiten. Si el gateway ya no funciona, el super admin puede quitar la controladora forzando desde la ficha del tenant (los códigos que queden en ella habrá que borrarlos a mano en la Dahua).
+- **Anonimizar un negocio** con un gateway conectado se rechaza (409 `gateway_connected`, y aviso en la vista previa): antes, revocar los accesos para que se quiten de las controladoras y desconectar el gateway. Una anonimización programada con el gateway aún conectado falla al llegar su día y queda en el registro.
+- **Accesos con retraso:** un acceso solo se apunta a un código si ese número ya era suyo en la fecha del acceso (no gasta un pase nocturno recién comprado); de una tarjeta reutilizada, la que estaba dada de alta entonces.
+- **Reloj atrasado:** si una controladora manda un registro nuevo con fecha anterior a su alta, se guarda marcado (`metadata.clockBehind`, sin contar usos) y se avisa al equipo una vez al día por controladora (`access.controller_clock_behind`).
+- **Cerraduras que leen el PIN solo:** darlas de alta en un negocio con PIN de 4 cifras (número + PIN) pide confirmar (409 `keypad_pins_exist`): esos PIN no les valen.
+- **Tarjetas:** un número de tarjeta que sea solo cifras dentro de los números de teclado (4001-9999, 40000-49999) se rechaza (400).
+- **Errores de la controladora:** el negocio los ve sin la dirección interna (IP, URL o nombre `.local`); el super admin, enteros.
+- **Desconectar** despierta la espera larga del gateway y, al despertar, se comprueba otra vez su clave: no sale ninguna orden después. Sin Redis, la espera larga mira la base de datos cada 3 s.
+- `POST /v1/gateway/results` admite tandas grandes (30 s, como `events`).

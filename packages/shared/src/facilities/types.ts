@@ -309,7 +309,8 @@ export interface FacilityDeleteBlockerDto {
     | 'reservations'
     | 'scheduled_moves'
     | 'waitlist'
-    | 'ceded_units';
+    | 'ceded_units'
+    | 'gateway_codes';
   count: number;
   /** «3 contratos en vigor». */
   label: string;

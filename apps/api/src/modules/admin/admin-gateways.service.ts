@@ -142,6 +142,8 @@ export class AdminGatewaysService {
       },
     });
     await this.maintenance.closeForGateway(id);
+    // Si estaba esperando órdenes, que deje de esperar: al despertar ya no le vale la clave.
+    this.signal.wake(tenantId);
     return this.changed(tenantId, id);
   }
 

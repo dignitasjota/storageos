@@ -2,6 +2,36 @@ import { z } from 'zod';
 
 const optionalText = (max: number) => z.string().trim().max(max).optional().or(z.literal(''));
 
+/**
+ * Números de usuario que se teclean en las puertas con gateway (`keypad-numbers.ts` del API):
+ * 1-999 trasteros, 4001-4999 serie 4, 5001-9999 series por trastero y 40000-49999 la serie 4
+ * llena. Una tarjeta cuyo número sea uno de estos chocaría en la controladora con un PIN.
+ */
+export const KEYPAD_NUMBER_RANGES: ReadonlyArray<readonly [number, number]> = [
+  [1, 999],
+  [4001, 9999],
+  [40_000, 49_999],
+];
+
+/** ¿Este número de tarjeta se confundiría con un número de usuario del teclado? */
+export function isKeypadNumberLike(uid: string): boolean {
+  const clean = uid.trim();
+  if (!/^[1-9]\d{0,4}$/.test(clean)) return false;
+  const n = Number(clean);
+  return KEYPAD_NUMBER_RANGES.some(([from, to]) => n >= from && n <= to);
+}
+
+/** Número de una tarjeta RFID (UID). */
+export const RfidUidSchema = z
+  .string()
+  .trim()
+  .min(4)
+  .max(40)
+  .refine((v) => !isKeypadNumberLike(v), {
+    message:
+      'Ese número de tarjeta coincide con un número de usuario del teclado (4001-9999 o 40000-49999). Usa el número completo de la tarjeta.',
+  });
+
 // ============================================================================
 // Enums
 // ============================================================================
@@ -129,7 +159,7 @@ export const CreateCredentialSchema = z
     method: AccessMethodEnum,
     label: optionalText(120),
     /** Solo para method=rfid; UID hex. */
-    rfidUid: z.string().trim().min(4).max(40).optional(),
+    rfidUid: RfidUidSchema.optional(),
     /** Si method=pin y no se pasa, se genera aleatorio. */
     pin: z
       .string()
@@ -181,7 +211,7 @@ export const RotateCredentialSchema = z.object({
     .trim()
     .regex(/^\d{4,8}$/, 'El PIN debe tener entre 4 y 8 dígitos')
     .optional(),
-  rfidUid: z.string().trim().min(4).max(40).optional(),
+  rfidUid: RfidUidSchema.optional(),
 });
 export type RotateCredentialInput = z.infer<typeof RotateCredentialSchema>;
 
@@ -214,6 +244,11 @@ export const CreateDeviceSchema = z.object({
   controlUrl: z.string().url().max(500).optional(),
   controlSecret: z.string().trim().min(8).max(200).optional(),
   metadata: z.record(z.unknown()).default({}),
+  /**
+   * Entendido: los PIN de 4 cifras con número de usuario (puertas con gateway) no abren esta
+   * cerradura, que lee el PIN solo. Sin esto, el alta se rechaza si ya hay PIN así.
+   */
+  acceptKeypadPins: z.boolean().optional(),
 });
 export type CreateDeviceInput = z.infer<typeof CreateDeviceSchema>;
 
@@ -258,7 +293,7 @@ export const CreateTemporaryAccessSchema = z
       .trim()
       .regex(/^\d{4,8}$/, 'El PIN debe tener entre 4 y 8 dígitos')
       .optional(),
-    rfidUid: z.string().trim().min(4).max(40).optional(),
+    rfidUid: RfidUidSchema.optional(),
     allowedFacilityIds: z.array(z.string().uuid()).min(1, 'Elige al menos un local'),
     allowedUnitIds: z.array(z.string().uuid()).default([]),
     allowedHours: AccessAllowedHoursSchema,

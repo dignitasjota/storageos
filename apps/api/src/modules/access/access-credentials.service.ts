@@ -8,7 +8,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
-import { accessWindowsFrom, zonedWallTimeToIso, type AccessWindow } from '@storageos/shared';
+import {
+  accessWindowsFrom,
+  isKeypadNumberLike,
+  zonedWallTimeToIso,
+  type AccessWindow,
+} from '@storageos/shared';
 
 import { ACCESS_CUT_APPLIED_WHERE } from '../../common/access-cut';
 import { isPassSpent, passVisitStart } from '../../common/access-pass';
@@ -281,6 +286,14 @@ export class AccessCredentialsService {
     rfidUid: string,
     exceptId?: string,
   ): Promise<void> {
+    // En las puertas con gateway, «4001» también es un número de usuario: chocarían.
+    if (isKeypadNumberLike(rfidUid)) {
+      throw new BadRequestException({
+        code: 'rfid_like_keypad_number',
+        message:
+          'Ese número de tarjeta coincide con un número de usuario del teclado (4001-9999 o 40000-49999). Usa el número completo de la tarjeta.',
+      });
+    }
     const taken = await this.prisma.withTenant(
       (tx) =>
         tx.accessCredential.count({

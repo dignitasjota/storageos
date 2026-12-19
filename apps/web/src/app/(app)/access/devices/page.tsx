@@ -30,6 +30,7 @@ import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 
 import { GatewayStatus } from '@/components/access/gateway-status';
+import { useConfirm } from '@/components/confirm-provider';
 import { SectionError } from '@/components/dashboard/section-state';
 import { DataTable } from '@/components/data-table';
 import { Badge } from '@/components/ui/badge';
@@ -444,6 +445,7 @@ function DeviceDialog({
 }) {
   const create = useCreateDevice();
   const update = useUpdateDevice(device?.id);
+  const ask = useConfirm();
   const facilities = useFacilities();
   const [isActive, setIsActive] = useState(device?.isActive ?? true);
   const viaGateway = device?.provider === 'gateway';
@@ -517,7 +519,7 @@ function DeviceDialog({
         onClose();
         return;
       }
-      const dto = await create.mutateAsync({
+      const input: CreateDeviceInput = {
         facilityId: values.facilityId,
         type: values.type,
         name: values.name,
@@ -528,7 +530,21 @@ function DeviceDialog({
         ...(values.mqttTopic ? { mqttTopic: values.mqttTopic } : {}),
         ...(values.controlUrl ? { controlUrl: values.controlUrl } : {}),
         ...(values.controlSecret ? { controlSecret: values.controlSecret } : {}),
-      });
+      };
+      let dto: AccessDeviceWithKeyDto;
+      try {
+        dto = await create.mutateAsync(input);
+      } catch (err) {
+        // Con gateway, los PIN de 4 cifras no abren una cerradura que lee el PIN solo.
+        if (!(err instanceof ApiError) || err.body.code !== 'keypad_pins_exist') throw err;
+        const ok = await ask({
+          title: 'Esta cerradura no aceptará los PIN actuales',
+          description: err.body.message,
+          confirmLabel: 'Darla de alta igualmente',
+        });
+        if (!ok) return;
+        dto = await create.mutateAsync({ ...input, acceptKeypadPins: true });
+      }
       toast.success('Dispositivo creado.');
       onRevealed?.(dto);
     } catch (err) {

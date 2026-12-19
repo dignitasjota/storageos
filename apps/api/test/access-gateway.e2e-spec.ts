@@ -263,8 +263,9 @@ describe('Gateway de accesos (e2e)', () => {
     await http().post(`/access/credentials/${never.id}/revoke`).set(s.auth).send({});
     expect(await gateway.orders()).toHaveLength(1);
 
-    // Equipo nuevo: se le manda lo que el anterior tenía a medias, y también lo que ya
-    // estaba en la puerta, porque los horarios los cumple él.
+    // Equipo nuevo: no sabe nada del anterior. Se le manda otra vez todo lo que debe estar
+    // (también lo que ya estaba en la puerta: los horarios los cumple él) y quitar lo que
+    // salió y no debe estar.
     const [pending] = await gateway.orders();
     await gateway.report([pending!], 'delivered');
     const windows = [{ days: [1, 2, 3], start: '09:00', end: '14:00' }];
@@ -277,8 +278,16 @@ describe('Gateway de accesos (e2e)', () => {
     await spare.enrol(renewed.body.code as string);
     const resent = await spare.orders();
     expect(resent).toHaveLength(2);
-    expect(resent[0]!.id).toBe(pending!.id);
-    expect(resent[1]).toMatchObject({ kind: 'put', code: { ref: done!.code.ref, windows } });
+    expect(resent).toContainEqual(
+      expect.objectContaining({ kind: 'remove', ref: first!.code.ref }),
+    );
+    expect(resent).toContainEqual(
+      expect.objectContaining({
+        kind: 'put',
+        code: expect.objectContaining({ ref: done!.code.ref, windows }),
+      }),
+    );
+    expect(resent.map((o) => o.id)).not.toContain(pending!.id);
     expect((await s.syncRows()).map((r) => r.hardwareRef)).toContain(done!.code.ref);
   });
 

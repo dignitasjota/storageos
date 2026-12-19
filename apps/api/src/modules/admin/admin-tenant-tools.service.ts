@@ -256,6 +256,27 @@ export class AdminTenantToolsService {
           'Tiene su propia cuenta de Stripe conectada: se desconecta (la cuenta sigue en Stripe, a su nombre).',
       });
     }
+    const gateways = await this.admin.gateway.findMany({
+      where: { tenantId, publicKey: { not: null } },
+      select: {
+        name: true,
+        controllers: {
+          select: { doors: { select: { _count: { select: { syncEntries: true } } } } },
+        },
+      },
+    });
+    for (const g of gateways) {
+      const codes = g.controllers.reduce(
+        (n, c) => n + c.doors.reduce((m, d) => m + d._count.syncEntries, 0),
+        0,
+      );
+      warnings.push({
+        code: 'gateway_connected',
+        message:
+          `El gateway «${g.name}» está conectado${codes > 0 ? ` y tiene ${codes} ${codes === 1 ? 'código' : 'códigos'} en las puertas` : ''}. ` +
+          'No se puede anonimizar con un gateway conectado: revoca antes los accesos para que se quiten de las controladoras y desconéctalo.',
+      });
+    }
     return { customers, users, activeContracts, invoicesKept, warnings };
   }
 
