@@ -20,6 +20,7 @@ import { isPassSpent, passVisitStart } from '../../common/access-pass';
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { assertFacilityAllowed, resolveFacilityFilter } from '../../common/facility-scope';
 import { todayInTimezone, zonedDayStart, zonedNextDayStart } from '../../common/format';
+import { gatewayCutPendingSince } from '../../common/gateway-cut';
 import { insensitiveContains, insensitiveEquals } from '../../common/insensitive-match';
 import { pageArgs, type PageRequest } from '../../common/pagination';
 import { STARTED_CONTRACT_WHERE } from '../../common/pre-opening';
@@ -1164,9 +1165,11 @@ export class AccessCredentialsService {
       const cutByCredential = credentials.some(
         (c) => c.status === 'suspended' && c.suspendReason?.startsWith('dunning:'),
       );
+      const pendingSince = (await gatewayCutPendingSince(tx, [customerId])).get(customerId);
       return {
         credentials,
         cutForDebt: cutByCredential || actions.length > 0,
+        cutPendingSince: pendingSince?.toISOString() ?? null,
         debtInvoices: actions.map(({ invoice: i }) => ({
           id: i.id,
           invoiceNumber: i.invoiceNumber,

@@ -8,6 +8,7 @@ import {
   isFacilityAllowed,
 } from '../../common/facility-scope';
 import { todayInTimezone } from '../../common/format';
+import { gatewayCutPendingSince } from '../../common/gateway-cut';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { lastBilledPeriodWhere, nextContractCharge } from '../../common/next-charge';
 import { resolvePayVia } from '../../common/pay-via';
@@ -513,6 +514,8 @@ export class CustomerOverviewService {
             dueDate: (i.dueDate ?? now).toISOString().slice(0, 10),
             pending: round2(Math.max(0, Number(i.total) - Number(i.amountPaid))),
           })),
+          accessCutPendingSince:
+            (await gatewayCutPendingSince(tx, [customerId])).get(customerId)?.toISOString() ?? null,
           // Un corte que no llegó a aplicarse no se enseña como hecho.
           steps: steps
             .filter((s) => !accessCutUndecided(s))

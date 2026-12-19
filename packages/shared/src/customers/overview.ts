@@ -89,6 +89,11 @@ export interface CustomerAccountDto {
     invoices: { id: string; number: string; dueDate: string; pending: number }[];
     /** Pasos del escalado de la factura más antigua. */
     steps: CustomerDunningStepDto[];
+    /**
+     * El corte de acceso está hecho en TrasterOS pero alguna puerta con gateway aún no lo
+     * ha recibido (ahí el código sigue abriendo): desde cuándo.
+     */
+    accessCutPendingSince: string | null;
   } | null;
   pendingNotDue: number;
   /**

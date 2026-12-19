@@ -8,6 +8,7 @@ import {
 
 import { accessCutApplied, accessCutUndecided } from '../../common/access-cut';
 import { todayInTimezone } from '../../common/format';
+import { gatewayCutPendingSince } from '../../common/gateway-cut';
 import { lastBilledPeriodWhere, nextContractCharge } from '../../common/next-charge';
 import { resolvePayVia } from '../../common/pay-via';
 import { planInstallmentDue } from '../../common/payment-plan-guard';
@@ -214,6 +215,10 @@ export class PortalAccountService {
         orderBy: { scheduledFor: 'asc' },
       });
       const since = oldest.dueDate ?? now;
+      const cutApplied = actions.some(accessCutApplied);
+      const cutPending = cutApplied
+        ? (await gatewayCutPendingSince(this.admin, [customerId])).has(customerId)
+        : false;
       overdue = {
         amount: round2(overdueRows.reduce((s, i) => s + pend(i), 0)),
         since: since.toISOString().slice(0, 10),
@@ -232,7 +237,10 @@ export class PortalAccountService {
             date: (a.executedAt ?? a.scheduledFor).toISOString(),
             done: !!a.executedAt,
           })),
-        accessBlocked: actions.some(accessCutApplied),
+        // Cortado de verdad solo cuando ya no abre ninguna puerta: mientras la orden de
+        // quitar el código no llega a la controladora, el código sigue abriendo.
+        accessBlocked: cutApplied && !cutPending,
+        accessCutPending: cutApplied && cutPending,
       };
     }
 
