@@ -8,6 +8,9 @@ import type {
   CreateControllerInput,
   CreateGatewayInput,
   GatewayEnrolCodeDto,
+  GatewayMaintenanceOpenResultDto,
+  GatewayMaintenanceOverviewDto,
+  MaintenanceSshKeyDto,
   GatewayReleaseChannel,
   GatewayReleaseDto,
   UpdateControllerDoorInput,
@@ -87,5 +90,68 @@ export function usePublishGatewayRelease() {
         json: { channel },
       }),
     onSettled: () => qc.invalidateQueries({ queryKey: releasesKey }),
+  });
+}
+
+// ── Mantenimiento a distancia ─────────────────────────────────────────────
+
+const maintenanceKey = (tenantId: string, gatewayId: string) =>
+  ['admin', 'tenants', tenantId, 'gateways', gatewayId, 'maintenance'] as const;
+
+/** Sesión abierta e historial. Mientras hay una abierta se refresca a menudo. */
+export function useGatewayMaintenance(tenantId: string, gatewayId: string) {
+  return useQuery({
+    queryKey: maintenanceKey(tenantId, gatewayId),
+    queryFn: () =>
+      adminApiFetch<GatewayMaintenanceOverviewDto>(
+        `/admin/tenants/${tenantId}/gateways/${gatewayId}/maintenance`,
+      ),
+    refetchInterval: (q) => (q.state.data?.current ? 5_000 : 60_000),
+  });
+}
+
+export function useOpenGatewayMaintenance(tenantId: string, gatewayId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { reason: string; durationMinutes: number }) =>
+      adminApiFetch<GatewayMaintenanceOpenResultDto>(
+        `/admin/tenants/${tenantId}/gateways/${gatewayId}/maintenance`,
+        { method: 'POST', json: input },
+      ),
+    onSettled: () => qc.invalidateQueries({ queryKey: maintenanceKey(tenantId, gatewayId) }),
+  });
+}
+
+export function useCloseGatewayMaintenance(tenantId: string, gatewayId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (sessionId: string) =>
+      adminApiFetch<void>(
+        `/admin/tenants/${tenantId}/gateways/${gatewayId}/maintenance/${sessionId}/close`,
+        { method: 'POST' },
+      ),
+    onSettled: () => qc.invalidateQueries({ queryKey: maintenanceKey(tenantId, gatewayId) }),
+  });
+}
+
+const sshKeyKey = ['admin', 'gateway-maintenance', 'ssh-key'] as const;
+
+/** La clave SSH pública del super admin que ha entrado. */
+export function useMaintenanceSshKey() {
+  return useQuery({
+    queryKey: sshKeyKey,
+    queryFn: () => adminApiFetch<MaintenanceSshKeyDto>('/admin/gateway-maintenance/ssh-key'),
+  });
+}
+
+export function useSetMaintenanceSshKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (sshPublicKey: string) =>
+      adminApiFetch<MaintenanceSshKeyDto>('/admin/gateway-maintenance/ssh-key', {
+        method: 'PUT',
+        json: { sshPublicKey },
+      }),
+    onSuccess: (data) => qc.setQueryData(sshKeyKey, data),
   });
 }

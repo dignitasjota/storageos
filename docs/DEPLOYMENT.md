@@ -5575,3 +5575,31 @@ Va con la PR de actualizaciones de `trasteros-gateway` (script de instalación, 
 **Volver a ofrecer:** si un gateway volvió atrás por algo pasajero (un corte de internet justo en la ventana), en la ficha de su negocio, tarjeta del gateway, «Volver a ofrecer» la deja otra vez disponible; el gateway olvida por su cuenta las versiones fallidas a las 24 horas.
 
 **Pendiente:** `install.sh` está en las releases de un repositorio privado; por ahora se baja con `gh release download` y se copia a la Raspberry (lo explica `docs/INSTALAR_RASPBERRY.md` del gateway).
+
+## §302. Mantenimiento a distancia de los gateways (2026-12-18)
+
+Migración `20270616100000_gateway_maintenance` (se aplica sola): tabla global `gateway_maintenance_sessions` y `super_admins.ssh_public_key`.
+
+Va con la PR 7 de `trasteros-gateway` (servicio `trasteros-gateway-maintenance` en la Raspberry). Sin configurar, no cambia nada: el panel dice que el túnel no está configurado.
+
+**Cómo funciona:** en la ficha del tenant → Gateways, «Mantenimiento: Abrir» con motivo y duración (1 h por defecto, 4 como máximo). Se descarga un fichero de WireGuard para el Mac del técnico; el gateway lo ve en menos de un minuto, levanta el túnel y un SSH que solo escucha en él, y el panel enseña `ssh trasteros-soporte@10.99.x.y` y la línea de `known_hosts`. Se cierra solo al vencer (también en la Raspberry, aunque no tenga internet), desde el panel o al desconectar el gateway. Se avisa a los propietarios del negocio por correo y en la campana, queda en el registro del super admin, y si el equipo no levanta el túnel en 5 minutos llega el aviso `gateway.maintenance_not_ready`. Solo el rol superadmin abre y cierra; soporte ve el historial.
+
+El concentrador (`wg-hub`) solo deja pasar al técnico de cada sesión al puerto 22 de su gateway: ni entre centros, ni a la red del cliente, ni a internet. Lo que entra por el túnel no llega al propio contenedor.
+
+**Para activarlo (una vez):**
+
+1. Crea la clave del concentrador: `docker run --rm alpine sh -c 'apk add -q wireguard-tools && wg genkey'` (o `wg genkey` donde tengas las herramientas). Guárdala también en el gestor de contraseñas.
+2. En el servidor, carga el módulo de WireGuard y déjalo para cada arranque: `sudo modprobe wireguard` y `echo wireguard | sudo tee /etc/modules-load.d/wireguard.conf`. Sin él el contenedor `wg-hub` no arranca (lo dice en su registro). Ubuntu lo trae desde el núcleo 5.6.
+3. Abre el puerto **UDP 51820** en el cortafuegos del VPS (y en el del proveedor, si tiene). No pasa por Nginx Proxy Manager.
+4. Un registro DNS para la dirección del túnel, p. ej. `vpn.trasteros.pro` → IP del VPS (sin proxy de Cloudflare: es UDP).
+5. En Portainer, variables del stack:
+   - `COMPOSE_PROFILES`: añade `maintenance` (separado por comas si ya hay otros, p. ej. `observability,maintenance`).
+   - `WG_HUB_PRIVATE_KEY`: la clave del paso 1.
+   - `GATEWAY_MAINTENANCE_ENDPOINT`: `vpn.trasteros.pro:51820`.
+   - `INTERNAL_API_TOKEN` (ya debería estar; el concentrador lo usa para hablar con el API).
+6. «Update the stack» con «Re-pull image». Comprueba en el registro de `wg-hub`: «concentrador listo: UDP 51820».
+7. En el panel, al abrir el primer mantenimiento, pega tu clave pública SSH (`cat ~/.ssh/id_ed25519.pub`).
+
+**En la Raspberry** el instalador nuevo cierra el SSH de la red local (salvo `--keep-lan-ssh`), así que a partir de ahí solo se entra por el túnel o con teclado y pantalla.
+
+**Si no conecta:** el gateway necesita salir por UDP 51820; algunas redes de empresa lo bloquean (los accesos siguen funcionando igual, solo no habrá mantenimiento remoto). El registro de `wg-hub` dice cuántos peers tiene y si el API le contesta.

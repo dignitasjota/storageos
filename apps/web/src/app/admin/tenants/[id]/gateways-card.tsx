@@ -21,6 +21,7 @@ import {
   errorText,
   GatewayDialog,
 } from './gateway-dialogs';
+import { GatewayMaintenanceLine } from './gateway-maintenance';
 
 import { AdminError } from '@/components/admin/admin-error';
 import { useConfirm } from '@/components/confirm-provider';
@@ -101,6 +102,7 @@ export function GatewaysCard({ tenantId }: { tenantId: string }) {
           list.map((g) => (
             <GatewayItem
               key={g.id}
+              tenantId={tenantId}
               gateway={g}
               actions={actions}
               canEdit={canEdit}
@@ -154,12 +156,14 @@ function stateOf(g: AdminGatewayDto): {
 }
 
 function GatewayItem({
+  tenantId,
   gateway: g,
   actions,
   canEdit,
   onOpen,
   onCode,
 }: {
+  tenantId: string;
   gateway: AdminGatewayDto;
   actions: GatewayActions;
   canEdit: boolean;
@@ -278,6 +282,9 @@ function GatewayItem({
                 </Button>
               )}
             </div>
+          )}
+          {g.enrolledAt && (
+            <GatewayMaintenanceLine tenantId={tenantId} gateway={g} canEdit={canEdit} />
           )}
           {g.enrolCodeExpiresAt && (
             <p className="text-xs text-amber-700 dark:text-amber-300">

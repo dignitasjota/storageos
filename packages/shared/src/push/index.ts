@@ -267,6 +267,7 @@ export const SUPER_ADMIN_PUSH_TYPES: Record<string, string> = {
   'gateway.offline': 'Un gateway de accesos se ha quedado sin conexión',
   'gateway.update_failed': 'Un gateway ha vuelto a la versión anterior',
   'gateway.disk_low': 'A un gateway le queda poco espacio',
+  'gateway.maintenance_not_ready': 'Un gateway no levanta el túnel de mantenimiento',
 };
 
 export function isSuperAdminPushType(type: string): boolean {

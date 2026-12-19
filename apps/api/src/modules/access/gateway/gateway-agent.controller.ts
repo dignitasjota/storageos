@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseUUIDPipe,
   Post,
   Query,
   Res,
@@ -16,6 +17,9 @@ import {
   type GatewayEnrolResultDto,
   GatewayEnrolSchema,
   GatewayEventsSchema,
+  type GatewayMaintenanceAgentDto,
+  GatewayMaintenanceClosedSchema,
+  GatewayMaintenanceReadySchema,
   type GatewayOrdersDto,
   GatewayOrdersQuerySchema,
   GatewayResultsSchema,
@@ -28,6 +32,7 @@ import { Public } from '../../../common/decorators/public.decorator';
 import { ThrottleLogin } from '../../../common/decorators/throttle-presets';
 
 import { GatewayAgentService } from './gateway-agent.service';
+import { GatewayMaintenanceService } from './gateway-maintenance.service';
 import { GatewayOrdersService } from './gateway-orders.service';
 import { GatewayReleasesService } from './gateway-releases.service';
 import {
@@ -44,6 +49,8 @@ class GatewayOrdersQueryDto extends createZodDto(GatewayOrdersQuerySchema) {}
 class GatewayResultsDto extends createZodDto(GatewayResultsSchema) {}
 class GatewayEventsDto extends createZodDto(GatewayEventsSchema) {}
 class GatewayStatusDto extends createZodDto(GatewayStatusSchema) {}
+class GatewayMaintenanceReadyDto extends createZodDto(GatewayMaintenanceReadySchema) {}
+class GatewayMaintenanceClosedDto extends createZodDto(GatewayMaintenanceClosedSchema) {}
 
 /**
  * Rutas del programa del gateway. No hay usuarios: cada petición va firmada con la clave
@@ -57,6 +64,7 @@ export class GatewayAgentController {
     private readonly agent: GatewayAgentService,
     private readonly orders: GatewayOrdersService,
     private readonly releases: GatewayReleasesService,
+    private readonly maintenance: GatewayMaintenanceService,
   ) {}
 
   @ThrottleLogin()
@@ -131,5 +139,36 @@ export class GatewayAgentController {
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Content-Length', String(body.length));
     res.end(body);
+  }
+
+  /** Sesión de mantenimiento abierta para este equipo (lo pregunta su servicio aparte). */
+  @UseGuards(GatewayGuard)
+  @Get('maintenance')
+  maintenanceSession(@CurrentGateway() gw: GatewayIdentity): Promise<GatewayMaintenanceAgentDto> {
+    return this.maintenance.agentSession(gw);
+  }
+
+  /** El túnel y el SSH están listos. */
+  @UseGuards(GatewayGuard)
+  @Post('maintenance/:id/ready')
+  @HttpCode(HttpStatus.OK)
+  maintenanceReady(
+    @CurrentGateway() gw: GatewayIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: GatewayMaintenanceReadyDto,
+  ): Promise<{ ok: true }> {
+    return this.maintenance.ready(gw, id, input);
+  }
+
+  /** El gateway ha cerrado la sesión (vencida, cerrada desde aquí o por un error). */
+  @UseGuards(GatewayGuard)
+  @Post('maintenance/:id/closed')
+  @HttpCode(HttpStatus.OK)
+  maintenanceClosed(
+    @CurrentGateway() gw: GatewayIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: GatewayMaintenanceClosedDto,
+  ): Promise<{ ok: true }> {
+    return this.maintenance.closed(gw, id, input);
   }
 }

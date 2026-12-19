@@ -67,6 +67,8 @@ const TREATED_ON_ANONYMIZE = [
   'ga4_measurement_events',
   'ga4_page_rows',
   'ga4_source_rows',
+  // Se borran con sus gateways (cascada); quién abrió cada una queda en el registro del super admin.
+  'gateway_maintenance_sessions',
   'gateways',
   'gocardless_settings',
   'google_ads_settings',

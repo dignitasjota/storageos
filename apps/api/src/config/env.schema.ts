@@ -43,6 +43,23 @@ const envSchemaBase = z.object({
     (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
     z.string().min(40).max(60).optional(),
   ),
+  /**
+   * Mantenimiento a distancia de los gateways (túnel WireGuard). Dirección interna del
+   * concentrador (`http://wg-hub:8080`) y dirección pública a la que se conectan los
+   * gateways y el técnico (`vpn.trasteros.pro:51820`). Sin las dos (y sin
+   * INTERNAL_API_TOKEN) no se puede abrir un mantenimiento; lo demás funciona igual.
+   */
+  GATEWAY_MAINTENANCE_HUB_URL: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    z.string().url().optional(),
+  ),
+  GATEWAY_MAINTENANCE_ENDPOINT: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    z
+      .string()
+      .regex(/^[A-Za-z0-9.-]+:\d{1,5}$/, 'host:puerto, p. ej. vpn.trasteros.pro:51820')
+      .optional(),
+  ),
 
   // --- Postgres ---
   /** URL para el rol restringido `storageos_app` (RLS activo). */

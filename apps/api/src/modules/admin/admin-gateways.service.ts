@@ -26,6 +26,7 @@ import {
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { generateEnrolCode, hashEnrolCode } from '../access/gateway/gateway-code';
 import { GatewayCodesService } from '../access/gateway/gateway-codes.service';
+import { GatewayMaintenanceService } from '../access/gateway/gateway-maintenance.service';
 import { GatewaySignalService } from '../access/gateway/gateway-signal.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
@@ -57,6 +58,7 @@ export class AdminGatewaysService {
     private readonly crypto: CryptoService,
     private readonly signal: GatewaySignalService,
     private readonly codes: GatewayCodesService,
+    private readonly maintenance: GatewayMaintenanceService,
   ) {}
 
   async list(tenantId: string): Promise<AdminGatewayDto[]> {
@@ -139,6 +141,7 @@ export class AdminGatewaysService {
         enrolCodeUsedAt: null,
       },
     });
+    await this.maintenance.closeForGateway(id);
     return this.changed(tenantId, id);
   }
 

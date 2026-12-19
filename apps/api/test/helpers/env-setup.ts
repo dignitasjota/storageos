@@ -84,3 +84,8 @@ process.env.TENANT_CARD_PAYMENTS_ENABLED = process.env.TENANT_CARD_PAYMENTS_ENAB
 // Versiones del gateway: token de la CI y clave pública fija de `gateway-release-key`.
 process.env.GATEWAY_RELEASE_TOKEN = RELEASE_TOKEN;
 process.env.GATEWAY_RELEASE_PUBLIC_KEY = RELEASE_PUBLIC_KEY;
+// Mantenimiento a distancia: el concentrador va simulado en pruebas; falta la dirección
+// pública del túnel y el secreto con el que el concentrador pide las sesiones.
+process.env.GATEWAY_MAINTENANCE_ENDPOINT = 'vpn.test:51820';
+process.env.INTERNAL_API_TOKEN =
+  process.env.INTERNAL_API_TOKEN || 'e2e-internal-token-0123456789abcdef0123';
