@@ -1,6 +1,12 @@
 import { randomBytes } from 'node:crypto';
 
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { hash as argonHash } from '@node-rs/argon2';
 import {
   EXTRA_UNITS_ADDON_SLUG,
@@ -2629,6 +2635,20 @@ export class AdminTenantsService {
    */
   async anonymize(tenantId: string, meta: ActionMeta): Promise<AnonymizeTenantResult> {
     const existing = await this.findOrThrow(tenantId);
+    // Un gateway conectado tiene códigos en las controladoras del local; al anonimizar se
+    // borra y ya no podría quitarlos: abrirían para siempre. Se desconecta antes, a propósito.
+    const connected = await this.admin.gateway.findMany({
+      where: { tenantId, publicKey: { not: null } },
+      select: { name: true },
+    });
+    if (connected.length > 0) {
+      throw new ConflictException({
+        code: 'gateway_connected',
+        message:
+          `Tiene ${connected.length === 1 ? 'un gateway conectado' : `${connected.length} gateways conectados`} (${connected.map((g) => g.name).join(', ')}). ` +
+          'Revoca antes los accesos para que se quiten de las puertas y desconecta el gateway; si no, los códigos se quedarían en las controladoras.',
+      });
+    }
 
     // Hash de un secreto aleatorio que nadie conoce: invalida la credencial
     // sin dejar un `passwordHash` mal formado que rompa `argon2.verify`.

@@ -592,7 +592,7 @@ export class FacilitiesService {
     facilityId: string,
   ): Promise<FacilityDeleteBlockerDto[]> {
     const unit = { facilityId };
-    const [live, drafts, reservations, moves, waitlist, ceded] = await Promise.all([
+    const [live, drafts, reservations, moves, waitlist, ceded, gatewayCodes] = await Promise.all([
       tx.contract.count({
         where: { status: { in: ['active', 'ending'] }, deletedAt: null, unit },
       }),
@@ -604,6 +604,11 @@ export class FacilitiesService {
       tx.waitlistEntry.count({ where: { facilityId, status: { in: ['waiting', 'notified'] } } }),
       // Un trastero cedido tiene un código que abre: se termina la cesión antes.
       tx.unitCession.count({ where: { endedAt: null, unit } }),
+      // Códigos que el gateway del local tiene en las puertas: borrado el local, el gateway
+      // ya no puede conectarse y se quedarían en la controladora abriendo para siempre.
+      tx.accessCredentialSync.count({
+        where: { hardwareRef: { not: '' }, device: { controller: { gateway: { facilityId } } } },
+      }),
     ]);
     const blockers: FacilityDeleteBlockerDto[] = [];
     if (live > 0) {
@@ -652,6 +657,14 @@ export class FacilitiesService {
         count: ceded,
         label: plural(ceded, 'trastero cedido', 'trasteros cedidos'),
         href: `/units?status=ceded&facilityId=${facilityId}`,
+      });
+    }
+    if (gatewayCodes > 0) {
+      blockers.push({
+        kind: 'gateway_codes',
+        count: gatewayCodes,
+        label: `${plural(gatewayCodes, 'código', 'códigos')} en las puertas del gateway (revoca los accesos o desactiva las puertas y espera a que se quiten)`,
+        href: '/access/devices',
       });
     }
     return blockers;
