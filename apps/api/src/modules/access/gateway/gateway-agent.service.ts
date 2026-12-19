@@ -20,7 +20,9 @@ import { NotificationsService } from '../../notifications/notifications.service'
 import { AccessAlertsService } from '../access-alerts.service';
 import { AccessVerifyService } from '../access-verify.service';
 
+import { GatewayAlertsService, type ImproperReason } from './gateway-alerts.service';
 import { hashEnrolCode } from './gateway-code';
+import { GatewayInventoryService } from './gateway-inventory.service';
 import { GatewayOrdersService } from './gateway-orders.service';
 import { GatewayReleasesService } from './gateway-releases.service';
 import { GatewaySignalService } from './gateway-signal.service';
@@ -71,6 +73,9 @@ function subscribeWithin(pending: Promise<() => void>, ms: number): Promise<() =
   });
 }
 
+/** Un código con fecha de fin: hasta este margen después, aún no es una entrada indebida. */
+const EXPIRY_GRACE_MS = 5 * 60_000;
+
 /** El aviso de la hora atrasada de una controladora, como mucho una vez al día. */
 const CLOCK_ALERT_MINUTES = 24 * 60;
 
@@ -90,6 +95,8 @@ export class GatewayAgentService {
     private readonly releases: GatewayReleasesService,
     private readonly watch: GatewayWatchService,
     private readonly notifications: NotificationsService,
+    private readonly inventory: GatewayInventoryService,
+    private readonly gatewayAlerts: GatewayAlertsService,
   ) {}
 
   /**
@@ -145,13 +152,17 @@ export class GatewayAgentService {
       await tx.accessOrder.updateMany({
         where: {
           controller: { gatewayId: found.id },
-          kind: { not: 'open' },
+          kind: { in: ['put', 'remove'] },
           status: { not: 'superseded' },
         },
         data: { status: 'superseded' },
       });
       await tx.accessOrder.updateMany({
-        where: { controller: { gatewayId: found.id }, kind: 'open', status: 'delivered' },
+        where: {
+          controller: { gatewayId: found.id },
+          kind: { in: ['open', 'set_clock'] },
+          status: 'delivered',
+        },
         data: { status: 'unconfirmed', finishedAt: now },
       });
       return { gatewayId: found.id };
@@ -381,9 +392,15 @@ export class GatewayAgentService {
                 rfidUid: true,
                 customerId: true,
                 label: true,
+                holderName: true,
                 metadata: true,
                 maxUses: true,
+                status: true,
+                expiresAt: true,
+                suspendedAt: true,
+                revokedAt: true,
                 createdAt: true,
+                customer: { select: { firstName: true, lastName: true, companyName: true } },
               },
             })
           : [];
@@ -430,11 +447,37 @@ export class GatewayAgentService {
               o.doors[0] === e.door &&
               Math.abs(o.createdAt.getTime() - e.at.getTime()) < REMOTE_MATCH_MS,
           );
+        /**
+         * Entró alguien con un código que ya no valía (suspendido, dado de baja, caducado o
+         * que TrasterOS no conoce): la controladora aún lo tenía. Solo lo reciente y lo que
+         * no viene de un reloj atrasado.
+         */
+        const improperOf = (e: (typeof events)[number]): ImproperReason | null => {
+          if (!e.allowed || !e.ref || suspect(e) || e.method === 'remote') return null;
+          if (Date.now() - e.at.getTime() > NOTIFY_WITHIN_MS) return null;
+          const c = credentialOf(e);
+          if (!c) return 'unknown';
+          const since = (d: Date | null) => !d || d <= e.at;
+          if (c.status === 'revoked' && since(c.revokedAt)) return 'revoked';
+          if (c.status === 'suspended' && since(c.suspendedAt)) return 'suspended';
+          // Un pase de usos limitados caduca al gastarse y sus eventos de la misma visita
+          // son normales.
+          if (c.maxUses == null) {
+            if (c.status === 'expired') return 'expired';
+            if (c.expiresAt && c.expiresAt.getTime() + EXPIRY_GRACE_MS < e.at.getTime()) {
+              return 'expired';
+            }
+          }
+          return null;
+        };
+        const hardwareRefOf = (e: (typeof events)[number]) =>
+          `${controller.id}:${e.id}:${e.at.getTime()}`;
         const created = await tx.accessLog.createManyAndReturn({
           data: events
             .filter((e) => !ours(e))
             .map((e) => {
               const credential = credentialOf(e);
+              const improper = improperOf(e);
               return {
                 tenantId: gw.tenantId,
                 deviceId: doorOf.get(e.door)?.id ?? null,
@@ -454,14 +497,37 @@ export class GatewayAgentService {
                   method: e.method,
                   ...(e.reason ? { reason: e.reason } : {}),
                   ...(suspect(e) ? { clockBehind: true } : {}),
+                  ...(improper ? { improperEntry: improper } : {}),
                 },
                 occurredAt: e.at,
                 // Con la hora: si se borra el equipo, vuelve a numerar desde 1.
-                hardwareEventRef: `${controller.id}:${e.id}:${e.at.getTime()}`,
+                hardwareEventRef: hardwareRefOf(e),
               };
             }),
           skipDuplicates: true,
-          select: { credentialId: true, deviceId: true, occurredAt: true, result: true },
+          select: {
+            credentialId: true,
+            deviceId: true,
+            occurredAt: true,
+            result: true,
+            hardwareEventRef: true,
+          },
+        });
+        const createdRefs = new Set(created.map((l) => l.hardwareEventRef));
+        const improperEntries = events.flatMap((e) => {
+          if (!createdRefs.has(hardwareRefOf(e))) return [];
+          const reason = improperOf(e);
+          if (!reason) return [];
+          const c = credentialOf(e);
+          return [
+            {
+              reason,
+              key: c?.id ?? `${controller.id}:${(e.ref ?? '').toUpperCase()}`,
+              doorName: doorOf.get(e.door)?.name ?? 'la puerta',
+              at: e.at,
+              holder: c ? { holderName: c.holderName, label: c.label, customer: c.customer } : null,
+            },
+          ];
         });
         const uses = created
           .filter((l) => l.result === 'allowed' && l.credentialId)
@@ -501,6 +567,7 @@ export class GatewayAgentService {
         });
         return {
           imported: created.length,
+          improperEntries,
           locked,
           clockBehind,
           controllerName: controller.name,
@@ -531,6 +598,9 @@ export class GatewayAgentService {
         link: '/access/logs',
         facilityId: gw.facilityId,
       });
+    }
+    for (const entry of used.improperEntries) {
+      await this.gatewayAlerts.improperEntry(gw, entry);
     }
     if (used.clockBehind > 0) await this.notifyClockBehind(gw, used);
     return { imported: used.imported };
@@ -631,6 +701,9 @@ export class GatewayAgentService {
             ...(c.serial ? { serial: c.serial } : {}),
             ...(c.firmware ? { firmware: c.firmware } : {}),
             ...(c.doors !== undefined ? { doorCount: c.doors } : {}),
+            ...(c.clockOffsetSeconds !== undefined
+              ? { clockOffsetSeconds: c.clockOffsetSeconds, clockCheckedAt: now }
+              : {}),
           },
         });
         if (known.count === 0) continue;
@@ -666,6 +739,13 @@ export class GatewayAgentService {
         link: `/admin/tenants/${gw.tenantId}?tab=gateways`,
       });
     }
+
+    await this.inventory.notifyClock(
+      gw,
+      input.controllers.flatMap((c) =>
+        c.clockOffsetSeconds === undefined ? [] : [{ id: c.id, offset: c.clockOffsetSeconds }],
+      ),
+    );
 
     const row = await this.admin.gateway.findUniqueOrThrow({
       where: { id: gw.id },
