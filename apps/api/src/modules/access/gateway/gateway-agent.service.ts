@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import {
   type GatewayConfigDto,
   type GatewayEnrolInput,
@@ -13,8 +13,10 @@ import {
 
 import { PASS_VISIT_MINUTES } from '../../../common/access-pass';
 import { CryptoService } from '../../../common/crypto/crypto.service';
+import { claimAlert } from '../../admin/alert-state';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { PrismaService } from '../../database/prisma.service';
+import { NotificationsService } from '../../notifications/notifications.service';
 import { AccessAlertsService } from '../access-alerts.service';
 import { AccessVerifyService } from '../access-verify.service';
 
@@ -42,9 +44,40 @@ const REMOTE_MATCH_MS = 2 * 60_000;
 const LOCKED_OUT = 'locked_out';
 /** Lo que dura ese bloqueo en el gateway. */
 const LOCKED_OUT_MINUTES = 15;
+/** Lo que se espera a la suscripción de avisos (Redis) antes de seguir sin ella. */
+const SUBSCRIBE_TIMEOUT_MS = 2_000;
+/** Sin avisos en vivo, cada cuánto se mira si hay órdenes durante la espera larga. */
+const FALLBACK_POLL_MS = 3_000;
+
+/** La suscripción, o un error si no llega a tiempo (Redis caído se queda colgado). */
+function subscribeWithin(pending: Promise<() => void>, ms: number): Promise<() => void> {
+  return new Promise((resolve, reject) => {
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      reject(new Error('la suscripción no responde'));
+    }, ms);
+    pending.then(
+      (stop) => {
+        clearTimeout(timer);
+        if (late) stop();
+        else resolve(stop);
+      },
+      (err: unknown) => {
+        clearTimeout(timer);
+        if (!late) reject(err instanceof Error ? err : new Error(String(err)));
+      },
+    );
+  });
+}
+
+/** El aviso de la hora atrasada de una controladora, como mucho una vez al día. */
+const CLOCK_ALERT_MINUTES = 24 * 60;
 
 @Injectable()
 export class GatewayAgentService {
+  private readonly logger = new Logger(GatewayAgentService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly admin: PrismaAdminService,
@@ -56,6 +89,7 @@ export class GatewayAgentService {
     private readonly alerts: AccessAlertsService,
     private readonly releases: GatewayReleasesService,
     private readonly watch: GatewayWatchService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /**
@@ -104,19 +138,16 @@ export class GatewayAgentService {
         if (!same) throw invalid();
         return { gatewayId: found.id };
       }
-      // Equipo nuevo, disco nuevo: lo que tenía el anterior a medias se vuelve a mandar.
+      // Equipo nuevo, disco nuevo: no sabe nada de lo que hizo el anterior. Se olvida todo lo
+      // que estaba en marcha o hecho (poner y quitar) y el plan parte de cero contra lo que
+      // llegó a salir (`sent_at`): vuelve a poner lo que debe estar y manda quitar lo demás,
+      // también un código cortado mientras el equipo viejo estaba averiado.
       await tx.accessOrder.updateMany({
         where: {
           controller: { gatewayId: found.id },
           kind: { not: 'open' },
-          status: 'delivered',
+          status: { not: 'superseded' },
         },
-        data: { status: 'pending', deliveredAt: null },
-      });
-      // Y los códigos que ya están en la puerta también: sus horarios y su caducidad los
-      // cumple el gateway, y este no los conoce.
-      await tx.accessOrder.updateMany({
-        where: { controller: { gatewayId: found.id }, kind: 'put', status: 'applied' },
         data: { status: 'superseded' },
       });
       await tx.accessOrder.updateMany({
@@ -212,28 +243,67 @@ export class GatewayAgentService {
     const woken = new Promise<void>((resolve) => {
       wake = resolve;
     });
-    // Se escucha antes de mirar: lo que cambie entre medias también despierta.
-    const stop = args.waitMs > 0 ? await this.signal.onWake(gw.tenantId, wake) : () => undefined;
     let closed = false;
     onClosed(() => {
       closed = true;
       wake();
     });
+    // Se escucha antes de mirar: lo que cambie entre medias también despierta. Sin Redis no
+    // hay aviso: se mira la base de datos cada pocos segundos.
+    let stop: () => void = () => undefined;
+    let listening = false;
+    if (args.waitMs > 0) {
+      try {
+        stop = await subscribeWithin(this.signal.onWake(gw.tenantId, wake), SUBSCRIBE_TIMEOUT_MS);
+        listening = true;
+      } catch (err) {
+        this.logger.warn(
+          `gateway ${gw.id}: sin avisos en vivo (${String(err)}); se mira cada poco`,
+        );
+      }
+    }
+    const changed = (snap: GatewayOrdersDto) =>
+      !!args.configVersion && args.configVersion !== snap.configVersion;
     let timer: NodeJS.Timeout | undefined;
-    try {
-      const first = await this.snapshot(gw);
-      const changed = !!args.configVersion && args.configVersion !== first.configVersion;
-      if (first.orders.length > 0 || changed || args.waitMs === 0) return first;
-      await Promise.race([
+    const sleep = (ms: number) =>
+      Promise.race([
         woken,
         new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, args.waitMs);
+          timer = setTimeout(resolve, ms);
         }),
-      ]);
-      return closed ? first : await this.snapshot(gw);
+      ]).finally(() => clearTimeout(timer));
+    try {
+      const first = await this.snapshot(gw);
+      if (first.orders.length > 0 || changed(first) || args.waitMs === 0) return first;
+      const deadline = Date.now() + args.waitMs;
+      if (listening) {
+        await sleep(args.waitMs);
+      } else {
+        while (!closed && Date.now() < deadline) {
+          await sleep(Math.min(FALLBACK_POLL_MS, deadline - Date.now()));
+          if (closed) break;
+          await this.assertStillEnrolled(gw);
+          const snap = await this.snapshot(gw);
+          if (snap.orders.length > 0 || changed(snap)) return snap;
+        }
+      }
+      if (closed) return first;
+      // Desconectado mientras esperaba (equipo robado): ni una orden más.
+      await this.assertStillEnrolled(gw);
+      return await this.snapshot(gw);
     } finally {
       clearTimeout(timer);
       stop();
+    }
+  }
+
+  /** La clave con la que firmó sigue siendo la del gateway (no lo han desconectado). */
+  private async assertStillEnrolled(gw: GatewayIdentity): Promise<void> {
+    const still = await this.admin.gateway.count({
+      where: { id: gw.id, publicKey: gw.publicKey, facility: { deletedAt: null } },
+    });
+    if (still === 0) {
+      throw new UnauthorizedException({ code: 'gateway_unauthorized', message: 'No autorizado' });
     }
   }
 
@@ -248,6 +318,7 @@ export class GatewayAgentService {
       where: { id, gatewayId: gw.id },
       select: {
         id: true,
+        name: true,
         createdAt: true,
         doors: { select: { id: true, name: true, controllerDoor: true } },
       },
@@ -267,10 +338,27 @@ export class GatewayAgentService {
       async (tx) => {
         const controller = await this.assertController(tx, gw, input.controllerId);
         const doorOf = new Map(controller.doors.map((d) => [d.controllerDoor, d]));
-        // El historial anterior al alta no es de TrasterOS.
-        const events = input.events
-          .map((e) => ({ ...e, at: new Date(e.at) }))
-          .filter((e) => e.at >= controller.createdAt);
+        const all = input.events.map((e) => ({ ...e, at: new Date(e.at) }));
+        const before = all.filter((e) => e.at < controller.createdAt);
+        // El historial anterior al alta no es de TrasterOS… salvo que llegue un registro más
+        // nuevo (número mayor) que los ya importados de esta controladora: entonces es que su
+        // reloj se ha ido atrás. Se guarda marcado (sin contar usos) y se avisa.
+        let lastImported: number | null = null;
+        if (before.some((e) => /^\d{1,15}$/.test(e.id))) {
+          const [row] = await tx.$queryRaw<{ last: bigint | null }[]>`
+            SELECT max(split_part(hardware_event_ref, ':', 2)::bigint) AS last
+            FROM access_logs
+            WHERE hardware_event_ref LIKE ${`${controller.id}:%`}
+              AND split_part(hardware_event_ref, ':', 2) ~ '^[0-9]{1,15}$'`;
+          lastImported = row?.last === null || row?.last === undefined ? null : Number(row.last);
+        }
+        const suspect = (e: { id: string; at: Date }) =>
+          e.at < controller.createdAt &&
+          lastImported !== null &&
+          /^\d{1,15}$/.test(e.id) &&
+          Number(e.id) > lastImported;
+        const events = all.filter((e) => e.at >= controller.createdAt || suspect(e));
+        const clockBehind = events.filter((e) => suspect(e)).length;
         const refs = [...new Set(events.flatMap((e) => (e.ref ? [e.ref.toUpperCase()] : [])))];
         // Un PIN llega con su número de usuario de este local.
         const byNumber = await this.keypad.existing(
@@ -282,11 +370,11 @@ export class GatewayAgentService {
           ? await tx.accessCredential.findMany({
               where: {
                 OR: [
-                  { method: 'pin', id: { in: [...byNumber.values()] } },
+                  { method: 'pin', id: { in: [...byNumber.values()].map((n) => n.credentialId) } },
                   { method: 'rfid', rfidUid: { in: refs, mode: 'insensitive' } },
                 ],
               },
-              orderBy: { createdAt: 'asc' }, // de una tarjeta reutilizada, la última
+              orderBy: { createdAt: 'asc' },
               select: {
                 id: true,
                 method: true,
@@ -295,19 +383,33 @@ export class GatewayAgentService {
                 label: true,
                 metadata: true,
                 maxUses: true,
+                createdAt: true,
               },
             })
           : [];
         const byId = new Map(credentials.map((c) => [c.id, c]));
-        const byRef = new Map(
-          credentials.flatMap((c) =>
-            c.method === 'rfid' ? [[(c.rfidUid ?? '').toUpperCase(), c] as const] : [],
-          ),
-        );
-        for (const [number, id] of byNumber) {
-          const credential = byId.get(id);
-          if (credential) byRef.set(String(number), credential);
+        const cards = new Map<string, typeof credentials>();
+        for (const c of credentials) {
+          if (c.method !== 'rfid') continue;
+          const key = (c.rfidUid ?? '').toUpperCase();
+          cards.set(key, [...(cards.get(key) ?? []), c]);
         }
+        /**
+         * De quién era el código cuando se usó. Un número que hoy es de otro (el anterior se
+         * quitó y se dio de nuevo después del acceso) no se apunta a nadie; de una tarjeta
+         * reutilizada, la última dada de alta antes del acceso.
+         */
+        const credentialOf = (e: { id: string; ref?: string | null | undefined; at: Date }) => {
+          if (!e.ref || suspect(e)) return undefined;
+          const ref = e.ref.toUpperCase();
+          const number = /^\d{1,9}$/.test(ref) ? byNumber.get(Number(ref)) : undefined;
+          if (number) {
+            const c = byId.get(number.credentialId);
+            if (c && number.since <= e.at) return c;
+          }
+          const sameCard = (cards.get(ref) ?? []).filter((c) => c.createdAt <= e.at);
+          return sameCard.at(-1);
+        };
         const remote = events.filter((e) => e.method === 'remote');
         const opened = remote.length
           ? await tx.accessOrder.findMany({
@@ -332,7 +434,7 @@ export class GatewayAgentService {
           data: events
             .filter((e) => !ours(e))
             .map((e) => {
-              const credential = e.ref ? byRef.get(e.ref.toUpperCase()) : undefined;
+              const credential = credentialOf(e);
               return {
                 tenantId: gw.tenantId,
                 deviceId: doorOf.get(e.door)?.id ?? null,
@@ -351,6 +453,7 @@ export class GatewayAgentService {
                   door: e.door,
                   method: e.method,
                   ...(e.reason ? { reason: e.reason } : {}),
+                  ...(suspect(e) ? { clockBehind: true } : {}),
                 },
                 occurredAt: e.at,
                 // Con la hora: si se borra el equipo, vuelve a numerar desde 1.
@@ -393,13 +496,15 @@ export class GatewayAgentService {
         const names = new Map(controller.doors.map((d) => [d.id, d.name]));
         // El gateway quita un código tras varios PIN equivocados seguidos y lo avisa así.
         const locked = events.flatMap((e) => {
-          const credential =
-            e.reason === LOCKED_OUT && e.ref ? byRef.get(e.ref.toUpperCase()) : undefined;
+          const credential = e.reason === LOCKED_OUT ? credentialOf(e) : undefined;
           return credential ? [{ credential, door: doorOf.get(e.door)?.name ?? 'la puerta' }] : [];
         });
         return {
           imported: created.length,
           locked,
+          clockBehind,
+          controllerName: controller.name,
+          controllerId: controller.id,
           notify: uses.flatMap((l) => {
             const credential = byId.get(l.credentialId as string);
             const recent = Date.now() - l.occurredAt.getTime() < NOTIFY_WITHIN_MS;
@@ -427,7 +532,35 @@ export class GatewayAgentService {
         facilityId: gw.facilityId,
       });
     }
+    if (used.clockBehind > 0) await this.notifyClockBehind(gw, used);
     return { imported: used.imported };
+  }
+
+  /** Una vez al día por controladora: su reloj va atrasado. */
+  private async notifyClockBehind(
+    gw: GatewayIdentity,
+    info: { controllerId: string; controllerName: string; clockBehind: number },
+  ): Promise<void> {
+    try {
+      const claimed = await claimAlert(
+        this.admin,
+        'gateway.controller_clock_behind',
+        info.controllerId,
+        CLOCK_ALERT_MINUTES,
+      );
+      if (!claimed) return;
+      await this.notifications.create(gw.tenantId, {
+        type: 'access.controller_clock_behind',
+        title: `${info.controllerName} tiene la hora atrasada`,
+        body:
+          `Ha mandado ${info.clockBehind === 1 ? 'un acceso' : `${info.clockBehind} accesos`} con fecha anterior a su alta en TrasterOS. ` +
+          'Se guardan en el registro marcados, sin contar como usos. Revisa la hora de la controladora.',
+        link: '/access/logs',
+        facilityId: gw.facilityId,
+      });
+    } catch {
+      // Es un aviso: los accesos ya están guardados.
+    }
   }
 
   /**
@@ -452,8 +585,10 @@ export class GatewayAgentService {
     const previous = before.lastUpdate as { version?: string; at?: string } | null;
     const freshUpdate =
       !!update && (previous?.version !== update.version || previous?.at !== update.at);
+    // Si volvió atrás por algo ajeno a la versión (sin conexión durante el plazo), se le
+    // puede volver a ofrecer: no se apunta como fallida.
     const failedVersions =
-      update && !update.ok && !before.failedVersions.includes(update.version)
+      update && !update.ok && !update.retryable && !before.failedVersions.includes(update.version)
         ? [...before.failedVersions, update.version]
         : before.failedVersions;
     const diskLow =
@@ -476,6 +611,7 @@ export class GatewayAgentService {
                   ok: update.ok,
                   error: update.error ?? null,
                   at: update.at,
+                  retryable: !!update.retryable,
                 },
                 failedVersions,
               }
@@ -516,7 +652,9 @@ export class GatewayAgentService {
       await this.watch.superAdmin({
         type: 'gateway.update_failed',
         title: `${where} ha vuelto a la versión anterior`,
-        body: `No funcionó con la ${update.version}: ${update.error ?? 'sin detalle'}. No se le vuelve a ofrecer.`,
+        body: update.retryable
+          ? `Volvió atrás desde la ${update.version} por algo ajeno a la versión (${update.error ?? 'sin conexión'}). Lo intentará otra vez la próxima madrugada.`
+          : `No funcionó con la ${update.version}: ${update.error ?? 'sin detalle'}. No se le vuelve a ofrecer.`,
         link: `/admin/tenants/${gw.tenantId}?tab=gateways`,
       });
     }

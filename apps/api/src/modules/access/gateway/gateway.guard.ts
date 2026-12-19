@@ -22,6 +22,8 @@ export interface GatewayIdentity {
   id: string;
   tenantId: string;
   facilityId: string;
+  /** La clave con la que firmó: si la desconectan a mitad de una espera, se nota. */
+  publicKey: string;
 }
 
 type GatewayRequest = Request & { gateway?: GatewayIdentity };
@@ -113,6 +115,7 @@ export class GatewayGuard implements CanActivate {
       id: gateway.id,
       tenantId: gateway.tenantId,
       facilityId: gateway.facilityId,
+      publicKey: gateway.publicKey,
     };
     if (!gateway.lastSeenAt || Date.now() - gateway.lastSeenAt.getTime() > SEEN_EVERY_MS) {
       await this.admin.gateway.updateMany({
