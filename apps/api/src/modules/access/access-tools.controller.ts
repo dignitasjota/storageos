@@ -18,6 +18,7 @@ import {
   type AccessGatewayDto,
   type CustomerAccessSummaryDto,
   CreateTemporaryAccessSchema,
+  RemoveUnknownRefSchema,
   SuspendCustomerAccessSchema,
   TestDeviceConnectionSchema,
 } from '@storageos/shared';
@@ -36,12 +37,14 @@ import { AccessDebtCutsService } from './access-debt-cuts.service';
 import { AccessDevicesService } from './access-devices.service';
 import { AccessIntegrationsService } from './access-integrations.service';
 import { GatewayCodesService } from './gateway/gateway-codes.service';
+import { GatewayInventoryService } from './gateway/gateway-inventory.service';
 
 import type { RequestMeta } from '../auth/auth.service';
 import type { Request } from 'express';
 
 class CreateTemporaryAccessDto extends createZodDto(CreateTemporaryAccessSchema) {}
 class SuspendCustomerAccessDto extends createZodDto(SuspendCustomerAccessSchema) {}
+class RemoveUnknownRefDto extends createZodDto(RemoveUnknownRefSchema) {}
 class TestDeviceConnectionDto extends createZodDto(TestDeviceConnectionSchema) {}
 
 function meta(req: Request): RequestMeta {
@@ -58,6 +61,7 @@ export class AccessToolsController {
     private readonly devices: AccessDevicesService,
     private readonly integrations: AccessIntegrationsService,
     private readonly codes: GatewayCodesService,
+    private readonly inventory: GatewayInventoryService,
     private readonly debtCuts: AccessDebtCutsService,
   ) {}
 
@@ -225,6 +229,40 @@ export class AccessToolsController {
     @Param('id', new ParseUUIDPipe()) id: string,
   ): Promise<{ retried: number }> {
     return this.codes.retry(user.tenantId, id, user.facilityScope ?? null);
+  }
+
+  /** «Quitar»: manda quitar de la controladora una ficha que TrasterOS no conoce. */
+  @RequirePermission('access:manage')
+  @Post('controllers/:id/unknown-refs/remove')
+  @HttpCode(HttpStatus.OK)
+  removeUnknownRef(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() body: RemoveUnknownRefDto,
+  ): Promise<{ queued: boolean }> {
+    return this.inventory.removeUnknown(user.tenantId, id, body.ref, user.facilityScope ?? null);
+  }
+
+  /** «Resincronizar todo»: vuelve a poner todos los códigos en la controladora. */
+  @RequirePermission('access:manage')
+  @Post('controllers/:id/resync')
+  @HttpCode(HttpStatus.OK)
+  resyncController(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<{ removed: number }> {
+    return this.inventory.resync(user.tenantId, id, user.facilityScope ?? null);
+  }
+
+  /** «Poner en hora» la controladora. */
+  @RequirePermission('access:manage')
+  @Post('controllers/:id/set-clock')
+  @HttpCode(HttpStatus.OK)
+  setControllerClock(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<{ id: string }> {
+    return this.inventory.setClock(user.tenantId, id, user.facilityScope ?? null);
   }
 
   /** En qué puertas está ya un acceso. */

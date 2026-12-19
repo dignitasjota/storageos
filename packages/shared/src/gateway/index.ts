@@ -43,6 +43,12 @@ export const GATEWAY_ENROL_CODE_DAYS = 7;
 export const GATEWAY_OFFLINE_SECONDS = 90;
 /** Una apertura que no llega a la puerta en este tiempo se descarta. */
 export const GATEWAY_OPEN_TTL_SECONDS = 15;
+/** Una orden de poner en hora que no llega a la controladora en este tiempo se descarta. */
+export const GATEWAY_SET_CLOCK_TTL_SECONDS = 60;
+/** A partir de este desfase del reloj de una controladora se avisa al equipo. */
+export const GATEWAY_CLOCK_ALERT_SECONDS = 120;
+/** Referencias que puede traer de una vez la lista de fichas de una controladora. */
+export const GATEWAY_INVENTORY_MAX_REFS = 5000;
 
 export const CreateGatewaySchema = z.object({
   facilityId: z.string().uuid(),
@@ -103,7 +109,7 @@ export type CreateControllerDoorInput = z.infer<typeof CreateControllerDoorSchem
 // Órdenes
 // ============================================================================
 
-export const AccessOrderKindEnum = z.enum(['put', 'remove', 'open']);
+export const AccessOrderKindEnum = z.enum(['put', 'remove', 'open', 'set_clock']);
 export type AccessOrderKind = z.infer<typeof AccessOrderKindEnum>;
 
 /**
@@ -154,6 +160,13 @@ export type GatewayOrderDto =
       controllerId: string;
       door: number;
       /** Tiempo que queda: la hora del equipo puede estar mal. */
+      expiresInMs: number;
+    }
+  | {
+      id: string;
+      kind: 'set_clock';
+      controllerId: string;
+      /** Tiempo que queda para ponerla en hora (caduca a los 60 s). */
       expiresInMs: number;
     };
 
@@ -256,6 +269,35 @@ export const GatewayEventsSchema = z.object({
 });
 export type GatewayEventsInput = z.infer<typeof GatewayEventsSchema>;
 
+/**
+ * Las fichas que la controladora tiene hoy (número de usuario o UID de tarjeta; nunca PIN ni
+ * contraseña). Lo manda tras cada lectura completa.
+ */
+export const GatewayInventorySchema = z.object({
+  controllerId: z.string().uuid(),
+  at: z.string().datetime({ offset: true }),
+  refs: z.array(z.string().trim().min(1).max(40)).max(GATEWAY_INVENTORY_MAX_REFS),
+});
+export type GatewayInventoryInput = z.infer<typeof GatewayInventorySchema>;
+
+/** Aviso en directo de una puerta. */
+export const GatewayAlertKindEnum = z.enum(['forced', 'held_open', 'tamper', 'duress']);
+export type GatewayAlertKind = z.infer<typeof GatewayAlertKindEnum>;
+export const GATEWAY_ALERT_LABELS: Record<GatewayAlertKind, string> = {
+  forced: 'Puerta forzada',
+  held_open: 'Puerta abierta demasiado tiempo',
+  tamper: 'Alarma antisabotaje',
+  duress: 'Código de coacción',
+};
+
+export const GatewayAlertSchema = z.object({
+  controllerId: z.string().uuid(),
+  door: z.number().int().min(1).max(8),
+  kind: GatewayAlertKindEnum,
+  at: z.string().datetime({ offset: true }),
+});
+export type GatewayAlertInput = z.infer<typeof GatewayAlertSchema>;
+
 export const GatewayHealthSchema = z.object({
   temperatureC: z.number().min(-50).max(200).optional(),
   diskFreeMb: z.number().int().min(0).optional(),
@@ -288,6 +330,11 @@ export const GatewayStatusSchema = z.object({
       z.object({
         id: z.string().uuid(),
         online: z.boolean(),
+        /**
+         * Controladora menos gateway (ya sincronizado con la nube), en segundos: positivo =
+         * la controladora va adelantada.
+         */
+        clockOffsetSeconds: z.number().int().min(-31_536_000).max(31_536_000).optional(),
         error: z.string().trim().max(300).optional(),
         model: z.string().trim().max(80).optional(),
         serial: z.string().trim().max(80).optional(),
@@ -445,6 +492,15 @@ export interface AccessGatewayIssueDto {
   error: string;
 }
 
+export interface AccessGatewayUnknownRefDto {
+  ref: string;
+  firstSeenAt: string;
+}
+
+/** Quitar de una controladora una ficha que TrasterOS no conoce. */
+export const RemoveUnknownRefSchema = z.object({ ref: z.string().trim().min(1).max(40) });
+export type RemoveUnknownRefInput = z.infer<typeof RemoveUnknownRefSchema>;
+
 /** El gateway de un local, como lo ve el negocio: sin direcciones ni contraseñas. */
 export interface AccessGatewayDto {
   id: string;
@@ -460,6 +516,18 @@ export interface AccessGatewayDto {
     isOnline: boolean;
     lastError: string | null;
     doors: string[];
+    /** Desfase del reloj frente a la nube (s; positivo = adelantada). Null = aún no se sabe. */
+    clockOffsetSeconds: number | null;
+    clockCheckedAt: string | null;
+    /** La última orden de poner en hora (se ve su resultado). */
+    clockOrder: {
+      status: 'pending' | 'delivered' | 'applied' | 'failed' | 'unconfirmed' | 'expired';
+      at: string;
+      error: string | null;
+    } | null;
+    /** Fichas de la controladora que TrasterOS no conoce. */
+    unknownCount: number;
+    unknownRefs: AccessGatewayUnknownRefDto[];
     /** Códigos en camino y rechazados. */
     codesPending: number;
     codesFailed: number;
