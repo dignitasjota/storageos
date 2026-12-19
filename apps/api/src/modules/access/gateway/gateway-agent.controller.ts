@@ -18,7 +18,9 @@ import {
   type GatewayConfigDto,
   type GatewayEnrolResultDto,
   GatewayEnrolSchema,
+  GatewayAlertSchema,
   GatewayEventsSchema,
+  GatewayInventorySchema,
   type GatewayMaintenanceAgentDto,
   GatewayMaintenanceClosedSchema,
   GatewayMaintenanceReadySchema,
@@ -35,6 +37,8 @@ import { ThrottleLogin } from '../../../common/decorators/throttle-presets';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 
 import { GatewayAgentService } from './gateway-agent.service';
+import { GatewayAlertsService } from './gateway-alerts.service';
+import { GatewayInventoryService } from './gateway-inventory.service';
 import { GatewayMaintenanceService } from './gateway-maintenance.service';
 import { GatewayOrdersService } from './gateway-orders.service';
 import { GatewayReleasesService } from './gateway-releases.service';
@@ -51,6 +55,8 @@ class GatewayEnrolDto extends createZodDto(GatewayEnrolSchema) {}
 class GatewayOrdersQueryDto extends createZodDto(GatewayOrdersQuerySchema) {}
 class GatewayResultsDto extends createZodDto(GatewayResultsSchema) {}
 class GatewayEventsDto extends createZodDto(GatewayEventsSchema) {}
+class GatewayInventoryDto extends createZodDto(GatewayInventorySchema) {}
+class GatewayAlertDto extends createZodDto(GatewayAlertSchema) {}
 class GatewayStatusDto extends createZodDto(GatewayStatusSchema) {}
 class GatewayMaintenanceReadyDto extends createZodDto(GatewayMaintenanceReadySchema) {}
 class GatewayMaintenanceClosedDto extends createZodDto(GatewayMaintenanceClosedSchema) {}
@@ -68,6 +74,8 @@ export class GatewayAgentController {
     private readonly orders: GatewayOrdersService,
     private readonly releases: GatewayReleasesService,
     private readonly maintenance: GatewayMaintenanceService,
+    private readonly inventory: GatewayInventoryService,
+    private readonly alerts: GatewayAlertsService,
     private readonly admin: PrismaAdminService,
   ) {}
 
@@ -118,6 +126,28 @@ export class GatewayAgentController {
     @Body() input: GatewayEventsDto,
   ): Promise<{ imported: number }> {
     return this.agent.events(gw, input);
+  }
+
+  /** Fichas que tiene hoy una controladora (referencias, nunca PIN). */
+  @UseGuards(GatewayGuard)
+  @Post('inventory')
+  @HttpCode(HttpStatus.OK)
+  inventoryOf(
+    @CurrentGateway() gw: GatewayIdentity,
+    @Body() input: GatewayInventoryDto,
+  ): Promise<{ ok: true }> {
+    return this.inventory.inventory(gw, input);
+  }
+
+  /** Aviso en directo de una puerta: forzada, abierta demasiado tiempo, sabotaje, coacción. */
+  @UseGuards(GatewayGuard)
+  @Post('alerts')
+  @HttpCode(HttpStatus.OK)
+  alert(
+    @CurrentGateway() gw: GatewayIdentity,
+    @Body() input: GatewayAlertDto,
+  ): Promise<{ ok: true }> {
+    return this.alerts.alert(gw, input);
   }
 
   /** Estado del equipo; contesta con la versión que le toca instalar, si hay. */

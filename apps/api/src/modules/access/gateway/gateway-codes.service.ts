@@ -3,6 +3,7 @@ import {
   type AccessCodeDoorDto,
   type AccessGatewayDto,
   GATEWAY_OFFLINE_SECONDS,
+  GATEWAY_SET_CLOCK_TTL_SECONDS,
 } from '@storageos/shared';
 
 import { sanitizeControllerError } from '../../../common/controller-error';
@@ -41,6 +42,7 @@ interface LastOrder {
 /** Lo que espera quien pulsa «Reintentar» al quitar un acceso. */
 const RETRY_WAIT_MS = 8_000;
 const MAX_ISSUES = 20;
+const MAX_UNKNOWN = 50;
 const BAD = new Set(['failed', 'unconfirmed']);
 
 /** Con problemas: rechazada, sin confirmar, o recogida y sin noticias (salvo si espera su hora). */
@@ -103,7 +105,7 @@ export class GatewayCodesService {
       FROM access_orders
       WHERE controller_id = ANY(${controllerIds}::uuid[])
         AND (${refs ?? null}::text[] IS NULL OR ref = ANY(${refs ?? null}::text[]))
-        AND kind <> 'open' AND status <> 'superseded'
+        AND kind <> 'open' AND kind <> 'set_clock' AND status <> 'superseded'
       ORDER BY controller_id, ref, created_at DESC, id DESC`;
   }
 
@@ -235,6 +237,23 @@ export class GatewayCodesService {
       const scheduled = this.scheduledIds(credentials);
       const now = new Date();
       const bad = orders.filter((o) => isBad(o, scheduled, now));
+      const controllerIds = gateways.flatMap((g) => g.controllers.map((c) => c.id));
+      const unknown = await tx.accessControllerUnknownRef.findMany({
+        where: { controllerId: { in: controllerIds } },
+        orderBy: [{ firstSeenAt: 'asc' }, { ref: 'asc' }],
+        select: { controllerId: true, ref: true, firstSeenAt: true },
+      });
+      // La última orden de poner en hora de cada controladora, para ver cómo acabó.
+      const clockOrders = controllerIds.length
+        ? await tx.$queryRaw<
+            { controllerId: string; status: string; at: Date; error: string | null }[]
+          >`
+            SELECT DISTINCT ON (controller_id) controller_id AS "controllerId", status,
+                   COALESCE(finished_at, created_at) AS at, error
+            FROM access_orders
+            WHERE controller_id = ANY(${controllerIds}::uuid[]) AND kind = 'set_clock'
+            ORDER BY controller_id, created_at DESC, id DESC`
+        : [];
       const holders = new Map(
         (
           await tx.accessCredential.findMany({
@@ -260,6 +279,28 @@ export class GatewayCodesService {
               isOnline: online && c.isOnline,
               lastError: sanitizeControllerError(c.lastError),
               doors: c.doors.filter((d) => d.isActive).map((d) => d.name),
+              clockOffsetSeconds: c.clockOffsetSeconds,
+              clockCheckedAt: c.clockCheckedAt?.toISOString() ?? null,
+              clockOrder: (() => {
+                const o = clockOrders.find((x) => x.controllerId === c.id);
+                if (!o) return null;
+                // Una orden que nadie recogió a tiempo cuenta como caducada.
+                const stale =
+                  (o.status === 'pending' || o.status === 'delivered') &&
+                  now.getTime() - o.at.getTime() > GATEWAY_SET_CLOCK_TTL_SECONDS * 1000;
+                return {
+                  status: (stale ? 'expired' : o.status) as NonNullable<
+                    AccessGatewayDto['controllers'][number]['clockOrder']
+                  >['status'],
+                  at: o.at.toISOString(),
+                  error: sanitizeControllerError(o.error),
+                };
+              })(),
+              unknownCount: unknown.filter((u) => u.controllerId === c.id).length,
+              unknownRefs: unknown
+                .filter((u) => u.controllerId === c.id)
+                .slice(0, MAX_UNKNOWN)
+                .map((u) => ({ ref: u.ref, firstSeenAt: u.firstSeenAt.toISOString() })),
               codesPending: this.pendingIn(c.id, c.doors, credentials, orders, numbers),
               codesFailed: own.length,
               issues: own.slice(0, MAX_ISSUES).map((o) => ({
@@ -311,7 +352,7 @@ export class GatewayCodesService {
     const { count } = await tx.accessOrder.updateMany({
       where: {
         controllerId: { in: controllerIds },
-        kind: { not: 'open' },
+        kind: { in: ['put', 'remove'] },
         OR: [
           { status: { in: ['failed', 'unconfirmed'] } },
           // Recogida y sin noticias: se vuelve a mandar también.

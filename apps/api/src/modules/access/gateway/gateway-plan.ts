@@ -114,6 +114,9 @@ export type PlannedOrder =
   | { kind: 'put'; code: DesiredCode; attempt: number }
   | { kind: 'remove'; ref: string; credentialId: string | null; attempt: number };
 
+/** Marca de una orden `remove` pedida desde el panel para una ficha desconocida. */
+export const MANUAL_REMOVE = 'manual-remove';
+
 /** Un código rechazado se vuelve a intentar pasado este tiempo (se dobla en cada fallo). */
 const RETRY_REJECTED_MS = 60 * 60_000;
 const RETRY_REJECTED_MAX_MS = 24 * 60 * 60_000;
@@ -285,6 +288,9 @@ export function planOrders(
     const prev = last.get(ref);
     const before = sent.get(ref);
     if (!before) {
+      // Una orden de quitar una ficha que TrasterOS no conoce (desde el panel) sale aunque
+      // no haya un código nuestro detrás.
+      if (prev?.kind === 'remove' && prev.fingerprint === MANUAL_REMOVE) continue;
       replace(prev); // nunca salió: no hay nada que quitar
       continue;
     }

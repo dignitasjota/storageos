@@ -1,5 +1,6 @@
 import {
   countPending,
+  MANUAL_REMOVE,
   desiredCodes,
   type PlanCredential,
   planOrders,
@@ -231,5 +232,42 @@ describe('countPending', () => {
     expect(count(later, order({ status: 'delivered', fingerprint }))).toBe(0);
     expect(count(desired(), order({ status: 'delivered' }))).toBe(1);
     expect(count(desired(), order({ status: 'failed' }))).toBe(0);
+  });
+});
+
+describe('planOrders: quitar una ficha que no es nuestra', () => {
+  it('una orden de quitar pedida desde el panel sin código detrás no se descarta', () => {
+    const manual = new Map<string, PlanOrder>([
+      [
+        'AABBCC',
+        {
+          id: 'm1',
+          ref: 'AABBCC',
+          kind: 'remove',
+          status: 'pending',
+          fingerprint: MANUAL_REMOVE,
+          finishedAt: null,
+        },
+      ],
+    ]);
+    const plan = planOrders(new Map(), manual, new Map(), NOW);
+    expect(plan).toEqual({ create: [], supersede: [] });
+  });
+
+  it('una de quitar corriente que nunca salió sí se descarta (no hay nada que quitar)', () => {
+    const normal = new Map<string, PlanOrder>([
+      [
+        '1000001',
+        {
+          id: 'r1',
+          ref: '1000001',
+          kind: 'remove',
+          status: 'pending',
+          fingerprint: null,
+          finishedAt: null,
+        },
+      ],
+    ]);
+    expect(planOrders(new Map(), normal, new Map(), NOW).supersede).toEqual(['r1']);
   });
 });

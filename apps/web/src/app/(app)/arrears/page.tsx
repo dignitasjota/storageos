@@ -381,7 +381,17 @@ export default function ArrearsPage() {
                               )}
                               {r.lateFeeApplied && <Badge variant="outline">Con recargo</Badge>}
                               {r.accessBlocked && (
-                                <Badge variant="destructive">Acceso cortado</Badge>
+                                <Badge variant="destructive">Acceso cortado en la puerta</Badge>
+                              )}
+                              {r.accessCutPendingSince && (
+                                <Badge
+                                  variant="outline"
+                                  className="border-amber-400 text-amber-700 dark:text-amber-300"
+                                  title="El código está suspendido en TrasterOS pero la puerta aún no lo ha quitado."
+                                >
+                                  Corte pendiente de llegar a la puerta · desde{' '}
+                                  {day(r.accessCutPendingSince)}
+                                </Badge>
                               )}
                               {r.plan && (
                                 <Badge

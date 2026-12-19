@@ -241,6 +241,46 @@ export function useRetryGateway() {
   });
 }
 
+/** «Quitar» una ficha que TrasterOS no conoce. */
+export function useRemoveUnknownRef() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { controllerId: string; ref: string }) =>
+      apiFetch<{ queued: boolean }>(
+        `/access/controllers/${args.controllerId}/unknown-refs/remove`,
+        {
+          method: 'POST',
+          json: { ref: args.ref },
+        },
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['access', 'devices'] }),
+  });
+}
+
+/** «Resincronizar todo»: se vuelven a poner todos los códigos de la controladora. */
+export function useResyncController() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (controllerId: string) =>
+      apiFetch<{ removed: number }>(`/access/controllers/${controllerId}/resync`, {
+        method: 'POST',
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['access', 'devices'] }),
+  });
+}
+
+/** «Poner en hora» la controladora. */
+export function useSetControllerClock() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (controllerId: string) =>
+      apiFetch<{ id: string }>(`/access/controllers/${controllerId}/set-clock`, {
+        method: 'POST',
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['access', 'devices'] }),
+  });
+}
+
 /** En qué puertas está ya un acceso. Mientras alguna espera, se vuelve a mirar. */
 export function useCredentialDoors(id: string) {
   return useQuery({

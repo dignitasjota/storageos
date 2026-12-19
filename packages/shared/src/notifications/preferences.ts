@@ -159,6 +159,13 @@ export const NOTICE_GROUP_INFO: Record<NoticeGroup, NoticeGroupInfo> = {
       'access.night_attempt',
       'access.device_offline',
       'access.gateway_offline',
+      'access.unknown_codes',
+      'access.controller_clock',
+      'access.door_forced',
+      'access.door_held_open',
+      'access.door_tamper',
+      'access.door_duress',
+      'access.improper_entry',
     ],
   },
   deadlines: {
@@ -245,6 +252,13 @@ export const NOTICE_TYPE_PERMISSIONS: Record<string, Permission> = {
   'access.night_attempt': 'access:read',
   'access.device_offline': 'access:read',
   'access.gateway_offline': 'access:read',
+  'access.unknown_codes': 'access:read',
+  'access.controller_clock': 'access:read',
+  'access.door_forced': 'access:read',
+  'access.door_held_open': 'access:read',
+  'access.door_tamper': 'access:read',
+  'access.door_duress': 'access:read',
+  'access.improper_entry': 'access:read',
 };
 
 /** ¿Quiere este usuario este aviso por este canal (y tiene permiso para verlo)? */

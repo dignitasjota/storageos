@@ -441,7 +441,7 @@ export class DataRetentionService {
     await this.admin.$executeRaw`
       DELETE FROM access_orders o
       WHERE o.created_at < ${before}
-        AND (o.kind = 'open' OR EXISTS (
+        AND (o.kind IN ('open', 'set_clock') OR EXISTS (
           SELECT 1 FROM access_orders n
           WHERE n.controller_id = o.controller_id AND n.ref = o.ref
             AND n.sent_at IS NOT NULL AND n.created_at > o.created_at

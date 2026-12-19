@@ -55,6 +55,28 @@ export class FakeGateway {
     return res;
   }
 
+  /** La lista de fichas que ha leído de una controladora. */
+  inventory(controllerId: string, refs: string[], at: Date = new Date()): request.Test {
+    return this.post('inventory', { controllerId, at: at.toISOString(), refs });
+  }
+
+  /** Un aviso en directo de una puerta. */
+  alert(
+    controllerId: string,
+    door: number,
+    kind: 'forced' | 'held_open' | 'tamper' | 'duress',
+    at: Date = new Date(),
+  ): request.Test {
+    return this.post('alerts', { controllerId, door, kind, at: at.toISOString() });
+  }
+
+  /** Estado del equipo con el reloj de cada controladora. */
+  status(
+    controllers: { id: string; online: boolean; clockOffsetSeconds?: number }[],
+  ): request.Test {
+    return this.post('status', { version: '1', health: {}, controllers });
+  }
+
   async orders(wait = 0): Promise<GatewayOrderDto[]> {
     const res = await this.get(`orders?wait=${wait}`).expect(200);
     return (res.body as GatewayOrdersDto).orders;

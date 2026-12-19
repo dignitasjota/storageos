@@ -111,6 +111,11 @@ export interface CustomerAccessSummaryDto {
   credentials: AccessCredentialDto[];
   /** Cortado por una factura sin pagar. */
   cutForDebt: boolean;
+  /**
+   * El corte está aplicado en TrasterOS pero alguna puerta con gateway aún no ha confirmado
+   * que lo ha quitado: desde cuándo (en esa puerta el código sigue abriendo).
+   */
+  cutPendingSince: string | null;
   /** Facturas que tienen el acceso cortado. */
   debtInvoices: { id: string; invoiceNumber: string | null; amountPending: number }[];
   lastAllowedAt: string | null;

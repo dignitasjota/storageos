@@ -1,13 +1,20 @@
 'use client';
 
 import { type AccessGatewayDto } from '@storageos/shared';
-import { Router } from 'lucide-react';
+import { Clock, Router } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { useConfirm } from '@/components/confirm-provider';
 import { SectionError } from '@/components/dashboard/section-state';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { useAccessGateways, useRetryGateway } from '@/lib/access/hooks';
+import {
+  useAccessGateways,
+  useRemoveUnknownRef,
+  useResyncController,
+  useRetryGateway,
+  useSetControllerClock,
+} from '@/lib/access/hooks';
 import { ApiError } from '@/lib/auth/api';
 import { formatDateTime } from '@/lib/format';
 
@@ -20,6 +27,22 @@ const STATE: Record<
   not_installed: { label: 'Sin instalar', variant: 'secondary' },
 };
 
+const CLOCK_ORDER: Record<string, string> = {
+  pending: 'esperando al gateway',
+  delivered: 'en camino',
+  applied: 'hecho',
+  failed: 'la controladora lo ha rechazado',
+  unconfirmed: 'sin confirmar',
+  expired: 'caducó sin llegar a la controladora',
+};
+
+function clockText(offset: number): string {
+  const abs = Math.abs(offset);
+  if (abs < 5) return 'Hora de la controladora: en hora';
+  const span = abs >= 120 ? `${Math.round(abs / 60)} min` : `${abs} s`;
+  return `Hora de la controladora: ${offset > 0 ? 'adelantada' : 'atrasada'} ${span}`;
+}
+
 /** El equipo de cada local que lleva los códigos a las puertas, y lo que no ha llegado. */
 export function GatewayStatus({
   facilityId,
@@ -30,6 +53,10 @@ export function GatewayStatus({
 }) {
   const gateways = useAccessGateways(facilityId);
   const retry = useRetryGateway();
+  const removeRef = useRemoveUnknownRef();
+  const resync = useResyncController();
+  const setClock = useSetControllerClock();
+  const confirm = useConfirm();
   if (gateways.isError && !gateways.data) {
     return <SectionError onRetry={() => void gateways.refetch()} />;
   }
@@ -44,6 +71,45 @@ export function GatewayStatus({
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se ha podido reintentar.');
     }
+  }
+
+  async function run(fn: () => Promise<string>) {
+    try {
+      toast.success(await fn());
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se ha podido hacer.');
+    }
+  }
+
+  async function onResync(id: string, name: string) {
+    const ok = await confirm({
+      title: `¿Resincronizar todo en ${name}?`,
+      description:
+        'TrasterOS volverá a poner en la controladora todos los códigos que deben abrir y quitará las fichas que no conoce. ' +
+        'Mientras tanto algunos códigos pueden tardar unos minutos en funcionar.',
+      confirmLabel: 'Resincronizar todo',
+      destructive: true,
+    });
+    if (!ok) return;
+    await run(async () => {
+      await resync.mutateAsync(id);
+      return 'Se va a volver a poner todo en la controladora.';
+    });
+  }
+
+  async function onRemoveRef(controllerId: string, ref: string) {
+    const ok = await confirm({
+      title: `¿Quitar la ficha ${ref}?`,
+      description:
+        'Se borra de la controladora: quien la use dejará de poder abrir con ella. TrasterOS no la conocía.',
+      confirmLabel: 'Quitar',
+      destructive: true,
+    });
+    if (!ok) return;
+    await run(async () => {
+      await removeRef.mutateAsync({ controllerId, ref });
+      return 'Se va a quitar de la controladora.';
+    });
   }
 
   return (
@@ -98,6 +164,86 @@ export function GatewayStatus({
                   {i.holderName}: {i.error}
                 </p>
               ))}
+              {c.clockOffsetSeconds !== null && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <p
+                    className={
+                      Math.abs(c.clockOffsetSeconds) >= 120
+                        ? 'flex items-center gap-1 text-destructive'
+                        : 'flex items-center gap-1 text-muted-foreground'
+                    }
+                  >
+                    <Clock className="size-3.5" />
+                    {clockText(c.clockOffsetSeconds)}
+                    {c.clockCheckedAt ? ` · leída ${formatDateTime(c.clockCheckedAt)}` : ''}
+                  </p>
+                  {c.clockOrder && (
+                    <p className="text-muted-foreground">
+                      Poner en hora: {CLOCK_ORDER[c.clockOrder.status]}
+                      {c.clockOrder.error ? ` (${c.clockOrder.error})` : ''}
+                    </p>
+                  )}
+                </div>
+              )}
+              {c.unknownCount > 0 && (
+                <div className="space-y-1 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+                  <p className="font-medium">Fichas que TrasterOS no conoce ({c.unknownCount})</p>
+                  <p>
+                    Están en la controladora y no corresponden a ningún acceso. Quita las que no
+                    deban abrir.
+                  </p>
+                  <ul className="space-y-1">
+                    {c.unknownRefs.map((u) => (
+                      <li key={u.ref} className="flex flex-wrap items-center justify-between gap-2">
+                        <span>
+                          <span className="font-mono">{u.ref}</span> · vista por primera vez{' '}
+                          {formatDateTime(u.firstSeenAt)}
+                        </span>
+                        {canManage && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={removeRef.isPending}
+                            onClick={() => void onRemoveRef(c.id, u.ref)}
+                          >
+                            Quitar
+                          </Button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                  {c.unknownCount > c.unknownRefs.length && (
+                    <p>Y {c.unknownCount - c.unknownRefs.length} más.</p>
+                  )}
+                </div>
+              )}
+              {canManage && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {c.clockOffsetSeconds !== null && g.state === 'online' && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={setClock.isPending}
+                      onClick={() =>
+                        void run(async () => {
+                          await setClock.mutateAsync(c.id);
+                          return 'Se va a poner la controladora en hora.';
+                        })
+                      }
+                    >
+                      Poner en hora
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={resync.isPending}
+                    onClick={() => void onResync(c.id, c.name)}
+                  >
+                    Resincronizar todo
+                  </Button>
+                </div>
+              )}
             </div>
           ))}
           {canManage && g.controllers.some((c) => c.codesFailed > 0) && (

@@ -457,8 +457,10 @@ export interface PortalAccountDto {
     since: string;
     days: number;
     steps: PortalDunningStepDto[];
-    /** El acceso está cortado por este impago. */
+    /** El acceso está cortado por este impago y ya no abre ninguna puerta. */
     accessBlocked: boolean;
+    /** El corte está en marcha pero alguna puerta aún no lo ha recibido. */
+    accessCutPending: boolean;
   } | null;
   /** Emitido y aún no vencido (sin contar lo que se está cobrando). */
   pendingNotDue: number;

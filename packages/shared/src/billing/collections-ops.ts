@@ -154,7 +154,13 @@ export interface ArrearsRowDto {
   /** Último recordatorio enviado (automático o desde el panel). */
   lastReminderAt: string | null;
   lateFeeApplied: boolean;
+  /** Cortado de verdad: ya no abre ninguna puerta. */
   accessBlocked: boolean;
+  /**
+   * Corte hecho en TrasterOS que aún no ha llegado a alguna puerta (el código sigue
+   * abriendo): desde cuándo.
+   */
+  accessCutPendingSince: string | null;
   /**
    * Ya se está cobrando (pasarela en curso o adeudo en una remesa SEPA sin
    * confirmar): no se reclama ni se cobra otra vez.

@@ -86,7 +86,7 @@ export class GatewayOrdersService {
       await tx.accessOrder.updateMany({
         where: {
           controllerId: { in: ids },
-          kind: 'open',
+          kind: { in: ['open', 'set_clock'] },
           status: 'pending',
           expiresAt: { lte: now },
         },
@@ -152,12 +152,14 @@ export class GatewayOrdersService {
       SELECT DISTINCT ON (ref) id, ref, kind, status, fingerprint, attempt,
              finished_at AS "finishedAt", COALESCE(delivered_at, created_at) AS "deliveredAt"
       FROM access_orders
-      WHERE controller_id = ${controllerId}::uuid AND kind <> 'open' AND status <> 'superseded'
+      WHERE controller_id = ${controllerId}::uuid AND kind <> 'open' AND kind <> 'set_clock'
+        AND status <> 'superseded'
       ORDER BY ref, created_at DESC, id DESC`;
     const sent = await tx.$queryRaw<{ ref: string; kind: string; credentialId: string | null }[]>`
       SELECT DISTINCT ON (ref) ref, kind, credential_id AS "credentialId"
       FROM access_orders
-      WHERE controller_id = ${controllerId}::uuid AND kind <> 'open' AND sent_at IS NOT NULL
+      WHERE controller_id = ${controllerId}::uuid AND kind <> 'open' AND kind <> 'set_clock'
+        AND sent_at IS NOT NULL
       ORDER BY ref, created_at DESC, id DESC`;
     const { create, supersede } = planOrders(
       desired,
@@ -213,6 +215,13 @@ export class GatewayOrdersService {
     now: Date,
   ): GatewayOrderDto | null {
     const base = { id: o.id, controllerId: o.controllerId };
+    if (o.kind === 'set_clock') {
+      return {
+        ...base,
+        kind: 'set_clock',
+        expiresInMs: Math.max(0, (o.expiresAt?.getTime() ?? 0) - now.getTime()),
+      };
+    }
     if (o.kind === 'open') {
       return {
         ...base,
@@ -264,7 +273,7 @@ export class GatewayOrdersService {
                 in:
                   r.status === 'delivered'
                     ? ['pending']
-                    : order.kind === 'open'
+                    : order.kind === 'open' || order.kind === 'set_clock'
                       ? // Aunque ya no se esperara: es lo que pasó en la puerta.
                         ['pending', 'delivered', 'unconfirmed', 'expired']
                       : ['pending', 'delivered'],
@@ -279,7 +288,14 @@ export class GatewayOrdersService {
           });
           if (claimed.count === 0) continue;
           accepted += 1;
-          if (order.kind !== 'open' && r.status !== 'delivered') {
+          if (order.kind === 'set_clock' && r.status === 'applied') {
+            // Recién puesta en hora: el desfase vuelve a cero hasta la siguiente lectura.
+            await tx.accessController.updateMany({
+              where: { id: order.controllerId },
+              data: { clockOffsetSeconds: 0, clockCheckedAt: now },
+            });
+          }
+          if (order.kind !== 'open' && order.kind !== 'set_clock' && r.status !== 'delivered') {
             await this.settleCode(tx, gw.tenantId, order, r.status, r.error ?? null, now);
           }
           // El primer rechazo de un código se avisa en el acto; los siguientes, no.

@@ -751,6 +751,7 @@ model Tenant {
   accessControllers AccessController[]
   accessKeypadNumbers AccessKeypadNumber[]
   accessOrders AccessOrder[]
+  accessControllerUnknownRefs AccessControllerUnknownRef[]
   accessLogs              AccessLog[]
   supportTickets          SupportTicket[]
   impersonationLogs       ImpersonationLog[]
@@ -5585,6 +5586,11 @@ model AccessController {
   lastSeenAt        DateTime? @map("last_seen_at") @db.Timestamptz(6)
   lastError         String?   @map("last_error")
   eventCursor       String    @default("") @map("event_cursor")
+  /// Desfase del reloj de la controladora frente al gateway (s; positivo = adelantada).
+  clockOffsetSeconds Int?     @map("clock_offset_seconds")
+  clockCheckedAt     DateTime? @map("clock_checked_at") @db.Timestamptz(6)
+  /// Cuándo se leyeron las fichas de la última lista que mandó el gateway.
+  inventoryAt        DateTime? @map("inventory_at") @db.Timestamptz(6)
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -5592,10 +5598,29 @@ model AccessController {
   gateway Gateway        @relation(fields: [gatewayId], references: [id], onDelete: Cascade)
   doors   AccessDevice[]
   orders  AccessOrder[]
+  unknownRefs AccessControllerUnknownRef[]
 
   @@index([tenantId])
   @@index([gatewayId])
   @@map("access_controllers")
+}
+
+/// Fichas que una controladora tiene y TrasterOS no conoce (la lista que manda el gateway
+/// menos lo que debe haber). Sin PIN: solo la referencia.
+model AccessControllerUnknownRef {
+  id           String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  controllerId String   @map("controller_id") @db.Uuid
+  ref          String
+  firstSeenAt  DateTime @default(now()) @map("first_seen_at") @db.Timestamptz(6)
+  lastSeenAt   DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+
+  tenant     Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  controller AccessController   @relation(fields: [controllerId], references: [id], onDelete: Cascade)
+
+  @@unique([controllerId, ref])
+  @@index([tenantId])
+  @@map("access_controller_unknown_refs")
 }
 
 /// Lo que la nube le pide a una controladora, con su estado. Un índice parcial en SQL

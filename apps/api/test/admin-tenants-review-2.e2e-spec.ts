@@ -25,6 +25,7 @@ const TREATED_ON_ANONYMIZE = [
   'platform_announcement_recipients',
   'platform_success_stories',
   // Gateway de accesos: se borra entero (contraseñas de las controladoras incluidas).
+  'access_controller_unknown_refs',
   'access_controllers',
   'access_credentials',
   'access_devices',

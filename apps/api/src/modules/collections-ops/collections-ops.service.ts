@@ -22,6 +22,7 @@ import {
 import { accessCutApplied } from '../../common/access-cut';
 import { type FacilityScope, invoiceFacilityWhere } from '../../common/facility-scope';
 import { todayInTimezone, zonedDayStart } from '../../common/format';
+import { gatewayCutPendingSince } from '../../common/gateway-cut';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { toCents } from '../../common/money';
 import { tenantPortalLoginUrl } from '../../common/portal-url';
@@ -623,6 +624,8 @@ export class CollectionsOpsService {
         }),
       ]);
       const snoozeOf = new Map(snoozes.map((x) => [x.refId, x]));
+      // Cortes hechos que aún no han llegado a alguna puerta con gateway.
+      const cutPending = await gatewayCutPendingSince(tx, customerIds);
       const planInvoiceIds = [...new Set(plans.flatMap((p) => p.invoiceIds))];
       const planInvoices = planInvoiceIds.length
         ? await tx.invoice.findMany({
@@ -734,7 +737,10 @@ export class CollectionsOpsService {
           sepaMandate: mandate.has(c.id),
           lastReminderAt: lastReminder > 0 ? new Date(lastReminder).toISOString() : null,
           lateFeeApplied: invs.some((i) => !!i.lateFeeInvoice),
-          accessBlocked: executed.some(accessCutApplied),
+          accessBlocked: executed.some(accessCutApplied) && !cutPending.has(c.id),
+          accessCutPendingSince: executed.some(accessCutApplied)
+            ? (cutPending.get(c.id)?.toISOString() ?? null)
+            : null,
           paymentInFlight: inFlight,
           nextStep: next
             ? {
