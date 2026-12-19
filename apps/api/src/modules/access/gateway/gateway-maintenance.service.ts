@@ -10,6 +10,7 @@ import {
   GATEWAY_MAINTENANCE_HUB_ADDRESS,
   GATEWAY_MAINTENANCE_MAX_SLOTS,
   GATEWAY_MAINTENANCE_NOT_READY_MINUTES,
+  GATEWAY_MAINTENANCE_SSH_PORT,
   GATEWAY_MAINTENANCE_SSH_USER,
   maintenanceAddresses,
   type GatewayMaintenanceAgentDto,
@@ -40,6 +41,11 @@ type SessionRow = Prisma.GatewayMaintenanceSessionGetPayload<{
 
 const HISTORY_SIZE = 20;
 
+/** Cómo entrar: el SSH del túnel escucha en su propio puerto. */
+function sshCommand(address: string): string {
+  return `ssh -p ${GATEWAY_MAINTENANCE_SSH_PORT} ${GATEWAY_MAINTENANCE_SSH_USER}@${address}`;
+}
+
 /** Sesión abierta: sin cerrar y sin vencer. */
 function openWhere(now: Date): Prisma.GatewayMaintenanceSessionWhereInput {
   return { closedAt: null, expiresAt: { gt: now } };
@@ -53,7 +59,7 @@ function isUniqueViolation(err: unknown): boolean {
  * Mantenimiento a distancia de un gateway: un super admin abre una sesión con motivo y
  * duración; el gateway la ve al preguntar, levanta el túnel WireGuard y su SSH, y avisa;
  * al vencer se cierra en los dos lados. El concentrador (`wg-hub`) solo deja pasar al
- * técnico de una sesión al puerto 22 del gateway de esa sesión.
+ * técnico de una sesión al puerto 2222 (el SSH del túnel) del gateway de esa sesión.
  */
 @Injectable()
 export class GatewayMaintenanceService {
@@ -81,8 +87,10 @@ export class GatewayMaintenanceService {
     try {
       hubKey = await this.hub.publicKey();
     } catch (err) {
+      // Un error, no «no hay sesión»: con `null` el gateway cerraría la que tiene abierta;
+      // ante un error sigue con lo que tiene.
       this.logger.warn(`mantenimiento: sin clave del hub (${String(err)})`);
-      return { session: null };
+      throw this.hubDown(err);
     }
     return {
       session: {
@@ -223,7 +231,7 @@ export class GatewayMaintenanceService {
     const wireguardConfig = [
       `# TrasterOS · mantenimiento de ${gateway.name} (${gateway.tenant.name})`,
       `# Vale hasta ${expiresAt.toISOString()}. Después deja de servir.`,
-      `# Entrar: ssh ${GATEWAY_MAINTENANCE_SSH_USER}@${row.gatewayAddress}`,
+      `# Entrar: ${sshCommand(row.gatewayAddress)}`,
       '[Interface]',
       `PrivateKey = ${keys.privateKey}`,
       `Address = ${row.technicianAddress}/32`,
@@ -405,6 +413,7 @@ export class GatewayMaintenanceService {
     technicianAddress: string;
     technicianPublicKey: string;
     gatewayPublicKey: string | null;
+    expiresAt: Date;
   }): GatewayMaintenanceHubPeerDto {
     return {
       sessionId: r.id,
@@ -412,6 +421,7 @@ export class GatewayMaintenanceService {
       technicianAddress: r.technicianAddress,
       technicianPublicKey: r.technicianPublicKey,
       gatewayPublicKey: r.gatewayPublicKey,
+      expiresAt: r.expiresAt.toISOString(),
     };
   }
 
@@ -440,8 +450,10 @@ export class GatewayMaintenanceService {
       ssh:
         state === 'ready'
           ? {
-              command: `ssh ${GATEWAY_MAINTENANCE_SSH_USER}@${r.gatewayAddress}`,
-              knownHosts: hostKey ? `${r.gatewayAddress} ${hostKey}` : null,
+              command: sshCommand(r.gatewayAddress),
+              knownHosts: hostKey
+                ? `[${r.gatewayAddress}]:${GATEWAY_MAINTENANCE_SSH_PORT} ${hostKey}`
+                : null,
             }
           : null,
     };

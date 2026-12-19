@@ -4,6 +4,8 @@
 export const HUB_CIDR = '10.99.0.1/16';
 export const INTERFACE = 'wg0';
 export const CHAIN = 'TRST-MAINT';
+/** Puerto del SSH del túnel en el gateway (no el 22: ese puede ser el del sistema). */
+export const SSH_PORT = 2222;
 
 const KEY_RE = /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -38,13 +40,49 @@ export function validateSession(raw) {
   if (s.gatewayPublicKey !== null && s.gatewayPublicKey === s.technicianPublicKey) {
     throw new Error('claves repetidas');
   }
+  // Hasta cuándo vale (el API la manda desde esta versión). Sin ella, hasta que la quiten.
+  let expiresAt = null;
+  if (s.expiresAt !== undefined && s.expiresAt !== null) {
+    expiresAt = typeof s.expiresAt === 'string' ? Date.parse(s.expiresAt) : NaN;
+    if (!Number.isFinite(expiresAt)) throw new Error('expiresAt no válida');
+  }
   return {
     sessionId: s.sessionId.toLowerCase(),
     gatewayAddress: s.gatewayAddress,
     technicianAddress: s.technicianAddress,
     technicianPublicKey: s.technicianPublicKey,
     gatewayPublicKey: s.gatewayPublicKey ?? null,
+    expiresAt,
   };
+}
+
+/** Las que aún valen: una vencida se quita aunque el API no conteste. */
+export function activeSessions(sessions, now) {
+  return sessions.filter((s) => s.expiresAt === null || s.expiresAt > now);
+}
+
+/**
+ * Lo que queda tras un repaso. El repaso pidió la lista al API en `startGen`; mientras
+ * esperaba la respuesta pudo llegar un PUT o un DELETE, que mandan sobre la lista (es más
+ * vieja que ellos).
+ *
+ * @param current Map id → { session, gen } (gen: cuándo se puso).
+ * @param fetched sesiones del API, ya comprobadas.
+ * @param removed Map id → gen de los DELETE recientes.
+ */
+export function mergeReconcile(current, fetched, removed, startGen) {
+  const next = new Map();
+  for (const s of fetched) {
+    const gone = removed.get(s.sessionId);
+    if (gone !== undefined && gone > startGen) continue; // quitada después de preguntar
+    const cur = current.get(s.sessionId);
+    next.set(s.sessionId, cur && cur.gen > startGen ? cur : { session: s, gen: startGen });
+  }
+  for (const [id, cur] of current) {
+    // Puesta después de preguntar: el API aún no la contaba.
+    if (!next.has(id) && cur.gen > startGen) next.set(id, cur);
+  }
+  return next;
 }
 
 /**
@@ -91,8 +129,8 @@ export function parseAllowedIps(text) {
 
 /**
  * Reglas de la cadena propia para `iptables-restore --noflush`: la cadena se rehace
- * entera de una vez. Solo pasa el técnico de una sesión al puerto 22 del gateway de esa
- * misma sesión (y sus respuestas); lo demás que entra por el túnel se tira.
+ * entera de una vez. Solo pasa el técnico de una sesión al puerto del SSH del túnel del
+ * gateway de esa misma sesión (y sus respuestas); lo demás que entra por el túnel se tira.
  */
 export function buildRestore(sessions) {
   const lines = ['*filter', `:${CHAIN} - [0:0]`];
@@ -100,7 +138,7 @@ export function buildRestore(sessions) {
   for (const s of sessions) {
     if (!s.gatewayPublicKey) continue;
     lines.push(
-      `-A ${CHAIN} -i ${INTERFACE} -o ${INTERFACE} -s ${s.technicianAddress}/32 -d ${s.gatewayAddress}/32 -p tcp --dport 22 -m conntrack --ctstate NEW -j ACCEPT`,
+      `-A ${CHAIN} -i ${INTERFACE} -o ${INTERFACE} -s ${s.technicianAddress}/32 -d ${s.gatewayAddress}/32 -p tcp --dport ${SSH_PORT} -m conntrack --ctstate NEW -j ACCEPT`,
     );
   }
   lines.push(`-A ${CHAIN} -j DROP`, 'COMMIT', '');

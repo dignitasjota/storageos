@@ -99,6 +99,7 @@ describe('Mantenimiento de gateways (e2e)', () => {
     const { session } = result;
     expect(session.state).toBe('waiting');
     expect(result.wireguardConfig).toContain('Endpoint = vpn.test:51820');
+    expect(result.wireguardConfig).toContain(`ssh -p 2222 trasteros-soporte@`);
     expect(result.wireguardConfig).toContain(`AllowedIPs = ${session.gatewayAddress}/32`);
     expect(result.wireguardConfig).toMatch(/PrivateKey = [A-Za-z0-9+/]{43}=/);
     expect(result.fileName).toMatch(/^trst-[0-9a-f]{8}\.conf$/);
@@ -118,6 +119,16 @@ describe('Mantenimiento de gateways (e2e)', () => {
     });
     expect(agent.session?.technicianAddress).toBe(row.technicianAddress);
 
+    // El concentrador no da su clave justo ahora: un error, no «no hay sesión» (con eso el
+    // gateway cerraría la que tiene abierta).
+    hub.stubKeyDown = true;
+    const down = await gateway.get('maintenance');
+    expect(down.status).toBe(503);
+    expect(down.body.code).toBe('maintenance_hub_unavailable');
+    hub.stubKeyDown = false;
+    // El concentrador sabe hasta cuándo vale: la quita solo al vencer.
+    expect(hub.stubSessions.get(session.id)?.expiresAt).toBe(session.expiresAt);
+
     // Túnel listo.
     await gateway
       .post(`maintenance/${session.id}/ready`, { publicKey: 'corta', sshHostKey: HOST_KEY })
@@ -131,8 +142,8 @@ describe('Mantenimiento de gateways (e2e)', () => {
     expect(ready.available).toBe(true);
     expect(ready.current?.state).toBe('ready');
     expect(ready.current?.ssh).toEqual({
-      command: `ssh trasteros-soporte@${session.gatewayAddress}`,
-      knownHosts: `${session.gatewayAddress} ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHostKeyOfTheGatewayTunnel`,
+      command: `ssh -p 2222 trasteros-soporte@${session.gatewayAddress}`,
+      knownHosts: `[${session.gatewayAddress}]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHostKeyOfTheGatewayTunnel`,
     });
 
     // El concentrador pide las sesiones con el secreto interno.
