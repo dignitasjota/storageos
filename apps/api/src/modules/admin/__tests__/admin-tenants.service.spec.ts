@@ -103,6 +103,8 @@ function buildService(opts: { tx: TxMock; tenantFindUnique: jest.Mock }): {
     // Correos del historial sin tenant que eran suyos: sin usuarios ni invitaciones.
     user: { findMany: jest.fn().mockResolvedValue([]) },
     invitation: { findMany: jest.fn().mockResolvedValue([]) },
+    // Sin gateways conectados (con uno, se rechaza: e2e `gateway-revision`).
+    gateway: { findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn().mockImplementation(async (cb: (tx: TxMock) => unknown) => cb(opts.tx)),
   } as unknown as PrismaAdminService;
   const audit = jest.fn().mockResolvedValue(undefined);
