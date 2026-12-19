@@ -81,6 +81,14 @@ const RESULT_LABELS: Record<AccessResultValue, { label: string; className: strin
 
 const RESULTS = Object.keys(RESULT_LABELS) as AccessResultValue[];
 
+/** Por qué una entrada no debía haber sido posible (la controladora aún tenía el código). */
+const IMPROPER_LABELS: Record<string, string> = {
+  suspended: 'código suspendido',
+  revoked: 'código dado de baja',
+  expired: 'código caducado',
+  unknown: 'código desconocido',
+};
+
 export default function AccessLogsPage() {
   const [result, setResult] = useState<AccessResultValue | undefined>();
   const [deviceId, setDeviceId] = useState<string | undefined>();
@@ -196,14 +204,25 @@ export default function AccessLogsPage() {
     {
       accessorKey: 'reason',
       header: 'Motivo',
-      cell: ({ row }) =>
-        row.original.reason ? (
-          <Badge variant="outline" className="text-xs">
-            {accessReasonLabel(row.original.reason)}
-          </Badge>
-        ) : (
-          '—'
-        ),
+      cell: ({ row }) => {
+        const improper = row.original.metadata.improperEntry;
+        return (
+          <div className="flex flex-wrap items-center gap-1">
+            {row.original.reason ? (
+              <Badge variant="outline" className="text-xs">
+                {accessReasonLabel(row.original.reason)}
+              </Badge>
+            ) : (
+              !improper && '—'
+            )}
+            {typeof improper === 'string' && (
+              <Badge variant="destructive" className="text-xs">
+                Entrada indebida: {IMPROPER_LABELS[improper] ?? improper}
+              </Badge>
+            )}
+          </div>
+        );
+      },
     },
     ...(hasCameras
       ? [

@@ -116,6 +116,7 @@
           "setupAutomatic": "Set up automatic payment",
           "overdue": "You have {amount} unpaid for {days, plural, one {# day} other {# days}}.",
           "accessBlocked": "Your access to the facility is suspended because of this unpaid balance. It is restored as soon as you pay.",
+          "accessCutPending": "We have suspended your access because of this unpaid balance. It may take a few minutes to stop working at the door. It is restored as soon as you pay.",
           "payOverdue": "Pay now",
           "step": {
             "email_reminder": "{date}: we will send you a reminder.",

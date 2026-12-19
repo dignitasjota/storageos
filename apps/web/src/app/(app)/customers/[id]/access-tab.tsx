@@ -74,7 +74,17 @@ export function CustomerAccessTab({ customerId }: { customerId: string }) {
           <div className="space-y-4">
             {a.cutForDebt && (
               <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
-                <p className="font-medium">Acceso cortado por impago</p>
+                <p className="font-medium">
+                  {a.cutPendingSince
+                    ? 'Corte por impago pendiente de llegar a la puerta'
+                    : 'Acceso cortado por impago'}
+                </p>
+                {a.cutPendingSince && (
+                  <p>
+                    Suspendido desde el {formatDateTime(a.cutPendingSince)}; en alguna puerta el
+                    código aún abre hasta que la controladora confirme que lo ha quitado.
+                  </p>
+                )}
                 {a.debtInvoices.map((i) => (
                   <p key={i.id}>
                     <Link href={`/invoices/${i.id}`} className="underline">

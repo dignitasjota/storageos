@@ -332,6 +332,8 @@ function AccountCard({
             </p>
             {account.overdue.accessBlocked ? (
               <p>{t('accessBlocked')}</p>
+            ) : account.overdue.accessCutPending ? (
+              <p>{t('accessCutPending')}</p>
             ) : (
               upcoming.length > 0 && (
                 <ul className="list-disc space-y-0.5 pl-5">

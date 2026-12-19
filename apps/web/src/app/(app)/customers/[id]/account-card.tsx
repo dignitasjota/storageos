@@ -140,6 +140,12 @@ export function CustomerAccountCard({
                 Debe {eur(a.overdue.amount)} desde el {day(a.overdue.since)} ({a.overdue.days}{' '}
                 {a.overdue.days === 1 ? 'día' : 'días'})
               </p>
+              {a.overdue.accessCutPendingSince && (
+                <p className="text-xs text-amber-700 dark:text-amber-300">
+                  Corte de acceso pendiente de llegar a la puerta desde el{' '}
+                  {day(a.overdue.accessCutPendingSince)}: hasta entonces el código aún puede abrir.
+                </p>
+              )}
               {a.overdue.steps.length > 0 && (
                 <ol className="space-y-0.5 text-xs">
                   {a.overdue.steps.map((s) => (

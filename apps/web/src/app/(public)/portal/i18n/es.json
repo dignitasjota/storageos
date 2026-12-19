@@ -116,6 +116,7 @@
           "setupAutomatic": "Domiciliar el pago",
           "overdue": "Tienes {amount} sin pagar desde hace {days, plural, one {# día} other {# días}}.",
           "accessBlocked": "Tu acceso al local está suspendido por este impago. Se reactiva en cuanto pagues.",
+          "accessCutPending": "Hemos suspendido tu acceso por este impago. En la puerta puede tardar unos minutos en dejar de abrir. Se reactiva en cuanto pagues.",
           "payOverdue": "Pagar ahora",
           "step": {
             "email_reminder": "{date}: te enviaremos un recordatorio.",
