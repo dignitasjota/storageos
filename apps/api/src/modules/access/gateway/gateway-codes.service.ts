@@ -105,7 +105,7 @@ export class GatewayCodesService {
       FROM access_orders
       WHERE controller_id = ANY(${controllerIds}::uuid[])
         AND (${refs ?? null}::text[] IS NULL OR ref = ANY(${refs ?? null}::text[]))
-        AND kind <> 'open' AND kind <> 'set_clock' AND status <> 'superseded'
+        AND kind IN ('put', 'remove') AND status <> 'superseded'
       ORDER BY controller_id, ref, created_at DESC, id DESC`;
   }
 
@@ -296,6 +296,8 @@ export class GatewayCodesService {
                   error: sanitizeControllerError(o.error),
                 };
               })(),
+              foundAddress: c.foundAddress,
+              certChanged: c.certChanged,
               unknownCount: unknown.filter((u) => u.controllerId === c.id).length,
               unknownRefs: unknown
                 .filter((u) => u.controllerId === c.id)

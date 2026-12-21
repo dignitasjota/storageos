@@ -90,6 +90,7 @@ export class GatewayInventoryService {
         const known = await tx.$queryRaw<{ ref: string }[]>`
           SELECT DISTINCT ref FROM access_orders
           WHERE controller_id = ${controller.id}::uuid AND ref IS NOT NULL
+            AND kind IN ('put', 'remove')
             AND (sent_at IS NOT NULL OR status IN ('pending', 'delivered'))`;
         const knownRefs = new Set([...desired.keys(), ...known.map((k) => k.ref.toUpperCase())]);
         const unknown = refs.filter((r) => !knownRefs.has(r));

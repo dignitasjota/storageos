@@ -13,10 +13,13 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
+  AcceptCertSchema,
   type AdminGatewayDto,
+  type AdminGatewaySupportOrderDto,
   CreateControllerDoorSchema,
   CreateControllerSchema,
   CreateGatewaySchema,
+  SupportOrderSchema,
   type GatewayEnrolCodeDto,
   UpdateControllerDoorSchema,
   UpdateControllerSchema,
@@ -25,6 +28,7 @@ import {
 import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../common/decorators/public.decorator';
+import { GatewaySupportService } from '../access/gateway/gateway-support.service';
 
 import { AdminAudit } from './admin-audit.decorator';
 import { AdminGatewaysService } from './admin-gateways.service';
@@ -37,13 +41,18 @@ class CreateControllerDto extends createZodDto(CreateControllerSchema) {}
 class UpdateControllerDto extends createZodDto(UpdateControllerSchema) {}
 class CreateControllerDoorDto extends createZodDto(CreateControllerDoorSchema) {}
 class UpdateControllerDoorDto extends createZodDto(UpdateControllerDoorSchema) {}
+class SupportOrderDto extends createZodDto(SupportOrderSchema) {}
+class AcceptCertDto extends createZodDto(AcceptCertSchema) {}
 
 /** Gateways de accesos de un negocio. Los ve soporte; los cambia el superadmin. */
 @Public()
 @UseGuards(AdminGuard)
 @Controller('admin/tenants/:tenantId/gateways')
 export class AdminGatewaysController {
-  constructor(private readonly gateways: AdminGatewaysService) {}
+  constructor(
+    private readonly gateways: AdminGatewaysService,
+    private readonly support: GatewaySupportService,
+  ) {}
 
   @Get()
   list(@Param('tenantId', ParseUUIDPipe) tenantId: string): Promise<AdminGatewayDto[]> {
@@ -164,5 +173,42 @@ export class AdminGatewaysController {
     @Param('deviceId', ParseUUIDPipe) deviceId: string,
   ): Promise<AdminGatewayDto> {
     return this.gateways.removeDoor(tenantId, id, controllerId, deviceId);
+  }
+
+  /** Las últimas órdenes de soporte, con su resultado y los registros pedidos. */
+  @RequireSuperadmin()
+  @Get(':id/support-orders')
+  supportOrders(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<AdminGatewaySupportOrderDto[]> {
+    return this.support.list(tenantId, id);
+  }
+
+  /** Reiniciar el agente, pedir sus registros o probar una controladora. */
+  @RequireSuperadmin()
+  @AdminAudit('admin.gateway.support_order', 'Gateway', { values: true })
+  @Post(':id/support')
+  @HttpCode(HttpStatus.OK)
+  requestSupport(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: SupportOrderDto,
+  ): Promise<AdminGatewaySupportOrderDto> {
+    return this.support.request(tenantId, id, input);
+  }
+
+  /** Acepta el certificado nuevo de una controladora (la huella debe ser la que se ha visto). */
+  @RequireSuperadmin()
+  @AdminAudit('admin.gateway.cert_accepted', 'Gateway', { values: true })
+  @Post(':id/controllers/:controllerId/accept-cert')
+  @HttpCode(HttpStatus.OK)
+  acceptCert(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('controllerId', ParseUUIDPipe) controllerId: string,
+    @Body() input: AcceptCertDto,
+  ): Promise<AdminGatewaySupportOrderDto> {
+    return this.support.acceptCert(tenantId, id, controllerId, input.fingerprint);
   }
 }

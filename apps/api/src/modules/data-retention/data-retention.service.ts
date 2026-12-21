@@ -39,6 +39,8 @@ const STALE_INVITATION_DAYS = 90;
 const CRON_RUNS_DAYS = 120;
 /** Órdenes a las controladoras de puertas: historial para soporte. */
 const ACCESS_ORDERS_DAYS = 90;
+/** Registros del agente del gateway pedidos desde el panel (GATEWAY_SUPPORT_LOGS_DAYS). */
+const GATEWAY_SUPPORT_LOGS_RETENTION_DAYS = 7;
 const WEB_CHAT_RETENTION_DAYS = 90;
 /** Notificaciones del panel del super admin (decisión del dueño, 2026-12-05). */
 const SUPER_ADMIN_NOTIFICATIONS_RETENTION_DAYS = 180;
@@ -441,11 +443,20 @@ export class DataRetentionService {
     await this.admin.$executeRaw`
       DELETE FROM access_orders o
       WHERE o.created_at < ${before}
-        AND (o.kind IN ('open', 'set_clock') OR EXISTS (
+        AND (o.kind NOT IN ('put', 'remove') OR EXISTS (
           SELECT 1 FROM access_orders n
           WHERE n.controller_id = o.controller_id AND n.ref = o.ref
             AND n.sent_at IS NOT NULL AND n.created_at > o.created_at
         ))`;
+  }
+
+  /** Los registros del agente que pide el soporte: 7 días y fuera. */
+  private async cleanupGatewaySupportLogs(before: Date): Promise<void> {
+    try {
+      await this.admin.gatewaySupportLog.deleteMany({ where: { createdAt: { lt: before } } });
+    } catch (err) {
+      this.logger.warn(`data-retention: registros del gateway: ${String(err)}`);
+    }
   }
 
   /**
@@ -651,6 +662,7 @@ export class DataRetentionService {
     await this.cleanupAiUsage(cutoff);
     await this.cleanupCronRuns(cutoff(CRON_RUNS_DAYS));
     await this.cleanupAccessOrders(cutoff(ACCESS_ORDERS_DAYS));
+    await this.cleanupGatewaySupportLogs(cutoff(GATEWAY_SUPPORT_LOGS_RETENTION_DAYS));
 
     const result = {
       auditLogs: auditLogs.count,
