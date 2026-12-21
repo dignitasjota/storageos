@@ -38,6 +38,7 @@ import {
   type CustomerMessagePayload,
   type DomainEventPayload,
   type FirstPaymentPendingPayload,
+  type KeypadNumberChangedPayload,
   type PaymentFailedPayload,
   type ReservationExpiringPayload,
   type SepaRemittanceCreatedPayload,
@@ -230,6 +231,25 @@ export class CustomerEmailsService {
               unitTypeId: contract.unit.unitTypeId,
             },
           ),
+        },
+        contractId: p.contractId,
+      });
+    });
+  }
+
+  /** Traslado de trastero: su número de usuario de la puerta es otro (el PIN no cambia). */
+  @OnEvent(DOMAIN_EVENTS.keypad_number_changed, { async: true, promisify: true })
+  async onKeypadNumberChanged(p: KeypadNumberChangedPayload): Promise<void> {
+    await this.safe('keypad_number_changed', p.tenantId, async () => {
+      await this.send(p.tenantId, 'keypad_number_changed', null, p.customerId, {
+        data: {
+          kind: 'keypad_number_changed',
+          unitCode: p.unitCode,
+          numbers: p.numbers.map((n) => ({
+            facilityName: n.facilityName,
+            number: n.number,
+            changed: n.changed,
+          })),
         },
         contractId: p.contractId,
       });
