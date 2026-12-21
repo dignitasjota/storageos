@@ -100,6 +100,8 @@ export const STAFF_PUSH_TYPES: Record<string, string> = {
   'access.gateway_offline': 'El gateway de un local se ha quedado sin conexión',
   'access.unknown_codes': 'Una controladora tiene fichas que TrasterOS no conoce',
   'access.controller_clock': 'Una controladora tiene la hora desajustada',
+  'access.controller_found': 'Una controladora ha cambiado de dirección',
+  'access.controller_cert_changed': 'Una controladora presenta un certificado nuevo',
   'access.door_forced': 'Puerta forzada',
   'access.door_held_open': 'Una puerta lleva demasiado tiempo abierta',
   'access.door_tamper': 'Alarma antisabotaje en una controladora',
