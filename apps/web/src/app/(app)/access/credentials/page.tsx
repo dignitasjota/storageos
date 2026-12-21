@@ -24,6 +24,7 @@ import {
   DoorOpen,
   KeyRound,
   Loader2,
+  LockOpen,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -43,6 +44,7 @@ import { toast } from 'sonner';
 import { AccessScopeFields, type AccessScopeValue } from './access-scope-fields';
 
 import { CredentialDoors } from '@/components/access/credential-doors';
+import { useConfirm } from '@/components/confirm-provider';
 import { CustomerSearchSelect } from '@/components/customer-search-select';
 import { SectionError } from '@/components/dashboard/section-state';
 import { DataTable } from '@/components/data-table';
@@ -87,6 +89,7 @@ import {
   useRevokeCredential,
   useRotateCredential,
   useSuspendCredential,
+  useUnlockCredential,
   useUpdateCredential,
 } from '@/lib/access/hooks';
 import { ApiError } from '@/lib/auth/api';
@@ -178,11 +181,29 @@ export default function CredentialsPage() {
     { status, method, customerId, facilityId: headerFacilityId, search },
   );
   const resume = useResumeCredential();
+  const unlock = useUnlockCredential();
+  const confirm = useConfirm();
 
   async function handleResume(cred: AccessCredentialDto) {
     try {
       await resume.mutateAsync(cred.id);
       toast.success('Credencial reanudada.');
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'Error');
+    }
+  }
+
+  async function handleUnlock(cred: AccessCredentialDto) {
+    const ok = await confirm({
+      title: `¿Levantar el bloqueo de ${cred.customerName}?`,
+      description:
+        'Si la puerta quitó este código por varios PIN equivocados seguidos, se vuelve a poner ya, sin esperar los 15 minutos. Hazlo solo si sabes que quien teclea es la persona de verdad.',
+      confirmLabel: 'Levantar bloqueo',
+    });
+    if (!ok) return;
+    try {
+      await unlock.mutateAsync(cred.id);
+      toast.success('Hecho: el código se repone en la puerta en unos segundos.');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'Error');
     }
@@ -332,6 +353,15 @@ export default function CredentialsPage() {
                 >
                   <Pause className="mr-2 h-4 w-4" />
                   Suspender
+                </DropdownMenuItem>
+              )}
+              {cred.method === 'pin' && cred.status === 'active' && !!cred.keypad?.length && (
+                <DropdownMenuItem
+                  onClick={() => void handleUnlock(cred)}
+                  disabled={unlock.isPending}
+                >
+                  <LockOpen className="mr-2 h-4 w-4" />
+                  Levantar bloqueo
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
