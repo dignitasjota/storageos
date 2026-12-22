@@ -745,7 +745,30 @@ async function seedContracts(
       data: { createdAt: addDays(today, -randomInt(4, 120)) },
     });
   }
+  ensureDebtor(out, today);
   return out;
+}
+
+/** Meses que debe un moroso, además del actual: uno o dos, según su número. */
+const debtMonthsOf = (c: { number: string }) => (Number(c.number.slice(-1)) % 2 === 0 ? 2 : 1);
+
+/**
+ * El reparto de perfiles es al azar y a veces no toca ningún moroso: la demo se
+ * quedaría sin nadie con el acceso cortado. Si no hay ninguno con deuda de dos
+ * meses (el corte llega a los 14 días de vencer, así que ya se ha hecho sea el
+ * día que sea), lo es el primer contrato en marcha con antigüedad suficiente.
+ */
+export function ensureDebtor(
+  contracts: Pick<SeededContract, 'number' | 'status' | 'profile' | 'start' | 'portal'>[],
+  today: Date,
+): void {
+  const since = addDays(today, -100);
+  const eligible = contracts.filter(
+    (c) => c.status === 'active' && !c.portal && c.start <= since && debtMonthsOf(c) === 2,
+  );
+  if (eligible.some((c) => c.profile === 'debtor')) return;
+  const chosen = eligible[0];
+  if (chosen) chosen.profile = 'debtor';
 }
 
 // ------------------------------------------------------ facturas y cobros
@@ -839,7 +862,7 @@ async function seedInvoices(
     //   aún está por cobrar (vence a fin de mes);
     // - los que se retrasan pagan tarde y lo de este mes vence a los 15 días;
     // - los morosos deben uno o dos meses además de este.
-    const debtMonths = Number(c.number.slice(-1)) % 2 === 0 ? 2 : 1;
+    const debtMonths = debtMonthsOf(c);
     let paid = true;
     if (thisMonth && (c.method === 'bank_transfer' || c.method === 'cash')) paid = false;
     if (c.profile === 'late' && thisMonth) paid = false;
