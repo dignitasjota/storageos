@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   accessWindowsFrom,
+  GATEWAY_SUPPORT_ORDER_KINDS,
   type GatewayOrderDto,
   type GatewayResultsInput,
 } from '@storageos/shared';
@@ -26,6 +27,8 @@ import type { Prisma } from '@storageos/database';
 
 /** Cuántas órdenes se mandan de una vez. */
 const BATCH = 100;
+/** Órdenes de un solo intento que caducan si el gateway no las recoge a tiempo. */
+const TRANSIENT_KINDS = ['open', 'set_clock', ...GATEWAY_SUPPORT_ORDER_KINDS];
 /** Lo que se ve en un código enviado a una controladora que aún no ha contestado. */
 const UNCONFIRMED_NOTE = 'Enviado; la controladora aún no lo ha confirmado';
 
@@ -60,7 +63,10 @@ export class GatewayOrdersService {
         },
         orderBy: { createdAt: 'asc' },
       });
-      if (controllers.length === 0) return [];
+      if (controllers.length === 0) {
+        // Sin controladoras aún se puede pedir reiniciar o los registros.
+        return this.gatewayOnly(tx, gw, now);
+      }
       const credentials = await tx.accessCredential.findMany({
         where: reachingFacilityWhere(gw.facilityId, now),
         select: PLAN_CREDENTIAL_SELECT,
@@ -83,17 +89,19 @@ export class GatewayOrdersService {
       }
 
       const ids = controllers.map((c) => c.id);
+      // Las de soporte son del gateway entero o de una controladora suya.
+      const mine = { OR: [{ controllerId: { in: ids } }, { gatewayId: gw.id }] };
       await tx.accessOrder.updateMany({
         where: {
-          controllerId: { in: ids },
-          kind: { in: ['open', 'set_clock'] },
+          ...mine,
+          kind: { in: TRANSIENT_KINDS },
           status: 'pending',
           expiresAt: { lte: now },
         },
         data: { status: 'expired', finishedAt: now },
       });
       const pending = await tx.accessOrder.findMany({
-        where: { controllerId: { in: ids }, status: 'pending' },
+        where: { ...mine, status: 'pending' },
         // Abrir no espera a que acaben cien códigos.
         orderBy: [
           { expiresAt: { sort: 'asc', nulls: 'last' } },
@@ -134,10 +142,46 @@ export class GatewayOrdersService {
         skipDuplicates: true,
       });
       return pending.flatMap((o) => {
-        const order = this.toDto(o, desired.get(o.controllerId), gw.tenantId, now);
+        const order = this.toDto(
+          o,
+          (o.controllerId && desired.get(o.controllerId)) || undefined,
+          gw.tenantId,
+          now,
+        );
         return order ? [order] : [];
       });
     }, gw.tenantId);
+  }
+
+  /** Gateway sin controladoras: solo órdenes de todo el equipo. */
+  private async gatewayOnly(
+    tx: Prisma.TransactionClient,
+    gw: GatewayIdentity,
+    now: Date,
+  ): Promise<GatewayOrderDto[]> {
+    await tx.accessOrder.updateMany({
+      where: {
+        gatewayId: gw.id,
+        kind: { in: TRANSIENT_KINDS },
+        status: 'pending',
+        expiresAt: { lte: now },
+      },
+      data: { status: 'expired', finishedAt: now },
+    });
+    const pending = await tx.accessOrder.findMany({
+      where: { gatewayId: gw.id, status: 'pending' },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      take: BATCH,
+    });
+    if (pending.length === 0) return [];
+    await tx.accessOrder.updateMany({
+      where: { id: { in: pending.map((o) => o.id) }, sentAt: null },
+      data: { sentAt: now },
+    });
+    return pending.flatMap((o) => {
+      const order = this.toDto(o, undefined, gw.tenantId, now);
+      return order ? [order] : [];
+    });
   }
 
   private async plan(
@@ -152,13 +196,13 @@ export class GatewayOrdersService {
       SELECT DISTINCT ON (ref) id, ref, kind, status, fingerprint, attempt,
              finished_at AS "finishedAt", COALESCE(delivered_at, created_at) AS "deliveredAt"
       FROM access_orders
-      WHERE controller_id = ${controllerId}::uuid AND kind <> 'open' AND kind <> 'set_clock'
+      WHERE controller_id = ${controllerId}::uuid AND kind IN ('put', 'remove')
         AND status <> 'superseded'
       ORDER BY ref, created_at DESC, id DESC`;
     const sent = await tx.$queryRaw<{ ref: string; kind: string; credentialId: string | null }[]>`
       SELECT DISTINCT ON (ref) ref, kind, credential_id AS "credentialId"
       FROM access_orders
-      WHERE controller_id = ${controllerId}::uuid AND kind <> 'open' AND kind <> 'set_clock'
+      WHERE controller_id = ${controllerId}::uuid AND kind IN ('put', 'remove')
         AND sent_at IS NOT NULL
       ORDER BY ref, created_at DESC, id DESC`;
     const { create, supersede } = planOrders(
@@ -205,7 +249,7 @@ export class GatewayOrdersService {
     o: {
       id: string;
       kind: string;
-      controllerId: string;
+      controllerId: string | null;
       ref: string | null;
       doors: number[];
       expiresAt: Date | null;
@@ -214,7 +258,22 @@ export class GatewayOrdersService {
     tenantId: string,
     now: Date,
   ): GatewayOrderDto | null {
+    if (o.kind === 'support_restart' || o.kind === 'support_logs') {
+      return {
+        id: o.id,
+        kind: o.kind,
+        controllerId: null,
+        expiresInMs: Math.max(0, (o.expiresAt?.getTime() ?? 0) - now.getTime()),
+      };
+    }
+    // El resto cuelga de una controladora: sin ella no hay nada que hacer.
+    if (o.controllerId === null) return null;
     const base = { id: o.id, controllerId: o.controllerId };
+    const left = Math.max(0, (o.expiresAt?.getTime() ?? 0) - now.getTime());
+    if (o.kind === 'support_probe') return { ...base, kind: 'support_probe', expiresInMs: left };
+    if (o.kind === 'unlock_user' || o.kind === 'accept_cert') {
+      return { ...base, kind: o.kind, ref: o.ref as string, expiresInMs: left };
+    }
     if (o.kind === 'set_clock') {
       return {
         ...base,
@@ -263,7 +322,10 @@ export class GatewayOrdersService {
         const rejected: { controllerId: string; credentialId: string; error: string | null }[] = [];
         for (const r of input.results) {
           const order = await tx.accessOrder.findFirst({
-            where: { id: r.id, controller: { gatewayId: gw.id } },
+            where: {
+              id: r.id,
+              OR: [{ controller: { gatewayId: gw.id } }, { gatewayId: gw.id }],
+            },
           });
           if (!order) continue;
           const claimed = await tx.accessOrder.updateMany({
@@ -273,7 +335,7 @@ export class GatewayOrdersService {
                 in:
                   r.status === 'delivered'
                     ? ['pending']
-                    : order.kind === 'open' || order.kind === 'set_clock'
+                    : TRANSIENT_KINDS.includes(order.kind)
                       ? // Aunque ya no se esperara: es lo que pasó en la puerta.
                         ['pending', 'delivered', 'unconfirmed', 'expired']
                       : ['pending', 'delivered'],
@@ -283,24 +345,46 @@ export class GatewayOrdersService {
               status: r.status,
               ...(r.status === 'delivered'
                 ? { deliveredAt: now }
-                : { finishedAt: now, error: r.error ?? null }),
+                : {
+                    finishedAt: now,
+                    error: r.error ?? null,
+                    ...(r.detail !== undefined ? { detail: r.detail } : {}),
+                  }),
             },
           });
           if (claimed.count === 0) continue;
           accepted += 1;
-          if (order.kind === 'set_clock' && r.status === 'applied') {
+          if (order.kind === 'set_clock' && r.status === 'applied' && order.controllerId) {
             // Recién puesta en hora: el desfase vuelve a cero hasta la siguiente lectura.
             await tx.accessController.updateMany({
               where: { id: order.controllerId },
               data: { clockOffsetSeconds: 0, clockCheckedAt: now },
             });
           }
-          if (order.kind !== 'open' && order.kind !== 'set_clock' && r.status !== 'delivered') {
-            await this.settleCode(tx, gw.tenantId, order, r.status, r.error ?? null, now);
+          if (order.kind === 'accept_cert' && r.status === 'applied' && order.controllerId) {
+            // Aceptada la huella: el aviso del certificado nuevo se apaga hasta el siguiente cambio.
+            await tx.accessController.updateMany({
+              where: { id: order.controllerId, certFingerprint: order.ref },
+              data: { certChanged: false, certFingerprint: null },
+            });
+          }
+          if (
+            (order.kind === 'put' || order.kind === 'remove') &&
+            order.controllerId &&
+            r.status !== 'delivered'
+          ) {
+            await this.settleCode(
+              tx,
+              gw.tenantId,
+              { ...order, controllerId: order.controllerId },
+              r.status,
+              r.error ?? null,
+              now,
+            );
           }
           // El primer rechazo de un código se avisa en el acto; los siguientes, no.
           if (order.kind === 'put' && r.status === 'failed' && order.attempt === 1) {
-            if (order.credentialId) {
+            if (order.credentialId && order.controllerId) {
               rejected.push({
                 controllerId: order.controllerId,
                 credentialId: order.credentialId,

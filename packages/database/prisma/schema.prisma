@@ -5499,9 +5499,27 @@ model Gateway {
   facility            Facility                    @relation(fields: [facilityId], references: [id], onDelete: Cascade)
   controllers         AccessController[]
   maintenanceSessions GatewayMaintenanceSession[]
+  orders              AccessOrder[]
+  supportLogs         GatewaySupportLog[]
 
   @@index([tenantId])
   @@map("gateways")
+}
+
+/// Registros del agente pedidos por el super admin (7 días). Global, sin RLS.
+model GatewaySupportLog {
+  id        String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  gatewayId String   @map("gateway_id") @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  orderId   String   @unique @map("order_id") @db.Uuid
+  text      String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  gateway Gateway     @relation(fields: [gatewayId], references: [id], onDelete: Cascade)
+  order   AccessOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([gatewayId, createdAt(sort: Desc)])
+  @@map("gateway_support_logs")
 }
 
 /// Sesión de mantenimiento a distancia (túnel WireGuard bajo demanda). Global, sin RLS:
@@ -5591,6 +5609,12 @@ model AccessController {
   clockCheckedAt     DateTime? @map("clock_checked_at") @db.Timestamptz(6)
   /// Cuándo se leyeron las fichas de la última lista que mandó el gateway.
   inventoryAt        DateTime? @map("inventory_at") @db.Timestamptz(6)
+  /// Dirección donde el gateway la ha encontrado por número de serie si la configurada no responde.
+  foundAddress       String?   @map("found_address")
+  /// Presenta un certificado distinto del que se fijó la primera vez.
+  certChanged        Boolean   @default(false) @map("cert_changed")
+  /// Huella sha256 (hexadecimal) del certificado nuevo.
+  certFingerprint    String?   @map("cert_fingerprint")
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -5628,7 +5652,10 @@ model AccessControllerUnknownRef {
 model AccessOrder {
   id           String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   tenantId     String    @map("tenant_id") @db.Uuid
-  controllerId String    @map("controller_id") @db.Uuid
+  /// Null en las órdenes de todo el gateway (reiniciar, pedir registros).
+  controllerId String?   @map("controller_id") @db.Uuid
+  /// Solo las órdenes de soporte.
+  gatewayId    String?   @map("gateway_id") @db.Uuid
   kind         String
   status       String    @default("pending")
   ref          String?
@@ -5636,6 +5663,8 @@ model AccessOrder {
   fingerprint  String?
   doors        Int[]     @default([])
   error        String?
+  /// Lo que devuelve el gateway en una orden de soporte (≤4000 caracteres).
+  detail       String?
   /// Intentos seguidos sin éxito con la misma referencia (1 = el primero).
   attempt      Int       @default(1)
   expiresAt    DateTime? @map("expires_at") @db.Timestamptz(6)
@@ -5645,8 +5674,10 @@ model AccessOrder {
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   tenant     Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  controller AccessController  @relation(fields: [controllerId], references: [id], onDelete: Cascade)
+  controller AccessController? @relation(fields: [controllerId], references: [id], onDelete: Cascade)
+  gateway    Gateway?          @relation(fields: [gatewayId], references: [id], onDelete: Cascade)
   credential AccessCredential? @relation(fields: [credentialId], references: [id], onDelete: SetNull)
+  supportLog GatewaySupportLog?
 
   @@index([tenantId])
   @@index([controllerId, ref, createdAt(sort: Desc)])

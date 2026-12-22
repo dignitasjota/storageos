@@ -14,6 +14,15 @@ export interface KeypadCredential {
   createdAt: Date;
 }
 
+/** Un número principal que ha cambiado porque el inquilino se ha trasladado de trastero. */
+export interface KeypadRenumbering {
+  facilityId: string;
+  facilityName: string;
+  credentialId: string;
+  from: number;
+  to: number;
+}
+
 /** El número de un código en un local con gateway, para enseñarlo. */
 export interface KeypadNumberView {
   facilityId: string;
@@ -61,6 +70,8 @@ export class KeypadNumbersService {
       .filter((c) => !out.has(c.id))
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
     if (missing.length === 0) return out;
+    // Un número que sigue en la puerta (o se está quitando) no se da a otro todavía.
+    for (const n of await this.heldOnDoors(tx, facilityId)) taken.add(n);
 
     const units = await this.unitsOf(tx, facilityId, missing);
     const created: { credentialId: string; number: number }[] = [];
@@ -83,6 +94,112 @@ export class KeypadNumbersService {
       await tx.accessKeypadNumber.createMany({
         data: created.map((c) => ({ ...c, tenantId: tenant, facilityId })),
       });
+    }
+    return out;
+  }
+
+  /**
+   * Números que aún están en las puertas de un local: el último pedido a su controladora
+   * es poner (aunque no esté confirmado) o quitar sin confirmar. Mientras estén ahí no se
+   * dan a otro código: dos personas con el mismo número se pisarían la ficha.
+   */
+  async heldOnDoors(tx: Prisma.TransactionClient, facilityId: string): Promise<Set<number>> {
+    const rows = await tx.$queryRaw<{ ref: string }[]>`
+      SELECT l.ref FROM (
+        SELECT DISTINCT ON (o.controller_id, o.ref) o.ref, o.kind, o.status
+        FROM access_orders o
+        JOIN access_controllers c ON c.id = o.controller_id
+        JOIN gateways g ON g.id = c.gateway_id
+        WHERE g.facility_id = ${facilityId}::uuid AND o.kind IN ('put', 'remove')
+          AND o.status <> 'superseded' AND o.sent_at IS NOT NULL
+          AND o.ref ~ '^[0-9]{1,9}$'
+        ORDER BY o.controller_id, o.ref, o.created_at DESC, o.id DESC
+      ) l
+      WHERE NOT (l.kind = 'remove' AND l.status = 'applied')`;
+    return new Set(rows.map((r) => Number(r.ref)));
+  }
+
+  /**
+   * El inquilino se ha trasladado de trastero: su número principal pasa al del trastero nuevo
+   * (con las reglas de siempre). El plan de órdenes pone el número nuevo y quita el viejo, y
+   * el viejo no se vuelve a dar hasta que se confirme que se ha quitado (`heldOnDoors`).
+   * Va con el contrato ya cambiado y los accesos ya acotados a sus trasteros nuevos.
+   */
+  async renumberMain(
+    tx: Prisma.TransactionClient,
+    customerId: string,
+  ): Promise<KeypadRenumbering[]> {
+    const creds = await tx.accessCredential.findMany({
+      where: {
+        customerId,
+        method: 'pin',
+        status: { in: ['active', 'suspended', 'pending'] },
+      },
+      select: {
+        id: true,
+        method: true,
+        customerId: true,
+        metadata: true,
+        allowedUnitIds: true,
+        allowedFacilityIds: true,
+        createdAt: true,
+      },
+    });
+    const mains = creds.filter(
+      (c) =>
+        keypadKind(sourceOf(c.metadata), true) === 'main' &&
+        sourceOf(c.metadata) !== 'unit_cession',
+    );
+    if (mains.length === 0) return [];
+    const rows = await tx.accessKeypadNumber.findMany({
+      where: { credentialId: { in: mains.map((c) => c.id) } },
+      select: { id: true, credentialId: true, facilityId: true, number: true },
+    });
+    const out: KeypadRenumbering[] = [];
+    for (const facilityId of [...new Set(rows.map((r) => r.facilityId))].sort()) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('keypad'), hashtext(${facilityId}))`;
+      const facility = await tx.facility.findUnique({
+        where: { id: facilityId },
+        select: { name: true },
+      });
+      const held = await this.heldOnDoors(tx, facilityId);
+      const all = await tx.accessKeypadNumber.findMany({
+        where: { facilityId },
+        select: { credentialId: true, number: true },
+      });
+      for (const row of rows.filter((r) => r.facilityId === facilityId)) {
+        const cred = mains.find((c) => c.id === row.credentialId);
+        if (!cred) continue;
+        const { byCustomer } = await this.unitsOf(tx, facilityId, [cred]);
+        const unit = byCustomer.get(customerId) ?? null;
+        if (unit === null) {
+          // Ya no tiene trastero en ese local: si el código ya no llega allí, el número se
+          // libera (el viejo sigue protegido mientras esté en la puerta).
+          if (cred.allowedFacilityIds.length > 0 && !cred.allowedFacilityIds.includes(facilityId)) {
+            await tx.accessKeypadNumber.delete({ where: { id: row.id } });
+          }
+          continue;
+        }
+        if (row.number === unit) continue;
+        const taken = new Set([
+          ...all.filter((a) => a.credentialId !== row.credentialId).map((a) => a.number),
+          ...held,
+        ]);
+        const number = pickNumber('main', unit, taken);
+        if (number === null || number === row.number) continue;
+        // La fecha de alta del número se renueva: un acceso anterior era del número viejo.
+        await tx.accessKeypadNumber.update({
+          where: { id: row.id },
+          data: { number, createdAt: new Date() },
+        });
+        out.push({
+          facilityId,
+          facilityName: facility?.name ?? '',
+          credentialId: row.credentialId,
+          from: row.number,
+          to: number,
+        });
+      }
     }
     return out;
   }

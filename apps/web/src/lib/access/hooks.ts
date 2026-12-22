@@ -281,6 +281,28 @@ export function useSetControllerClock() {
   });
 }
 
+/** «Usar esta»: la controladora pasa a la dirección donde el gateway la ha encontrado. */
+export function useUseFoundAddress() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (controllerId: string) =>
+      apiFetch<{ address: string }>(`/access/controllers/${controllerId}/use-found-address`, {
+        method: 'POST',
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['access', 'devices'] }),
+  });
+}
+
+/** «Levantar bloqueo»: repone el código si se quitó por PIN equivocados seguidos. */
+export function useUnlockCredential() {
+  return useMutation({
+    mutationFn: (credentialId: string) =>
+      apiFetch<{ queued: number }>(`/access/credentials/${credentialId}/unlock`, {
+        method: 'POST',
+      }),
+  });
+}
+
 /** En qué puertas está ya un acceso. Mientras alguna espera, se vuelve a mirar. */
 export function useCredentialDoors(id: string) {
   return useQuery({
