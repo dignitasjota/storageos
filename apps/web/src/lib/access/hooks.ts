@@ -10,6 +10,8 @@ import { apiFetch } from '../auth/api';
 import { useHeaderFacilityId } from '../facilities/store';
 
 import type {
+  CommissioningDto,
+  CommissioningStepKey,
   AccessCodeDoorDto,
   AccessGatewayDto,
   NightPassListDto,
@@ -548,4 +550,42 @@ export function useNightPasses() {
     queryKey: ['access', 'night-passes', flat] as const,
     queryFn: () => apiFetch<NightPassListDto>(`/access/credentials/night-passes${toQuery(flat)}`),
   });
+}
+
+// ── Puesta en marcha de un centro ────────────────────────────────────────
+
+const commissioningKey = (gatewayId: string) => ['access', 'commissioning', gatewayId] as const;
+
+/** Estado en vivo del asistente: se repregunta cada 3 s mientras esté abierto. */
+export function useCommissioning(gatewayId: string | null) {
+  return useQuery({
+    queryKey: commissioningKey(gatewayId ?? 'none'),
+    enabled: !!gatewayId,
+    queryFn: () => apiFetch<CommissioningDto>(`/access/gateways/${gatewayId}/commissioning`),
+    refetchInterval: 3000,
+    refetchIntervalInBackground: false,
+  });
+}
+
+export function useCommissioningActions(gatewayId: string) {
+  const qc = useQueryClient();
+  const base = `/access/gateways/${gatewayId}/commissioning`;
+  const done = (data: CommissioningDto) => {
+    qc.setQueryData(commissioningKey(gatewayId), data);
+    void qc.invalidateQueries({ queryKey: ['access', 'devices'] });
+  };
+  const call = (path: string, json: object = {}) =>
+    apiFetch<CommissioningDto>(`${base}${path}`, { method: 'POST', json });
+  return {
+    start: useMutation({
+      mutationFn: (deviceId?: string) => call('/start', deviceId ? { deviceId } : {}),
+      onSuccess: done,
+    }),
+    run: useMutation({
+      mutationFn: (step: CommissioningStepKey) => call(`/steps/${step}/run`),
+      onSuccess: done,
+    }),
+    confirmEntry: useMutation({ mutationFn: () => call('/confirm-entry'), onSuccess: done }),
+    complete: useMutation({ mutationFn: () => call('/complete'), onSuccess: done }),
+  };
 }

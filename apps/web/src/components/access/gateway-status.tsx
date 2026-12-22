@@ -2,8 +2,10 @@
 
 import { type AccessGatewayDto } from '@storageos/shared';
 import { Clock, Router } from 'lucide-react';
+import { useState } from 'react';
 import { toast } from 'sonner';
 
+import { CommissioningWizard } from '@/components/access/commissioning-wizard';
 import { useConfirm } from '@/components/confirm-provider';
 import { SectionError } from '@/components/dashboard/section-state';
 import { Badge } from '@/components/ui/badge';
@@ -59,6 +61,7 @@ export function GatewayStatus({
   const setClock = useSetControllerClock();
   const useFound = useUseFoundAddress();
   const confirm = useConfirm();
+  const [commissioning, setCommissioning] = useState<string | null>(null);
   if (gateways.isError && !gateways.data) {
     return <SectionError onRetry={() => void gateways.refetch()} />;
   }
@@ -116,6 +119,13 @@ export function GatewayStatus({
 
   return (
     <section className="space-y-3" aria-label="Gateways">
+      {commissioning && (
+        <CommissioningWizard
+          gatewayId={commissioning}
+          open
+          onOpenChange={(o) => !o && setCommissioning(null)}
+        />
+      )}
       {gateways.data.map((g) => (
         <div key={g.id} className="space-y-3 rounded-md border p-4 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -123,7 +133,23 @@ export function GatewayStatus({
               <Router className="size-4 shrink-0 text-muted-foreground" />
               Gateway de {g.facilityName}
             </p>
-            <Badge variant={STATE[g.state].variant}>{STATE[g.state].label}</Badge>
+            <div className="flex flex-wrap items-center gap-2">
+              {g.commissionedAt && (
+                <span className="text-xs text-muted-foreground">
+                  En marcha desde el {formatDateTime(g.commissionedAt)}
+                </span>
+              )}
+              {canManage && g.state !== 'not_installed' && (
+                <Button
+                  size="sm"
+                  variant={g.commissionedAt ? 'ghost' : 'outline'}
+                  onClick={() => setCommissioning(g.id)}
+                >
+                  {g.commissionedAt ? 'Repetir la prueba' : 'Poner en marcha un centro'}
+                </Button>
+              )}
+              <Badge variant={STATE[g.state].variant}>{STATE[g.state].label}</Badge>
+            </div>
           </div>
           {g.state === 'offline' && (
             <p className="text-muted-foreground">

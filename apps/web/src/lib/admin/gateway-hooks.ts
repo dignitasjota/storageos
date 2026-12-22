@@ -86,11 +86,45 @@ export function useGatewayReleases() {
 export function usePublishGatewayRelease() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, channel }: { id: string; channel: GatewayReleaseChannel | null }) =>
+    mutationFn: ({
+      id,
+      channel,
+      rolloutPercent,
+    }: {
+      id: string;
+      channel: GatewayReleaseChannel | null;
+      rolloutPercent?: number;
+    }) =>
       adminApiFetch<GatewayReleaseDto>(`/admin/gateway-releases/${id}/publish`, {
         method: 'POST',
-        json: { channel },
+        json: { channel, ...(rolloutPercent ? { rolloutPercent } : {}) },
       }),
+    onSettled: () => qc.invalidateQueries({ queryKey: releasesKey }),
+  });
+}
+
+/** Subir (o bajar) el porcentaje de gateways a los que se ofrece una versión. */
+export function useSetGatewayRollout() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, percent }: { id: string; percent: number }) =>
+      adminApiFetch<GatewayReleaseDto>(`/admin/gateway-releases/${id}/rollout`, {
+        method: 'POST',
+        json: { percent },
+      }),
+    onSettled: () => qc.invalidateQueries({ queryKey: releasesKey }),
+  });
+}
+
+/** Parar o reanudar una versión. */
+export function usePauseGatewayRelease() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, pause }: { id: string; pause: boolean }) =>
+      adminApiFetch<GatewayReleaseDto>(
+        `/admin/gateway-releases/${id}/${pause ? 'pause' : 'resume'}`,
+        { method: 'POST' },
+      ),
     onSettled: () => qc.invalidateQueries({ queryKey: releasesKey }),
   });
 }
