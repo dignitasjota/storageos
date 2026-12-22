@@ -1444,18 +1444,21 @@ Arreglos (#1101, fusionada, DEPLOYMENT §268), con tres decisiones del dueño: s
 
 Dos extras mensuales de precio fijo (+500 respuestas, 15 € de serie) para la IA de WhatsApp y el chat con IA de la web, y límite de WhatsApp por plan. Decisión del dueño: paquetes de precio fijo, no pago por uso. DEPLOYMENT §270.
 
-### Gateway de accesos (2026-12-17/18, #1133–#1136; programa en el repo privado `trasteros-gateway`)
+### Gateway de accesos (2026-12-17 → 12-22; programa en el repo privado `trasteros-gateway`)
 
-Un equipo por local (Raspberry por defecto) que habla con las controladoras de las puertas y llama él a TrasterOS por HTTPS: funciona detrás de CG-NAT, sin IP pública ni puertos abiertos. Sustituye a la conexión directa con Dahua, que se retira. Decisión del dueño: el inquilino teclea solo el PIN; caducidad, usos y franjas los lleva el gateway poniendo y quitando códigos, y el toque de queda lo hace la controladora. El plan completo está en `docs/PLAN.md` del repo del gateway.
+Un equipo por local (Raspberry por defecto) que habla con las controladoras de las puertas y llama él a TrasterOS por HTTPS: funciona detrás de CG-NAT, sin IP pública ni puertos abiertos. Sustituye a la conexión directa con Dahua, que se retiró. El inquilino teclea **número de usuario + PIN de 4 cifras**; los números son por local, el toque de queda lo hace la controladora y el bloqueo por intentos fallidos, el gateway. El plan completo está en `docs/PLAN.md` del repo del gateway.
 
-| PR  | Qué                                                                                   | Estado    |
-| --- | ------------------------------------------------------------------------------------- | --------- |
-| 1   | Driver de Dahua (probado con el equipo real)                                          | ✅        |
-| 2   | Parte de la nube: órdenes con estados y espera larga (#1134–#1135)                    | ✅        |
-| 3   | Agente del gateway                                                                    | ✅        |
-| 4   | Pantallas del super admin y del negocio, fin de la conexión directa con Dahua (#1136) | ✅        |
-| 5   | Imagen para la Raspberry, actualizaciones firmadas, vigilancia y avisos               | Pendiente |
-| 6   | Mantenimiento a distancia con WireGuard, con motivo, caducidad y registro             | Pendiente |
-| 7   | Contenedor en nuestro servidor para VPN e IP directa                                  | Pendiente |
+| Qué                                                                                                        | PR                          | Estado |
+| ---------------------------------------------------------------------------------------------------------- | --------------------------- | ------ |
+| Driver, nube, agente y pantallas                                                                           | #1133–#1136 y gateway #1–#4 | ✅     |
+| Número + PIN                                                                                               | #1140 y gateway #5          | ✅     |
+| Instalación con script y actualizaciones firmadas con vuelta atrás                                         | #1143 y gateway #6          | ✅     |
+| Mantenimiento a distancia con WireGuard                                                                    | #1144 y gateway #7          | ✅     |
+| Arreglos de la revisión (seguridad del equipo, núcleo y nube)                                              | #1145 y gateway #8–#9       | ✅     |
+| Lo que pasa en la puerta: inventario, reloj, avisos en directo, entradas indebidas y corte con estado real | #1146 y gateway #10         | ✅     |
+| Soporte sin túnel, controladora que cambia de IP, certificado nuevo y renumerar al trasladar               | #1147 y gateway #11         | ✅     |
+| Despliegue por tandas, asistente de puesta en marcha, autoprueba y modo rescate                            | #1148 y gateway #12         | ✅     |
 
-Mientras no esté la PR 5, la instalación en la Raspberry es a mano: `docs/INSTALAR_RASPBERRY.md` del repo del gateway (usuario propio, alta con el código del panel y servicio de systemd que lo arranca solo). Falta probar con la puerta real: toque de queda que cruce medianoche, abrir a distancia con la puerta cerrada por horario y pase nocturno (`docs/PROBAR_DAHUA.md`). DEPLOYMENT §295–§296.
+**Pendiente antes del primer centro**: redesplegar (DEPLOYMENT §295–§306), crear las claves de firma y del concentrador (§301–§302), publicar una versión del gateway, abrir el puerto UDP 51820 y probar en una Raspberry y una puerta reales. Lo nuevo desde la revisión solo se ha probado con simuladores.
+
+**Más adelante**: contenedor en nuestro servidor para VPN o IP directa (a demanda, si un cliente lo pide) y «Gateway Lite» con ESP32 para centros de una sola controladora (`docs/PLAN.md` §16.1 y §16.2 del gateway).

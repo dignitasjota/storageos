@@ -706,3 +706,13 @@ Corrige lo descrito en las secciones de octubre sobre el asistente y WhatsApp.
 - **Vigilancia**: la IA del asistente se llama a través de `AI_PROVIDER`, envuelto por `MonitoredAiProvider`. Con la IA de WhatsApp caída se prueba la clave propia del negocio o el proveedor de respaldo y, si no, la conversación pasa a una persona.
 - **Alertas al super admin**: un aviso nuevo va en una fila de `ADMIN_ALERT_TYPES` (con su `kind` en correo y chat y su tipo en `ADMIN_PUSH_ALERT_TYPES`) para que obedezca la tabla aviso × canal y las horas de silencio. «Enviado» solo si ha llegado a alguien.
 - **Lo que corta servicio o manda avisos nuevos nace apagado**, salvo los avisos de que algo está roto.
+
+## Gateway de accesos: un equipo en el local que llama a la nube (2026-12-17 → 12-22)
+
+**Decisión:** el control de puertas lo hace un programa propio en Go (repo privado) en una Raspberry de cada centro. La nube nunca abre conexiones hacia el local: el equipo pregunta por sus órdenes con espera larga (25 s) y firma cada petición (Ed25519).
+**Por qué:** los centros están detrás de CG-NAT y routers ajenos; la conexión directa nube → controladora no llegaba a los terminales.
+
+- **Estado deseado, no cola:** cada vez que el equipo pregunta se compara lo que debería haber en cada puerta con las órdenes enviadas y se crean las que faltan. Un corte de red no pierde cambios.
+- **Se despliegan a la vez:** nube y programa comparten contrato; un cambio en uno (rutas, puertos, campos) va con su PR en el otro.
+- **Actualizaciones:** binarios firmados, instalados por un paso de root que vuelve a comprobar la firma, sin bajar de versión, con vuelta atrás, por tandas y con parada automática.
+- **Soporte:** órdenes concretas desde el panel y, para lo demás, una sesión WireGuard con motivo y caducidad a través del concentrador `deploy/wg-hub`. El equipo no deja puertos abiertos; el modo rescate reabre el SSH local si pasa más de 6 h sin hablar con la nube.

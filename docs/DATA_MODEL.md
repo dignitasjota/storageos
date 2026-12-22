@@ -1726,3 +1726,14 @@ El equipo de cada centro que habla con las controladoras de las puertas. Tres ta
 Además: `access_devices.controller_id/controller_door` (una puerta de una controladora, con `provider = 'gateway'`), `access_credentials.hardware_number` (el número con el que la controladora identifica el código, desde 1000001) y `access_logs.hardware_event_ref` (único: un acceso leído dos veces se apunta una).
 
 **De dónde salen las órdenes.** No se encolan al cambiar un código: cada vez que el gateway pregunta se compara lo que debería haber (`access_credentials`) con las últimas órdenes y se crean las que faltan. Así no se pierde ningún cambio. `access_credential_sync` guarda lo que de verdad puede haber en la puerta: la fila se crea cuando la orden sale y se borra cuando la controladora confirma que lo ha quitado.
+
+**Ampliación (2026-12-18 → 12-22).**
+
+- `gateways`: arquitectura, grupo de actualización, última actualización y versiones fallidas, avisos de desconexión y disco, modo rescate (`rescue_active`) y puesta en marcha (`commissioning`, `commissioned_at`).
+- `access_controllers`: desfase de reloj, fecha del último inventario, dirección encontrada si cambia de IP (`found_address`) y certificado nuevo pendiente de aceptar (`cert_changed`, `cert_fingerprint`).
+- `access_orders`: además de `put`, `remove` y `open`, los tipos `set_clock`, `support_restart`, `support_logs`, `support_probe`, `unlock_user` y `accept_cert`. Las del equipo entero no tienen controladora (`controller_id` nulo, `gateway_id`) y `detail` guarda el resultado.
+- `access_keypad_numbers` (RLS): el número de usuario de cada código en cada local.
+- `access_controller_unknown_refs` (RLS): fichas que la controladora tiene y TrasterOS no conoce.
+- `gateway_maintenance_sessions` (RLS): sesiones de mantenimiento, con motivo, caducidad y claves públicas.
+- `gateway_releases` y `gateway_release_files` (globales): versiones publicadas, un fichero firmado por arquitectura, porcentaje de despliegue y parada (`paused_at`, `paused_reason`).
+- `gateway_support_logs` (global, sin acceso del rol de la aplicación): registros pedidos al equipo, sin secretos; se borran a los 7 días.
