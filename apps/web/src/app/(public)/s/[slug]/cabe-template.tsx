@@ -1,6 +1,13 @@
 'use client';
 
-import { isOpenNow, mapEmbedUrl, WEEKDAYS, tenantSizeParams, unitSizeKey } from '@storageos/shared';
+import {
+  isOpenNow,
+  mapEmbedUrl,
+  storageCapacity,
+  WEEKDAYS,
+  tenantSizeParams,
+  unitSizeKey,
+} from '@storageos/shared';
 import {
   ArrowRight,
   Bell,
@@ -21,6 +28,7 @@ import { useTranslations } from 'next-intl';
 import { useState, type MouseEvent, type ReactNode } from 'react';
 
 import { ContactForm } from './contact-form';
+import { facilityPageHref } from './facility-links';
 import { GoogleAnalyticsScript, trackEvent } from './google-analytics';
 import { LanguageSwitcher } from './i18n/language-switcher';
 import {
@@ -61,23 +69,6 @@ const ADVANTAGE_EMOJIS = ['📱', '📍', '🛡️', '⚡', '🚚', '🗓️'];
 type Facility = PublicLandingDto['facilities'][number];
 type UnitType = Facility['unitTypes'][number];
 type Item = { title: string; text: string };
-
-/**
- * Qué cabe, orientativo, según los m² (SEO web M3). Más fino que S/M/L: un
- * negocio con trasteros de 1, 1,5 y 2,1 m² no debe repetir el mismo texto en
- * los tres.
- */
-type Capacity = 'xs' | 's' | 'sm' | 'm1' | 'm2' | 'l' | 'xl';
-function capacityOf(areaM2: number | null): Capacity | null {
-  if (areaM2 == null || areaM2 <= 0) return null;
-  if (areaM2 < 1.25) return 'xs';
-  if (areaM2 < 1.75) return 's';
-  if (areaM2 < 3) return 'sm';
-  if (areaM2 <= 5) return 'm1';
-  if (areaM2 <= 7) return 'm2';
-  if (areaM2 <= 10) return 'l';
-  return 'xl';
-}
 
 /**
  * Datos reales para la tarjeta de la portada: si el primer local con horario
@@ -477,6 +468,7 @@ export function CabeTemplate({
                     key={f.id}
                     f={f}
                     brand={brand}
+                    pageHref={facilityPageHref(data, f, locale)}
                     unitsHref={sectionHref('trasteros', landingLink)}
                     onShowUnits={(e) => showUnitsOf(e, f.id)}
                   />
@@ -978,11 +970,14 @@ function SectionHeading({
 function FacilityCard({
   f,
   brand,
+  pageHref,
   unitsHref,
   onShowUnits,
 }: {
   f: Facility;
   brand: string;
+  /** Su página pública (null si no tiene una propia). */
+  pageHref: string | null;
   /** Enlace de «Ver trasteros» (la sección de tamaños de la portada). */
   unitsHref: string;
   onShowUnits: (event: MouseEvent<HTMLAnchorElement>) => void;
@@ -1010,7 +1005,15 @@ function FacilityCard({
               <PreOpeningBadge f={f} />
             </div>
             <div>
-              <h3 className="text-2xl font-black">{f.name}</h3>
+              <h3 className="text-2xl font-black">
+                {pageHref ? (
+                  <Link href={pageHref} className="hover:underline">
+                    {f.name}
+                  </Link>
+                ) : (
+                  f.name
+                )}
+              </h3>
               {address && (
                 <p className="mt-1 flex items-start gap-1.5 text-xs text-slate-600 dark:text-muted-foreground sm:text-sm">
                   <MapPin className="mt-0.5 h-4 w-4 shrink-0" style={{ color: brand }} />
@@ -1137,10 +1140,11 @@ function UnitTypeCard({
   site: BookSite;
 }) {
   const t = useTranslations('publicWeb.cabe');
+  const tCapacity = useTranslations('publicWeb.capacity');
   const tCommon = useTranslations('publicWeb.common');
   const soldOut = unit.available <= 0;
   const few = !soldOut && unit.available <= 2;
-  const size = capacityOf(unit.areaM2);
+  const size = storageCapacity(unit.areaM2);
   const href = buildBookHrefFor(site, locale, {
     facilityId,
     unitTypeId: unit.id,
@@ -1207,7 +1211,7 @@ function UnitTypeCard({
         </div>
         {size && (
           <p className="mb-6 text-xs leading-relaxed text-slate-600 dark:text-muted-foreground">
-            {t(`ideal.${size}`)}
+            {tCapacity(size)}
           </p>
         )}
       </div>

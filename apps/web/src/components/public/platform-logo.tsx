@@ -1,3 +1,6 @@
+import Image from 'next/image';
+
+import { logoImageProps } from '@/lib/images/logo';
 import { DEFAULT_PLATFORM_ICON } from '@/lib/platform-website';
 
 /**
@@ -21,10 +24,14 @@ export function PlatformLogo({
 }) {
   if (logoUrl) {
     return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
+      // Redimensionado y en AVIF/WebP: el fichero original puede pesar cientos de KB.
+      <Image
         src={logoUrl}
         alt={name}
+        width={240}
+        height={56}
+        loading="eager"
+        {...logoImageProps(logoUrl)}
         className={`${className} w-auto ${maxWidthClass} object-contain`}
       />
     );

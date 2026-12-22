@@ -19,6 +19,7 @@ import {
   intlLocaleFor,
   type PublicWebLocale,
 } from '../i18n/messages';
+import { formatPrice } from '../price-format';
 import { themeFor } from '../promo/promo-theme';
 import { resolveSiteHref } from '../site-links';
 import { webBaseUrl, webUrl } from '../site-url';
@@ -209,7 +210,7 @@ function RelatedFacilities({
               {f.city && <span className="text-muted-foreground"> · {f.city}</span>}
               {f.fromPriceMonthly != null && (
                 <p className="mt-1 text-sm text-muted-foreground">
-                  {tCommon('from')} {f.fromPriceMonthly.toLocaleString(intlLocaleFor(locale))}{' '}
+                  {tCommon('from')} {formatPrice(f.fromPriceMonthly, locale)}
                   {tCommon('perMonthVatIncl')}
                 </p>
               )}

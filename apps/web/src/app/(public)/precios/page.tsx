@@ -9,6 +9,7 @@ import {
   type SubscriptionPlanDto,
 } from '@storageos/shared';
 import { Check, Minus } from 'lucide-react';
+import Link from 'next/link';
 
 import type { Metadata } from 'next';
 
@@ -306,7 +307,11 @@ export default async function PricingPage() {
           <p className="mt-4 text-lg text-muted-foreground">
             Sin cuota de alta ni permanencia.{' '}
             {plans.length > 0 ? `${fromPrice(plans).replace(/^d/, 'D')}: pruébalo` : 'Pruébalo'} 30
-            días gratis y elige el plan que encaja con tu negocio.
+            días gratis y elige el plan del{' '}
+            <Link href="/" className="font-medium text-primary hover:underline">
+              programa de gestión de trasteros
+            </Link>{' '}
+            que encaja con tu negocio.
           </p>
         </div>
         {offer && (

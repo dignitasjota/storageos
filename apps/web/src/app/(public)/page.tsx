@@ -50,7 +50,7 @@ import { shareMetadata } from '@/lib/seo/share';
 
 /** Descripción larga para los datos estructurados. */
 const LONG_DESCRIPTION =
-  'Software todo-en-uno para gestionar tu self-storage: inventario y planos, inquilinos, contratos con firma electrónica, facturación conforme a Veri*Factu, cobros por SEPA, tarjeta y Bizum, control de accesos, CRM y analítica. En español, multi-local y con prueba gratis de 30 días.';
+  'Programa todo en uno para gestionar el alquiler de trasteros (self-storage): inventario y planos, inquilinos, contratos con firma electrónica, facturación conforme a Veri*Factu, cobros por SEPA, tarjeta y Bizum, control de accesos, CRM y analítica. En español y con prueba gratis de 30 días.';
 
 const KEYWORDS = [
   'software self-storage',

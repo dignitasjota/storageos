@@ -5638,3 +5638,11 @@ Migración `20270618100000_gateway_puerta` (se aplica sola): `access_controllers
 - **Entradas indebidas:** con los accesos que llegan por `/events`, si entra alguien con un código suspendido, dado de baja, caducado o desconocido se avisa (`access.improper_entry`, una vez por código y hora, con el nombre y la puerta) y la fila del registro lleva «Entrada indebida: …» (`metadata.improperEntry`). No cuentan los pases de usos limitados (caducan al gastarse), lo viejo ni las aperturas desde el panel.
 - **Corte por impago con estado real:** «cortado en la puerta» solo cuando ya no queda ninguna ficha de ese código en las puertas con gateway (la orden `remove` aplicada); mientras tanto, «Corte pendiente de llegar a la puerta · desde …» en Deudores, en la ficha del inquilino (Accesos y Cuenta) y en el área de clientes (que no dice «suspendido» si aún abre). Las reglas de corte no cambian.
 - Los tipos de aviso nuevos van al móvil y a Telegram; ningún correo propio (solo los que ya tenían uno).
+
+## §307. SEO: portada de trasteros.pro y plantillas de los negocios (2026-12-22)
+
+Solo web (y `@storageos/shared`), sin migración ni variables nuevas. Los números §305 y §306 son de las PR del gateway.
+
+- Los textos nuevos de la portada están en el código: si en Panel admin → Web de TrasterOS → Textos de la portada hay un subtítulo o unas preguntas guardadas, mandan los del panel y hay que cambiarlos allí.
+- El logo de la web se sirve ya redimensionado, pero la imagen para redes se sirve tal cual: conviene subir un JPG de 1200×630 de menos de 300 KB.
+- En las webs de los negocios cambian los textos de «qué cabe» de las plantillas Cabe y Trstrom y de la página de ciudad.

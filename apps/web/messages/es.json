@@ -28,6 +28,7 @@
       "blog": "Blog",
       "resources": "Recursos",
       "allFeatures": "Ver todas las funcionalidades",
+      "allSolutions": "Ver todas las soluciones",
       "groups": {
         "manage": "Gestión del día a día",
         "money": "Cobros y fiscalidad",
@@ -102,7 +103,7 @@
   },
   "landing": {
     "heroTitle": "Software de gestión de trasteros y self-storage",
-    "heroSubtitle": "Inventario y planos, inquilinos, contratos con firma electrónica, facturación conforme a Veri*Factu, cobros, control de accesos, CRM y analítica. Para tus propios locales, para carteras de varios propietarios y también para viviendas.",
+    "heroSubtitle": "El programa para gestionar el alquiler de trasteros de tu centro: plano e inventario, inquilinos, contratos con firma electrónica, facturación conforme a Veri*Factu, cobros, control de accesos, CRM y analítica. Para tus propios locales, para carteras de varios propietarios y también para viviendas.",
     "heroNote": "Prueba 30 días gratis. Sin tarjeta ni permanencia.",
     "primaryCta": "Probar 30 días gratis",
     "secondaryCta": "Pedir una demo",
@@ -114,7 +115,7 @@
       "Cumple el RGPD"
     ],
     "features": {
-      "title": "Todo lo que necesita tu negocio de trasteros, en un solo programa",
+      "title": "Todo lo que necesita tu negocio de alquiler de trasteros, en un solo programa",
       "subtitle": "Desde el alta del inquilino hasta el cobro, el acceso y la liquidación al propietario, sin hojas de cálculo ni papeleo.",
       "plan": {
         "title": "Inventario y plano interactivo",
@@ -182,7 +183,7 @@
       }
     },
     "howItWorks": {
-      "title": "Empieza a gestionar tus trasteros en 4 pasos",
+      "title": "Empieza a gestionar tu centro de trasteros en 4 pasos",
       "subtitle": "Sin instalaciones ni hojas de cálculo. Todo en la nube y en minutos.",
       "steps": [
         {
@@ -324,12 +325,20 @@
       "genericCta": "Empezar 30 días gratis"
     },
     "faq": {
-      "title": "Preguntas frecuentes sobre el software de trasteros",
-      "subtitle": "Resolvemos las dudas más habituales sobre el software de gestión de trasteros.",
+      "title": "Preguntas frecuentes sobre el software de alquiler de trasteros",
+      "subtitle": "Resolvemos las dudas más habituales sobre el programa de gestión de alquiler de trasteros.",
       "items": [
         {
-          "q": "¿Qué es un software de gestión de self-storage?",
-          "a": "Es una plataforma que centraliza todo tu negocio de trasteros: inventario y planos, inquilinos, contratos, facturación, cobros, control de accesos y analítica. TrasterOS lo reúne todo en la nube, en español y para varios locales."
+          "q": "¿Qué es un software de gestión de alquiler de trasteros (self-storage)?",
+          "a": "Es un programa que centraliza todo tu centro de trasteros: inventario y planos, inquilinos, contratos de alquiler, facturación, cobros, control de accesos y analítica. TrasterOS lo reúne todo en la nube y en español, para uno o varios locales según el plan."
+        },
+        {
+          "q": "¿Qué programa usar para gestionar un centro de trasteros?",
+          "a": "Uno que cubra el ciclo completo sin hojas de cálculo: reserva y contrato, factura de cada mes, cobro, acceso y avisos de impago. Comprueba además que factura conforme a Veri*Factu, que te deja traer tus datos y que su precio va con tu tamaño. TrasterOS hace todo eso y se prueba 30 días gratis."
+        },
+        {
+          "q": "¿Sirve para un centro de trasteros sin personal?",
+          "a": "Sí. El cliente reserva, firma y paga online y recibe su código de acceso; cada mes se emite y se cobra su factura, y el acceso se corta y vuelve solo si hay un impago. El control de accesos va desde el plan Starter o como complemento."
         },
         {
           "q": "¿Es compatible con Veri*Factu y la AEAT?",

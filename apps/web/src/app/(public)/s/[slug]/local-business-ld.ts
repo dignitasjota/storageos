@@ -114,7 +114,16 @@ export function offerName(unitName: string, locale: PublicWebLocale): string {
       .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase();
   const name = norm(unitName.trim());
-  const starts = [word, 'trastero', 'storage', 'box', 'unit'].some((w) => name.startsWith(norm(w)));
+  const starts = [
+    word,
+    'trastero',
+    'taquilla',
+    'minitrastero',
+    'storage',
+    'locker',
+    'box',
+    'unit',
+  ].some((w) => name.startsWith(norm(w)));
   return starts ? unitName.trim() : `${word} ${unitName.trim()}`;
 }
 
@@ -129,7 +138,11 @@ export function localOffers(
   opts: { includeSoldOut?: boolean } = {},
 ) {
   const en = locale === 'en';
-  return pricedTypes(f.unitTypes, { onlyAvailable: !opts.includeSoldOut }).map((u) => {
+  // De menor a mayor superficie; los que no la tienen, al final.
+  const types = [...pricedTypes(f.unitTypes, { onlyAvailable: !opts.includeSoldOut })].sort(
+    (a, b) => (a.areaM2 ?? Infinity) - (b.areaM2 ?? Infinity) || 0,
+  );
+  return types.map((u) => {
     const price = Math.round(grossPrice(u) * 100) / 100;
     return {
       '@type': 'Offer',

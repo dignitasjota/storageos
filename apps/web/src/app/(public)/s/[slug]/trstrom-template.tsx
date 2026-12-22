@@ -1,6 +1,13 @@
 'use client';
 
-import { isOpenNow, mapEmbedUrl, WEEKDAYS, tenantSizeParams, unitSizeKey } from '@storageos/shared';
+import {
+  isOpenNow,
+  mapEmbedUrl,
+  storageCapacity,
+  WEEKDAYS,
+  tenantSizeParams,
+  unitSizeKey,
+} from '@storageos/shared';
 import {
   ArrowRight,
   Bell,
@@ -22,6 +29,7 @@ import { useTranslations } from 'next-intl';
 import { useState, type MouseEvent, type ReactNode } from 'react';
 
 import { ContactForm } from './contact-form';
+import { facilityPageHref } from './facility-links';
 import { GoogleAnalyticsScript, trackEvent } from './google-analytics';
 import { LanguageSwitcher } from './i18n/language-switcher';
 import {
@@ -62,14 +70,6 @@ const SITUATION_EMOJIS = ['📦', '🏡', '💼', '🔒', '🚚', '🗓️'];
 type Facility = PublicLandingDto['facilities'][number];
 type UnitType = Facility['unitTypes'][number];
 type Item = { title: string; text: string };
-
-/** Tamaño orientativo del trastero por sus m² (para la etiqueta y el «ideal para»). */
-function sizeOf(areaM2: number | null): 'small' | 'medium' | 'large' | null {
-  if (areaM2 == null) return null;
-  if (areaM2 < 3) return 'small';
-  if (areaM2 <= 7) return 'medium';
-  return 'large';
-}
 
 /**
  * Plantilla premium «Trstrom»: web de una página con barra de promoción,
@@ -376,6 +376,7 @@ export function TrstromTemplate({
                     index={i}
                     total={data.facilities.length}
                     brand={brand}
+                    pageHref={facilityPageHref(data, f, locale)}
                     unitsHref={sectionHref('trasteros', landingLink)}
                     onShowUnits={(e) => showUnitsOf(e, f.id)}
                   />
@@ -848,6 +849,7 @@ function FacilityCard({
   index,
   total,
   brand,
+  pageHref,
   unitsHref,
   onShowUnits,
 }: {
@@ -855,6 +857,8 @@ function FacilityCard({
   index: number;
   total: number;
   brand: string;
+  /** Su página pública (null si no tiene una propia). */
+  pageHref: string | null;
   /** Enlace de «Ver trasteros» (la sección de tamaños de la portada). */
   unitsHref: string;
   onShowUnits: (event: MouseEvent<HTMLAnchorElement>) => void;
@@ -896,7 +900,15 @@ function FacilityCard({
               )}
             </div>
             <div>
-              <h3 className="text-2xl font-black">{f.name}</h3>
+              <h3 className="text-2xl font-black">
+                {pageHref ? (
+                  <Link href={pageHref} className="hover:underline">
+                    {f.name}
+                  </Link>
+                ) : (
+                  f.name
+                )}
+              </h3>
               {address && (
                 <p className="mt-1 flex items-start gap-1.5 text-sm text-muted-foreground">
                   <MapPin className="mt-0.5 h-4 w-4 shrink-0" style={{ color: brand }} />
@@ -1023,10 +1035,11 @@ function UnitTypeCard({
   site: BookSite;
 }) {
   const t = useTranslations('publicWeb.trstrom');
+  const tCapacity = useTranslations('publicWeb.capacity');
   const tCommon = useTranslations('publicWeb.common');
   const soldOut = unit.available <= 0;
   const few = !soldOut && unit.available <= 2;
-  const size = sizeOf(unit.areaM2);
+  const size = storageCapacity(unit.areaM2);
   const href = buildBookHrefFor(site, locale, {
     facilityId,
     unitTypeId: unit.id,
@@ -1076,7 +1089,7 @@ function UnitTypeCard({
             <Box className="h-12 w-12 text-muted-foreground/40" />
           )}
         </div>
-        {size && <p className="mb-4 text-xs text-muted-foreground">{t(`ideal.${size}`)}</p>}
+        {size && <p className="mb-4 text-xs text-muted-foreground">{tCapacity(size)}</p>}
       </div>
 
       <div className="space-y-3 border-t pt-4">
