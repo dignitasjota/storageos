@@ -47,6 +47,12 @@ export const GATEWAY_OPEN_TTL_SECONDS = 15;
 export const GATEWAY_SET_CLOCK_TTL_SECONDS = 60;
 /** A partir de este desfase del reloj de una controladora se avisa al equipo. */
 export const GATEWAY_CLOCK_ALERT_SECONDS = 120;
+/** Una orden de soporte que el gateway no recoge en este tiempo se descarta. */
+export const GATEWAY_SUPPORT_ORDER_TTL_SECONDS = 300;
+/** Días que se guardan los registros del agente pedidos desde el panel. */
+export const GATEWAY_SUPPORT_LOGS_DAYS = 7;
+/** Tamaño máximo del texto de los registros del agente (caracteres). */
+export const GATEWAY_SUPPORT_LOGS_MAX_CHARS = 200_000;
 /** Referencias que puede traer de una vez la lista de fichas de una controladora. */
 export const GATEWAY_INVENTORY_MAX_REFS = 5000;
 
@@ -109,8 +115,35 @@ export type CreateControllerDoorInput = z.infer<typeof CreateControllerDoorSchem
 // Órdenes
 // ============================================================================
 
-export const AccessOrderKindEnum = z.enum(['put', 'remove', 'open', 'set_clock']);
+export const AccessOrderKindEnum = z.enum([
+  'put',
+  'remove',
+  'open',
+  'set_clock',
+  'support_restart',
+  'support_logs',
+  'support_probe',
+  'unlock_user',
+  'accept_cert',
+]);
 export type AccessOrderKind = z.infer<typeof AccessOrderKindEnum>;
+
+/** Órdenes de soporte: las pide el superadmin (o el equipo, `unlock_user`) y caducan a los 5 min. */
+export const GATEWAY_SUPPORT_ORDER_KINDS = [
+  'support_restart',
+  'support_logs',
+  'support_probe',
+  'unlock_user',
+  'accept_cert',
+] as const;
+export type GatewaySupportOrderKind = (typeof GATEWAY_SUPPORT_ORDER_KINDS)[number];
+export const GATEWAY_SUPPORT_ORDER_LABELS: Record<GatewaySupportOrderKind, string> = {
+  support_restart: 'Reiniciar el gateway',
+  support_logs: 'Pedir registros',
+  support_probe: 'Probar la controladora',
+  unlock_user: 'Levantar el bloqueo de un usuario',
+  accept_cert: 'Aceptar el certificado nuevo',
+};
 
 /**
  * - `pending`: el gateway aún no la tiene.
@@ -167,6 +200,39 @@ export type GatewayOrderDto =
       kind: 'set_clock';
       controllerId: string;
       /** Tiempo que queda para ponerla en hora (caduca a los 60 s). */
+      expiresInMs: number;
+    }
+  | {
+      id: string;
+      /** Para todo el gateway: el agente sale y el servicio del sistema lo vuelve a arrancar. */
+      kind: 'support_restart' | 'support_logs';
+      controllerId: null;
+      /** Tiempo que queda (caduca a los 5 min si no la recoge). */
+      expiresInMs: number;
+    }
+  | {
+      id: string;
+      /** Prueba la conexión: HTTPS, Digest, modelo, hora y nº de fichas (resultado en `detail`). */
+      kind: 'support_probe';
+      controllerId: string;
+      expiresInMs: number;
+    }
+  | {
+      id: string;
+      /** Levanta el bloqueo por fallos de ese usuario y repone su código. */
+      kind: 'unlock_user';
+      controllerId: string;
+      /** Número de usuario en la controladora. */
+      ref: string;
+      expiresInMs: number;
+    }
+  | {
+      id: string;
+      /** Acepta el certificado nuevo si su huella coincide con la que ve en ese momento. */
+      kind: 'accept_cert';
+      controllerId: string;
+      /** Huella sha256 (hexadecimal) del certificado que se acepta. */
+      ref: string;
       expiresInMs: number;
     };
 
@@ -241,6 +307,8 @@ export const GatewayResultsSchema = z.object({
         id: z.string().uuid(),
         status: z.enum(['delivered', 'applied', 'failed', 'unconfirmed']),
         error: z.string().trim().max(300).optional(),
+        /** Lo que devuelve una orden de soporte (prueba de la controladora…). */
+        detail: z.string().max(4000).optional(),
       }),
     )
     .min(1)
@@ -279,6 +347,13 @@ export const GatewayInventorySchema = z.object({
   refs: z.array(z.string().trim().min(1).max(40)).max(GATEWAY_INVENTORY_MAX_REFS),
 });
 export type GatewayInventoryInput = z.infer<typeof GatewayInventorySchema>;
+
+/** Registros del agente que ha pedido una orden `support_logs` (sin secretos). */
+export const GatewaySupportLogsSchema = z.object({
+  orderId: z.string().uuid(),
+  text: z.string().max(GATEWAY_SUPPORT_LOGS_MAX_CHARS),
+});
+export type GatewaySupportLogsInput = z.infer<typeof GatewaySupportLogsSchema>;
 
 /** Aviso en directo de una puerta. */
 export const GatewayAlertKindEnum = z.enum(['forced', 'held_open', 'tamper', 'duress']);
@@ -345,6 +420,23 @@ export const GatewayStatusSchema = z.object({
         serial: z.string().trim().max(80).optional(),
         firmware: z.string().trim().max(120).optional(),
         doors: z.number().int().min(0).max(64).optional(),
+        /** `https://ip` donde la ha encontrado por número de serie si la configurada no responde. */
+        foundAddress: z
+          .string()
+          .trim()
+          .max(200)
+          .regex(/^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?\/?$/)
+          .transform((v) => v.replace(/\/$/, ''))
+          .optional(),
+        /** El certificado que presenta ya no es el que se fijó la primera vez. */
+        certChanged: z.boolean().optional(),
+        /** Huella sha256 (hexadecimal) del certificado presentado. */
+        certFingerprint: z
+          .string()
+          .trim()
+          .toLowerCase()
+          .regex(/^[0-9a-f]{64}$/)
+          .optional(),
       }),
     )
     .max(50),
@@ -475,6 +567,11 @@ export interface AdminControllerDto {
   serial: string | null;
   firmware: string | null;
   doorCount: number | null;
+  /** Dónde la ha encontrado el gateway si su dirección ya no responde. */
+  foundAddress: string | null;
+  /** Presenta un certificado distinto del fijado, con su huella. */
+  certChanged: boolean;
+  certFingerprint: string | null;
   doors: AdminControllerDoorDto[];
   /** Órdenes de códigos que aún no están en la controladora, y las rechazadas. */
   ordersPending: number;
@@ -505,6 +602,40 @@ export interface AdminGatewayDto {
   commissionedAt: string | null;
   controllers: AdminControllerDto[];
 }
+
+/** Una orden de soporte con su resultado, para el panel del superadmin. */
+export interface AdminGatewaySupportOrderDto {
+  id: string;
+  kind: GatewaySupportOrderKind;
+  controllerId: string | null;
+  controllerName: string | null;
+  ref: string | null;
+  status: AccessOrderStatus;
+  error: string | null;
+  /** Resultado (prueba de la controladora…). */
+  detail: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+  /** Registros del agente (solo en `support_logs` ya respondidas). */
+  logs: string | null;
+}
+
+export const SupportOrderSchema = z.object({
+  kind: z.enum(['support_restart', 'support_logs', 'support_probe']),
+  /** Obligatoria en `support_probe`. */
+  controllerId: z.string().uuid().optional(),
+});
+export type SupportOrderInput = z.infer<typeof SupportOrderSchema>;
+
+export const AcceptCertSchema = z.object({
+  /** La huella que se ha comprobado: tiene que ser la que el gateway ve ahora. */
+  fingerprint: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[0-9a-f]{64}$/),
+});
+export type AcceptCertInput = z.infer<typeof AcceptCertSchema>;
 
 /** El código de alta solo se enseña una vez. */
 export interface GatewayEnrolCodeDto {
@@ -559,6 +690,10 @@ export interface AccessGatewayDto {
       at: string;
       error: string | null;
     } | null;
+    /** Dónde la ha encontrado el gateway si la dirección configurada ya no responde. */
+    foundAddress: string | null;
+    /** Presenta un certificado nuevo: lo acepta solo el soporte de TrasterOS. */
+    certChanged: boolean;
     /** Fichas de la controladora que TrasterOS no conoce. */
     unknownCount: number;
     unknownRefs: AccessGatewayUnknownRefDto[];

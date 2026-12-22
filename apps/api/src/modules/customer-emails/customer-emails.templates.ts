@@ -232,6 +232,13 @@ export type CustomerEmailData =
       resolution: string | null;
       expectedDate?: string | null;
     }
+  | {
+      /** Traslado de trastero: el número de usuario de la puerta ha cambiado (el PIN no). */
+      kind: 'keypad_number_changed';
+      unitCode: string;
+      /** Su número en cada local con gateway; `changed` marca los que cambian. */
+      numbers: { facilityName: string; number: number; changed: boolean }[];
+    }
   | { kind: 'staff_message'; tenantName: string; body: string; viaEmail?: boolean };
 
 export interface RenderedEmail {
@@ -918,6 +925,32 @@ function content(data: CustomerEmailData, l: Locale, base?: CustomerEmailBase): 
           data.resolution ?? '',
         ],
         cta: en ? 'Go to my customer area' : 'Ir a mi área de clientes',
+      };
+    }
+    case 'keypad_number_changed': {
+      const many = data.numbers.length > 1;
+      const lines = data.numbers.map((n) => `${n.facilityName}: ${n.number}`).join('\n');
+      const first = data.numbers.find((n) => n.changed) ?? data.numbers[0];
+      return {
+        subject: en
+          ? 'Your door user number has changed'
+          : 'Tu número de usuario de la puerta ha cambiado',
+        paragraphs: [
+          en
+            ? `Since you moved to storage unit ${data.unitCode}, your user number at the door has changed.`
+            : `Al trasladarte al trastero ${data.unitCode}, tu número de usuario en la puerta ha cambiado.`,
+          many
+            ? en
+              ? `Your numbers by facility:\n${lines}`
+              : `Tus números en cada local:\n${lines}`
+            : en
+              ? `Your new user number is ${first?.number}.`
+              : `Tu nuevo número de usuario es el ${first?.number}.`,
+          en
+            ? `To enter, type your user number, #, your PIN and # again${first ? ` (for example ${first.number}#<your PIN>#)` : ''}. Your PIN does not change. The old number stops working.`
+            : `Para entrar, teclea tu número de usuario, #, tu PIN y # otra vez${first ? ` (por ejemplo ${first.number}#<tu PIN>#)` : ''}. Tu PIN no cambia. El número anterior deja de funcionar.`,
+        ],
+        cta: en ? 'See my access' : 'Ver mi acceso',
       };
     }
     case 'staff_message':

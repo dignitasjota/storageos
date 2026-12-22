@@ -70,6 +70,8 @@ const TREATED_ON_ANONYMIZE = [
   'ga4_source_rows',
   // Se borran con sus gateways (cascada); quién abrió cada una queda en el registro del super admin.
   'gateway_maintenance_sessions',
+  // Registros del agente pedidos por el soporte: se borran con su gateway (y a los 7 días).
+  'gateway_support_logs',
   'gateways',
   'gocardless_settings',
   'google_ads_settings',

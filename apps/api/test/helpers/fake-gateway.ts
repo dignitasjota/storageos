@@ -72,7 +72,14 @@ export class FakeGateway {
 
   /** Estado del equipo con el reloj de cada controladora. */
   status(
-    controllers: { id: string; online: boolean; clockOffsetSeconds?: number }[],
+    controllers: {
+      id: string;
+      online: boolean;
+      clockOffsetSeconds?: number;
+      foundAddress?: string;
+      certChanged?: boolean;
+      certFingerprint?: string;
+    }[],
   ): request.Test {
     return this.post('status', { version: '1', health: {}, controllers });
   }
@@ -86,11 +93,22 @@ export class FakeGateway {
     orders: { id: string }[],
     status: 'delivered' | 'applied' | 'failed' | 'unconfirmed',
     error?: string,
+    detail?: string,
   ): Promise<number> {
     const res = await this.post('results', {
-      results: orders.map((o) => ({ id: o.id, status, ...(error ? { error } : {}) })),
+      results: orders.map((o) => ({
+        id: o.id,
+        status,
+        ...(error ? { error } : {}),
+        ...(detail ? { detail } : {}),
+      })),
     }).expect(200);
     return res.body.accepted as number;
+  }
+
+  /** Los registros del agente que ha pedido una orden `support_logs`. */
+  supportLogs(orderId: string, text: string): request.Test {
+    return this.post('support/logs', { orderId, text });
   }
 }
 

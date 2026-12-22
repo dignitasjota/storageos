@@ -24,6 +24,7 @@ export const CUSTOMER_EMAIL_KINDS = [
   'reservation_expiring',
   'booking_expired',
   'sepa_prenotification',
+  'keypad_number_changed',
   'staff_message',
 ] as const;
 export type CustomerEmailKind = (typeof CUSTOMER_EMAIL_KINDS)[number];
@@ -107,6 +108,11 @@ export const CUSTOMER_EMAIL_LABELS: Record<
     label: 'Preaviso de domiciliación',
     description:
       'Al generar una remesa SEPA: importe, fecha de cargo, cuenta y mandato (lo exige la normativa SEPA).',
+  },
+  keypad_number_changed: {
+    label: 'Cambio de número de usuario',
+    description:
+      'Cuando un inquilino cambia de trastero en un local con gateway: su número de usuario nuevo (el PIN no cambia). Solo si el número cambia.',
   },
   staff_message: {
     label: 'Mensaje del equipo',

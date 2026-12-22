@@ -171,6 +171,12 @@ export function sampleCustomerEmailData(
         creditorName: ctx.creditorName,
         creditorId: ctx.creditorId,
       };
+    case 'keypad_number_changed':
+      return {
+        kind,
+        unitCode: ctx.unitCode,
+        numbers: [{ facilityName: ctx.facilityName, number: 27, changed: true }],
+      };
     case 'staff_message':
       return {
         kind,

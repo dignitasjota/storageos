@@ -16,6 +16,7 @@ import {
   useResyncController,
   useRetryGateway,
   useSetControllerClock,
+  useUseFoundAddress,
 } from '@/lib/access/hooks';
 import { ApiError } from '@/lib/auth/api';
 import { formatDateTime } from '@/lib/format';
@@ -58,6 +59,7 @@ export function GatewayStatus({
   const removeRef = useRemoveUnknownRef();
   const resync = useResyncController();
   const setClock = useSetControllerClock();
+  const useFound = useUseFoundAddress();
   const confirm = useConfirm();
   const [commissioning, setCommissioning] = useState<string | null>(null);
   if (gateways.isError && !gateways.data) {
@@ -185,6 +187,36 @@ export function GatewayStatus({
                         .join(' · ')}
                 </p>
               </div>
+              {c.foundAddress && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+                  <p>
+                    No responde donde está configurada. La encontramos en{' '}
+                    <span className="font-mono">{c.foundAddress}</span>.
+                  </p>
+                  {canManage && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={useFound.isPending}
+                      onClick={() =>
+                        void run(async () => {
+                          await useFound.mutateAsync(c.id);
+                          return 'Dirección actualizada: el gateway la usa en unos segundos.';
+                        })
+                      }
+                    >
+                      Usar esta
+                    </Button>
+                  )}
+                </div>
+              )}
+              {c.certChanged && (
+                <p className="rounded-md border border-destructive/50 bg-destructive/10 p-2 text-xs text-destructive">
+                  La controladora presenta un certificado distinto del que se fijó la primera vez.
+                  El gateway no se conecta a ella hasta que el soporte de TrasterOS lo compruebe y
+                  lo acepte: avísanos si no la has sustituido ni reiniciado.
+                </p>
+              )}
               {c.issues.map((i, n) => (
                 <p key={`${i.credentialId}-${n}`} className="text-xs text-destructive">
                   {i.holderName}: {i.error}

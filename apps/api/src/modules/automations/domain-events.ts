@@ -63,6 +63,8 @@ export const DOMAIN_EVENTS = {
   unit_available: 'domain.unit_available',
   /** Un contrato cambió de trastero → el acceso del inquilino se rehace con sus trasteros. */
   contract_unit_changed: 'domain.contract_unit_changed',
+  /** Un traslado de trastero cambió el número de usuario del inquilino → correo con el nuevo. */
+  keypad_number_changed: 'domain.keypad_number_changed',
   /** Abre el local de una reserva anticipada: empieza el alquiler (acceso). */
   contract_pre_opening_started: 'domain.contract_pre_opening_started',
   /** Un local con reservas anticipadas abre (resumen al equipo). */
@@ -211,6 +213,17 @@ export interface ContractUnitChangedPayload {
   customerId: string;
   fromUnitId: string;
   toUnitId: string;
+}
+
+/** Payload de `keypad_number_changed` (no es trigger de automations). */
+export interface KeypadNumberChangedPayload {
+  tenantId: string;
+  customerId: string;
+  contractId: string;
+  /** Código del trastero al que se ha trasladado. */
+  unitCode: string;
+  /** Su número en cada local con gateway donde tiene PIN (los que han cambiado, marcados). */
+  numbers: { facilityId: string; facilityName: string; number: number; changed: boolean }[];
 }
 
 export type DomainEventName = (typeof DOMAIN_EVENTS)[keyof typeof DOMAIN_EVENTS];

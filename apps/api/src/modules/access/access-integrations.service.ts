@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { OnEvent } from '@nestjs/event-emitter';
+import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 
 import { ACCESS_CUT_APPLIED_WHERE } from '../../common/access-cut';
 import { CryptoService } from '../../common/crypto/crypto.service';
@@ -14,12 +14,15 @@ import {
   DOMAIN_EVENTS,
   type DomainEventPayload,
   type InvoiceVoidedPayload,
+  type KeypadNumberChangedPayload,
 } from '../automations/domain-events';
 import { CommunicationsService } from '../communications/communications.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 
 import { AccessCredentialsService } from './access-credentials.service';
+import { GatewaySignalService } from './gateway/gateway-signal.service';
+import { KeypadNumbersService } from './gateway/keypad-numbers.service';
 
 import type { Env } from '../../config/env.schema';
 
@@ -54,6 +57,9 @@ export class AccessIntegrationsService {
     private readonly admin: PrismaAdminService,
     private readonly config: ConfigService<Env, true>,
     private readonly crypto: CryptoService,
+    private readonly keypad: KeypadNumbersService,
+    private readonly events: EventEmitter2,
+    private readonly signal: GatewaySignalService,
   ) {}
 
   /**
@@ -636,6 +642,60 @@ export class AccessIntegrationsService {
         );
     } catch (err) {
       this.logger.warn(`contract_unit_changed: ${String(err)}`);
+    }
+    await this.renumberAfterMove(payload);
+  }
+
+  /**
+   * El número de usuario principal pasa al del trastero nuevo. El plan de órdenes pone el
+   * número nuevo y quita el viejo; al inquilino se le avisa por correo con el nuevo.
+   */
+  private async renumberAfterMove(payload: ContractUnitChangedPayload): Promise<void> {
+    try {
+      const done = await this.prisma.withTenant(async (tx) => {
+        const changes = await this.keypad.renumberMain(tx, payload.customerId);
+        if (changes.length === 0) return null;
+        const unit = await tx.unit.findUnique({
+          where: { id: payload.toUnitId },
+          select: { code: true },
+        });
+        const credentialIds = [...new Set(changes.map((c) => c.credentialId))];
+        const creds = await tx.accessCredential.findMany({
+          where: { id: { in: credentialIds } },
+          select: {
+            id: true,
+            method: true,
+            customerId: true,
+            metadata: true,
+            allowedUnitIds: true,
+            allowedFacilityIds: true,
+            createdAt: true,
+          },
+        });
+        const all = await this.keypad.forCredentials(tx, payload.tenantId, creds);
+        const changed = new Set(changes.map((c) => `${c.facilityId}:${c.to}`));
+        return {
+          unitCode: unit?.code ?? '',
+          numbers: [...all.values()].flat().map((n) => ({
+            facilityId: n.facilityId,
+            facilityName: n.facilityName,
+            number: n.number,
+            changed: changed.has(`${n.facilityId}:${n.number}`),
+          })),
+        };
+      }, payload.tenantId);
+      if (!done || done.numbers.length === 0) return;
+      this.events.emit(DOMAIN_EVENTS.keypad_number_changed, {
+        tenantId: payload.tenantId,
+        customerId: payload.customerId,
+        contractId: payload.contractId,
+        unitCode: done.unitCode,
+        numbers: done.numbers,
+      } satisfies KeypadNumberChangedPayload);
+      // El gateway pide ya los números nuevos.
+      this.signal.wake(payload.tenantId);
+    } catch (err) {
+      this.logger.warn(`contract_unit_changed: renumerar: ${String(err)}`);
     }
   }
 

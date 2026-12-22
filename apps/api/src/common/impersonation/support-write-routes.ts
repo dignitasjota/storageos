@@ -86,8 +86,9 @@ export const SUPPORT_WRITE_ROUTES: Record<
       'setControllerClock',
       'suspendAll',
       'testConnection',
+      'useFoundAddress',
     ],
-    access: ['createTemporary', 'resend'],
+    access: ['createTemporary', 'resend', 'unlockCredential'],
   },
   AdCampaignDraftController: {
     allow: ['suggest'],

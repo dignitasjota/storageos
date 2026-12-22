@@ -38,6 +38,7 @@ import { AccessDevicesService } from './access-devices.service';
 import { AccessIntegrationsService } from './access-integrations.service';
 import { GatewayCodesService } from './gateway/gateway-codes.service';
 import { GatewayInventoryService } from './gateway/gateway-inventory.service';
+import { GatewaySupportService } from './gateway/gateway-support.service';
 
 import type { RequestMeta } from '../auth/auth.service';
 import type { Request } from 'express';
@@ -62,6 +63,7 @@ export class AccessToolsController {
     private readonly integrations: AccessIntegrationsService,
     private readonly codes: GatewayCodesService,
     private readonly inventory: GatewayInventoryService,
+    private readonly support: GatewaySupportService,
     private readonly debtCuts: AccessDebtCutsService,
   ) {}
 
@@ -263,6 +265,28 @@ export class AccessToolsController {
     @Param('id', new ParseUUIDPipe()) id: string,
   ): Promise<{ id: string }> {
     return this.inventory.setClock(user.tenantId, id, user.facilityScope ?? null);
+  }
+
+  /** «Usar esta»: la controladora pasa a la dirección donde el gateway la ha encontrado. */
+  @RequirePermission('access:manage')
+  @Post('controllers/:id/use-found-address')
+  @HttpCode(HttpStatus.OK)
+  useFoundAddress(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<{ address: string }> {
+    return this.support.useFoundAddress(user.tenantId, id, user.facilityScope ?? null);
+  }
+
+  /** «Levantar bloqueo»: repone el código si se quitó por PIN equivocados seguidos. */
+  @RequirePermission('access:manage')
+  @Post('credentials/:id/unlock')
+  @HttpCode(HttpStatus.OK)
+  unlockCredential(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<{ queued: number }> {
+    return this.support.unlockCredential(user.tenantId, id, user.facilityScope ?? null);
   }
 
   /** En qué puertas está ya un acceso. */
