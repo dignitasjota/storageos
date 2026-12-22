@@ -325,6 +325,11 @@ export const GatewayStatusSchema = z.object({
       retryable: z.boolean().optional(),
     })
     .optional(),
+  /**
+   * El modo rescate ha reabierto el SSH de la red local (llevaba horas sin hablar con
+   * TrasterOS). Falso o ausente: cerrado.
+   */
+  rescueActive: z.boolean().optional(),
   controllers: z
     .array(
       z.object({
@@ -379,8 +384,21 @@ export type GatewayReleaseChannel = z.infer<typeof GatewayReleaseChannelEnum>;
 
 export const PublishGatewayReleaseSchema = z.object({
   channel: GatewayReleaseChannelEnum.nullable(),
+  /** Parte de los gateways del grupo que la reciben (por defecto, todos). */
+  rolloutPercent: z.number().int().min(1).max(100).optional(),
 });
 export type PublishGatewayReleaseInput = z.infer<typeof PublishGatewayReleaseSchema>;
+
+/** Subir (o bajar) el porcentaje de una versión ya publicada. */
+export const SetGatewayRolloutSchema = z.object({
+  percent: z.number().int().min(1).max(100),
+});
+export type SetGatewayRolloutInput = z.infer<typeof SetGatewayRolloutSchema>;
+
+/** Parada automática: gateways que vuelven atrás o fallan con una versión en este plazo. */
+export const GATEWAY_ROLLOUT_WINDOW_HOURS = 48;
+export const GATEWAY_ROLLOUT_MAX_FAILED = 2;
+export const GATEWAY_ROLLOUT_MAX_FAILED_RATIO = 0.2;
 
 export interface GatewayReleaseFileDto {
   arch: GatewayArch;
@@ -400,6 +418,16 @@ export interface GatewayReleaseDto {
   installed: number;
   /** Gateways que volvieron atrás con ella. */
   failed: number;
+  /** Parte de los gateways del grupo a los que se ofrece (1-100). */
+  rolloutPercent: number;
+  /** Gateways del grupo que la recibirían con el porcentaje actual. */
+  eligible: number;
+  /** Gateways del grupo a los que podría llegar con el 100 %. */
+  audience: number;
+  /** En parada (a mano o automática): no se ofrece. */
+  paused: boolean;
+  pausedAt: string | null;
+  pausedReason: string | null;
 }
 
 /** `GET /public/gateway-releases/latest/:arch`, para el script de instalación. */
@@ -471,6 +499,10 @@ export interface AdminGatewayDto {
   lastUpdate: GatewayLastUpdateDto | null;
   /** Versiones con las que volvió atrás: no se le vuelven a ofrecer. */
   failedVersions: string[];
+  /** El SSH de la red local está reabierto por el modo rescate. */
+  rescueActive: boolean;
+  /** Terminó el asistente de puesta en marcha. */
+  commissionedAt: string | null;
   controllers: AdminControllerDto[];
 }
 
@@ -510,6 +542,8 @@ export interface AccessGatewayDto {
   /** `not_installed`: aún no se ha dado de alta el equipo. */
   state: 'not_installed' | 'online' | 'offline';
   lastSeenAt: string | null;
+  /** Terminó el asistente de puesta en marcha. */
+  commissionedAt: string | null;
   controllers: {
     id: string;
     name: string;
@@ -575,4 +609,5 @@ export const UpdateControllerDoorSchema = z
   });
 export type UpdateControllerDoorInput = z.infer<typeof UpdateControllerDoorSchema>;
 
+export * from './commissioning';
 export * from './maintenance';

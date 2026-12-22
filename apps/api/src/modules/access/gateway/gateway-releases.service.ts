@@ -9,6 +9,9 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  GATEWAY_ROLLOUT_MAX_FAILED,
+  GATEWAY_ROLLOUT_MAX_FAILED_RATIO,
+  GATEWAY_ROLLOUT_WINDOW_HOURS,
   GATEWAY_VERSION_REGEX,
   gatewayReleaseMessage,
   type GatewayArch,
@@ -24,6 +27,7 @@ import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { FilesService } from '../../files/files.service';
 
 import { verifyGatewaySignature } from './gateway-signature';
+import { GatewayWatchService } from './gateway-watch.service';
 
 import type { Prisma } from '@storageos/database';
 import type { Readable } from 'node:stream';
@@ -100,9 +104,39 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
+/**
+ * Número de 0 a 99 de un gateway para una versión: reparto estable (el mismo gateway cae
+ * siempre en el mismo sitio) que no depende de a quién más se le haya ofrecido.
+ */
+export function rolloutBucket(gatewayId: string, version: string): number {
+  return createHash('sha256').update(`${gatewayId}:${version}`).digest().readUInt32BE(0) % 100;
+}
+
+/** ¿Le toca esta versión con el porcentaje de despliegue actual? */
+export function inRollout(gatewayId: string, version: string, percent: number): boolean {
+  return rolloutBucket(gatewayId, version) < percent;
+}
+
+/**
+ * ¿Hay que parar la versión? `received` = gateways que la han recibido (la llevan o
+ * fallaron con ella), `failed` = los que vuelven atrás o fallan en la ventana.
+ */
+export function shouldPauseRollout(received: number, failed: number): boolean {
+  if (failed <= 0) return false;
+  return (
+    failed >= GATEWAY_ROLLOUT_MAX_FAILED ||
+    failed / Math.max(received, 1) >= GATEWAY_ROLLOUT_MAX_FAILED_RATIO
+  );
+}
+
 /** Qué grupos de versiones le valen a un gateway según su canal. */
 function channelsFor(updateChannel: string): GatewayReleaseChannel[] {
   return updateChannel === 'testing' ? ['testing', 'stable'] : ['stable'];
+}
+
+/** Qué gateways (por su grupo de actualizaciones) pueden recibir una versión de este grupo. */
+function channelGroups(channel: GatewayReleaseChannel): GatewayUpdateChannel[] {
+  return channel === 'testing' ? ['testing'] : ['testing', 'stable'];
 }
 
 /**
@@ -116,6 +150,7 @@ export class GatewayReleasesService {
     private readonly admin: PrismaAdminService,
     private readonly files: FilesService,
     private readonly config: ConfigService,
+    private readonly watch: GatewayWatchService,
   ) {}
 
   /** La CI se identifica con `GATEWAY_RELEASE_TOKEN`. */
@@ -296,7 +331,10 @@ export class GatewayReleasesService {
     releases.sort((a, b) => compareVersions(b.version, a.version));
     const [installed, gateways] = await Promise.all([
       this.admin.gateway.groupBy({ by: ['version'], _count: { _all: true } }),
-      this.admin.gateway.findMany({ select: { failedVersions: true } }),
+      this.admin.gateway.findMany({
+        where: { publicKey: { not: null } },
+        select: { id: true, arch: true, updateChannel: true, failedVersions: true },
+      }),
     ]);
     return releases.map((r) => this.toDto(r, installed, gateways));
   }
@@ -308,8 +346,20 @@ export class GatewayReleasesService {
   private toDto(
     r: ReleaseWithFiles,
     installed: Array<{ version: string | null; _count: { _all: number } }>,
-    gateways: Array<{ failedVersions: string[] }>,
+    gateways: Array<{
+      id: string;
+      arch: string | null;
+      updateChannel: string;
+      failedVersions: string[];
+    }>,
   ): GatewayReleaseDto {
+    const group = r.channel ? channelGroups(r.channel as GatewayReleaseChannel) : [];
+    const audience = gateways.filter(
+      (g) =>
+        group.includes(g.updateChannel as GatewayUpdateChannel) &&
+        !!g.arch &&
+        r.files.some((f) => f.arch === g.arch),
+    );
     return {
       id: r.id,
       version: r.version,
@@ -322,6 +372,12 @@ export class GatewayReleasesService {
         .sort((a, b) => a.arch.localeCompare(b.arch)),
       installed: installed.find((i) => i.version === r.version)?._count._all ?? 0,
       failed: gateways.filter((g) => g.failedVersions.includes(r.version)).length,
+      rolloutPercent: r.rolloutPercent,
+      audience: audience.length,
+      eligible: audience.filter((g) => inRollout(g.id, r.version, r.rolloutPercent)).length,
+      paused: !!r.pausedAt,
+      pausedAt: r.pausedAt?.toISOString() ?? null,
+      pausedReason: r.pausedReason,
     };
   }
 
@@ -330,20 +386,119 @@ export class GatewayReleasesService {
     id: string,
     channel: GatewayReleaseChannel | null,
     superAdminId: string,
+    rolloutPercent?: number,
   ): Promise<GatewayReleaseDto> {
     const release = await this.admin.gatewayRelease.findUnique({ where: { id } });
     if (!release?.uploadedAt) {
       throw new NotFoundException({ code: 'release_not_found', message: 'Versión no encontrada' });
     }
+    // Al cambiar de grupo se empieza al 100 % salvo que se diga otra cosa; publicar de nuevo
+    // la misma versión conserva su porcentaje.
+    const percent =
+      rolloutPercent ?? (channel && channel !== release.channel ? 100 : release.rolloutPercent);
     await this.admin.gatewayRelease.update({
       where: { id },
       data: {
         channel,
+        rolloutPercent: percent,
         publishedAt: channel ? (release.publishedAt ?? new Date()) : null,
         publishedById: channel ? superAdminId : null,
+        // Publicarla otra vez es una decisión explícita: se quita la parada.
+        ...(channel && release.pausedAt
+          ? { pausedAt: null, pausedReason: null, resumedAt: new Date() }
+          : {}),
       },
     });
     return this.detail(id);
+  }
+
+  private async publishedOrThrow(id: string) {
+    const release = await this.admin.gatewayRelease.findUnique({ where: { id } });
+    if (!release?.uploadedAt) {
+      throw new NotFoundException({ code: 'release_not_found', message: 'Versión no encontrada' });
+    }
+    return release;
+  }
+
+  /** Sube (o baja) el porcentaje de gateways a los que se ofrece. */
+  async setRollout(id: string, percent: number): Promise<GatewayReleaseDto> {
+    await this.publishedOrThrow(id);
+    await this.admin.gatewayRelease.update({ where: { id }, data: { rolloutPercent: percent } });
+    return this.detail(id);
+  }
+
+  /** Para a mano una versión: deja de ofrecerse. */
+  async pause(id: string, reason?: string): Promise<GatewayReleaseDto> {
+    const release = await this.publishedOrThrow(id);
+    if (!release.pausedAt) {
+      await this.admin.gatewayRelease.update({
+        where: { id },
+        data: { pausedAt: new Date(), pausedReason: reason?.trim() || 'Parada a mano' },
+      });
+    }
+    return this.detail(id);
+  }
+
+  /** Reanuda una versión parada; los fallos anteriores no vuelven a pararla. */
+  async resume(id: string): Promise<GatewayReleaseDto> {
+    const release = await this.publishedOrThrow(id);
+    if (release.pausedAt) {
+      await this.admin.gatewayRelease.update({
+        where: { id },
+        data: { pausedAt: null, pausedReason: null, resumedAt: new Date() },
+      });
+    }
+    return this.detail(id);
+  }
+
+  /**
+   * Parada automática: si en las últimas 48 h dos gateways, o una quinta parte de los que la
+   * recibieron, han vuelto atrás o fallado con esta versión, deja de ofrecerse y se avisa al
+   * super admin. Devuelve si la ha parado.
+   */
+  async evaluateAutoPause(version: string, now = new Date()): Promise<boolean> {
+    const release = await this.admin.gatewayRelease.findUnique({ where: { version } });
+    if (!release?.channel || release.pausedAt) return false;
+    const windowStart = new Date(now.getTime() - GATEWAY_ROLLOUT_WINDOW_HOURS * 3_600_000);
+    const since =
+      release.resumedAt && release.resumedAt > windowStart ? release.resumedAt : windowStart;
+    const gateways = await this.admin.gateway.findMany({
+      where: { OR: [{ version }, { lastUpdate: { path: ['version'], equals: version } }] },
+      select: { version: true, lastUpdate: true },
+    });
+    const received = gateways.length;
+    const failed = gateways.filter((g) => {
+      const u = g.lastUpdate as {
+        version?: string;
+        ok?: boolean;
+        at?: string;
+        retryable?: boolean;
+      } | null;
+      // Volver atrás por algo ajeno a la versión (sin conexión) no cuenta.
+      return (
+        u?.version === version &&
+        u.ok === false &&
+        !u.retryable &&
+        !!u.at &&
+        new Date(u.at) >= since
+      );
+    }).length;
+    if (!shouldPauseRollout(received, failed)) return false;
+    const reason =
+      `${failed === 1 ? 'Un gateway ha vuelto atrás o fallado' : `${failed} gateways han vuelto atrás o fallado`} ` +
+      `con la ${version} en ${GATEWAY_ROLLOUT_WINDOW_HOURS} h (de ${received} que la recibieron).`;
+    const paused = await this.admin.gatewayRelease.updateMany({
+      where: { id: release.id, pausedAt: null },
+      data: { pausedAt: now, pausedReason: reason },
+    });
+    if (paused.count === 0) return false;
+    await this.watch.superAdmin({
+      type: 'gateway.release_paused',
+      title: `La versión ${version} del gateway se ha parado sola`,
+      body: `${reason} Ya no se ofrece a nadie. Revisa qué ha pasado y, si procede, pulsa «Reanudar».`,
+      link: '/admin/gateway-releases',
+    });
+    return true;
   }
 
   /**
@@ -352,6 +507,7 @@ export class GatewayReleasesService {
    * una más antigua que la instalada (retirar una versión no hace bajar a nadie).
    */
   async offerFor(gw: {
+    id?: string;
     version: string | null;
     arch: string | null;
     updateChannel: string;
@@ -369,6 +525,8 @@ export class GatewayReleasesService {
   }
 
   private async pickRelease(gw: {
+    /** Sin él no se aplica el reparto por tandas (el script de instalación). */
+    id?: string;
     version: string | null;
     arch: string | null;
     updateChannel: string;
@@ -379,6 +537,7 @@ export class GatewayReleasesService {
     const releases = await this.admin.gatewayRelease.findMany({
       where: {
         uploadedAt: { not: null },
+        pausedAt: null,
         channel: { in: channelsFor(channel) },
         files: { some: { arch: gw.arch } },
       },
@@ -388,6 +547,7 @@ export class GatewayReleasesService {
     return (
       releases
         .filter((r) => !gw.failedVersions.includes(r.version))
+        .filter((r) => !gw.id || inRollout(gw.id, r.version, r.rolloutPercent))
         .filter((r) => !installed || compareVersions(r.version, installed) > 0)
         .sort((a, b) => compareVersions(b.version, a.version))[0] ?? null
     );

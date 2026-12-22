@@ -5492,6 +5492,13 @@ model Gateway {
   failedVersions     String[]  @default([]) @map("failed_versions")
   offlineNotifiedAt  DateTime? @map("offline_notified_at") @db.Timestamptz(6)
   diskNotifiedAt     DateTime? @map("disk_notified_at") @db.Timestamptz(6)
+  /// El SSH local está reabierto por el modo rescate (llevaba horas sin hablar con la nube).
+  rescueActive       Boolean   @default(false) @map("rescue_active")
+  rescueNotifiedAt   DateTime? @map("rescue_notified_at") @db.Timestamptz(6)
+  /// Cuándo terminó el asistente de puesta en marcha.
+  commissionedAt     DateTime? @map("commissioned_at") @db.Timestamptz(6)
+  /// Estado del asistente de puesta en marcha en curso (pasos, código de prueba…).
+  commissioning      Json?
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -5546,6 +5553,13 @@ model GatewayRelease {
   publishedById String?   @map("published_by_id") @db.Uuid
   /// Binarios subidos y comprobados; sin esto no se publica.
   uploadedAt    DateTime? @map("uploaded_at") @db.Timestamptz(6)
+  /// Qué parte de los gateways del grupo la recibe (1-100), por reparto estable.
+  rolloutPercent Int      @default(100) @map("rollout_percent")
+  /// Parada (a mano o automática): deja de ofrecerse.
+  pausedAt      DateTime? @map("paused_at") @db.Timestamptz(6)
+  pausedReason  String?   @map("paused_reason")
+  /// Cuándo se reanudó: los fallos anteriores ya no cuentan para volver a pararla.
+  resumedAt     DateTime? @map("resumed_at") @db.Timestamptz(6)
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   files GatewayReleaseFile[]

@@ -271,6 +271,7 @@ export class GatewayCodesService {
           name: g.name,
           state: !g.publicKey ? 'not_installed' : online ? 'online' : 'offline',
           lastSeenAt: g.lastSeenAt?.toISOString() ?? null,
+          commissionedAt: g.commissionedAt?.toISOString() ?? null,
           controllers: g.controllers.map((c) => {
             const own = bad.filter((o) => o.controllerId === c.id);
             return {

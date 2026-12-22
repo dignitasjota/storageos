@@ -647,10 +647,18 @@ export class GatewayAgentService {
         failedVersions: true,
         offlineNotifiedAt: true,
         diskNotifiedAt: true,
+        rescueActive: true,
+        rescueNotifiedAt: true,
         tenant: { select: { name: true } },
       },
     });
     const update = input.update;
+    const rescue = input.rescueActive === true;
+    // Avisa una vez al día mientras siga el modo rescate.
+    const notifyRescue =
+      rescue &&
+      (!before.rescueNotifiedAt ||
+        now.getTime() - before.rescueNotifiedAt.getTime() >= 24 * 3_600_000);
     // El gateway repite el resultado hasta que contestamos: solo cuenta la primera vez.
     const previous = before.lastUpdate as { version?: string; at?: string } | null;
     const freshUpdate =
@@ -673,6 +681,8 @@ export class GatewayAgentService {
           health: input.health,
           lastSeenAt: now,
           offlineNotifiedAt: null,
+          rescueActive: rescue,
+          ...(notifyRescue ? { rescueNotifiedAt: now } : {}),
           ...(input.arch ? { arch: input.arch } : {}),
           ...(freshUpdate && update
             ? {
@@ -731,6 +741,17 @@ export class GatewayAgentService {
         link: `/admin/tenants/${gw.tenantId}?tab=gateways`,
       });
     }
+    if (freshUpdate && update && !update.ok && !update.retryable) {
+      await this.releases.evaluateAutoPause(update.version).catch(() => false);
+    }
+    if (notifyRescue) {
+      await this.watch.superAdmin({
+        type: 'gateway.rescue_active',
+        title: `${where} está en modo rescate`,
+        body: 'Llevaba horas sin hablar con TrasterOS y su SSH local está reabierto para poder entrar en la red del centro. Se cierra solo cuando recupere la conexión.',
+        link: `/admin/tenants/${gw.tenantId}?tab=gateways`,
+      });
+    }
     if (diskLow && !before.diskNotifiedAt) {
       await this.watch.superAdmin({
         type: 'gateway.disk_low',
@@ -749,7 +770,7 @@ export class GatewayAgentService {
 
     const row = await this.admin.gateway.findUniqueOrThrow({
       where: { id: gw.id },
-      select: { version: true, arch: true, updateChannel: true, failedVersions: true },
+      select: { id: true, version: true, arch: true, updateChannel: true, failedVersions: true },
     });
     return { update: await this.releases.offerFor(row) };
   }
