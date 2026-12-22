@@ -22,6 +22,7 @@ import {
   GatewayDialog,
 } from './gateway-dialogs';
 import { GatewayMaintenanceLine } from './gateway-maintenance';
+import { CertChangedNotice, GatewaySupport } from './gateway-support';
 
 import { AdminError } from '@/components/admin/admin-error';
 import { useConfirm } from '@/components/confirm-provider';
@@ -286,6 +287,7 @@ function GatewayItem({
           {g.enrolledAt && (
             <GatewayMaintenanceLine tenantId={tenantId} gateway={g} canEdit={canEdit} />
           )}
+          <GatewaySupport tenantId={tenantId} gateway={g} canEdit={canEdit} />
           {g.enrolCodeExpiresAt && (
             <p className="text-xs text-amber-700 dark:text-amber-300">
               Hay un código de alta sin usar, válido hasta el {formatDateTime(g.enrolCodeExpiresAt)}
@@ -330,6 +332,7 @@ function GatewayItem({
       {g.controllers.map((c) => (
         <ControllerItem
           key={c.id}
+          tenantId={tenantId}
           gateway={g}
           controller={c}
           actions={actions}
@@ -352,12 +355,14 @@ function GatewayItem({
 }
 
 function ControllerItem({
+  tenantId,
   gateway: g,
   controller: c,
   actions,
   canEdit,
   onOpen,
 }: {
+  tenantId: string;
   gateway: AdminGatewayDto;
   controller: AdminControllerDto;
   actions: GatewayActions;
@@ -416,6 +421,13 @@ function ControllerItem({
             {[c.address, c.model, c.firmware].filter(Boolean).join(' · ')}
           </p>
           {!c.isOnline && c.lastError && <p className="text-xs text-destructive">{c.lastError}</p>}
+          {c.foundAddress && (
+            <p className="text-xs text-amber-700 dark:text-amber-300">
+              El gateway la ha encontrado en {c.foundAddress}. El negocio puede usar esa dirección
+              desde Accesos → Dispositivos.
+            </p>
+          )}
+          <CertChangedNotice tenantId={tenantId} gateway={g} controller={c} canEdit={canEdit} />
           {c.ordersPending + c.ordersFailed > 0 && (
             <p className="text-xs text-amber-700 dark:text-amber-300">
               {[

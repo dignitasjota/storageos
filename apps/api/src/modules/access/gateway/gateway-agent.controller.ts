@@ -28,6 +28,7 @@ import {
   GatewayOrdersQuerySchema,
   GatewayResultsSchema,
   GatewayStatusSchema,
+  GatewaySupportLogsSchema,
   type GatewayStatusResultDto,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
@@ -42,6 +43,7 @@ import { GatewayInventoryService } from './gateway-inventory.service';
 import { GatewayMaintenanceService } from './gateway-maintenance.service';
 import { GatewayOrdersService } from './gateway-orders.service';
 import { GatewayReleasesService } from './gateway-releases.service';
+import { GatewaySupportService } from './gateway-support.service';
 import {
   CurrentGateway,
   GatewayEnrolGuard,
@@ -58,6 +60,7 @@ class GatewayEventsDto extends createZodDto(GatewayEventsSchema) {}
 class GatewayInventoryDto extends createZodDto(GatewayInventorySchema) {}
 class GatewayAlertDto extends createZodDto(GatewayAlertSchema) {}
 class GatewayStatusDto extends createZodDto(GatewayStatusSchema) {}
+class GatewaySupportLogsDto extends createZodDto(GatewaySupportLogsSchema) {}
 class GatewayMaintenanceReadyDto extends createZodDto(GatewayMaintenanceReadySchema) {}
 class GatewayMaintenanceClosedDto extends createZodDto(GatewayMaintenanceClosedSchema) {}
 
@@ -76,6 +79,7 @@ export class GatewayAgentController {
     private readonly maintenance: GatewayMaintenanceService,
     private readonly inventory: GatewayInventoryService,
     private readonly alerts: GatewayAlertsService,
+    private readonly support: GatewaySupportService,
     private readonly admin: PrismaAdminService,
   ) {}
 
@@ -148,6 +152,17 @@ export class GatewayAgentController {
     @Body() input: GatewayAlertDto,
   ): Promise<{ ok: true }> {
     return this.alerts.alert(gw, input);
+  }
+
+  /** Los registros del agente que pidió una orden `support_logs`. */
+  @UseGuards(GatewayGuard)
+  @Post('support/logs')
+  @HttpCode(HttpStatus.OK)
+  supportLogs(
+    @CurrentGateway() gw: GatewayIdentity,
+    @Body() input: GatewaySupportLogsDto,
+  ): Promise<{ ok: true }> {
+    return this.support.storeLogs(gw, input);
   }
 
   /** Estado del equipo; contesta con la versión que le toca instalar, si hay. */

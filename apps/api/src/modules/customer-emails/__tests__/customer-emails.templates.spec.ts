@@ -110,6 +110,7 @@ describe('resolveCustomerEmailSettings', () => {
       reservation_held: true,
       reservation_expiring: true,
       booking_expired: true,
+      keypad_number_changed: true,
     });
     expect(resolveCustomerEmailSettings({ invoice_issued: false }).invoice_issued).toBe(false);
     expect(resolveCustomerEmailSettings(null).payment_received).toBe(true);

@@ -4,6 +4,7 @@ import { adminApiFetch } from './api';
 
 import type {
   AdminGatewayDto,
+  AdminGatewaySupportOrderDto,
   CreateControllerDoorInput,
   CreateControllerInput,
   CreateGatewayInput,
@@ -13,6 +14,7 @@ import type {
   MaintenanceSshKeyDto,
   GatewayReleaseChannel,
   GatewayReleaseDto,
+  SupportOrderInput,
   UpdateControllerDoorInput,
   UpdateControllerInput,
   UpdateGatewayInput,
@@ -154,4 +156,44 @@ export function useSetMaintenanceSshKey() {
       }),
     onSuccess: (data) => qc.setQueryData(sshKeyKey, data),
   });
+}
+
+/** Órdenes de soporte del gateway (reiniciar, registros, pruebas); se refrescan mientras haya alguna viva. */
+export function useGatewaySupportOrders(tenantId: string, gatewayId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [...key(tenantId), gatewayId, 'support'] as const,
+    enabled,
+    queryFn: () =>
+      adminApiFetch<AdminGatewaySupportOrderDto[]>(
+        `/admin/tenants/${tenantId}/gateways/${gatewayId}/support-orders`,
+      ),
+    refetchInterval: (query) =>
+      query.state.data?.some((o) => o.status === 'pending' || o.status === 'delivered')
+        ? 2_000
+        : 15_000,
+  });
+}
+
+/** Pedir una orden de soporte o aceptar un certificado nuevo. */
+export function useGatewaySupportActions(tenantId: string, gatewayId: string) {
+  const qc = useQueryClient();
+  const base = `/admin/tenants/${tenantId}/gateways/${gatewayId}`;
+  const refresh = () => qc.invalidateQueries({ queryKey: key(tenantId) });
+  const request = useMutation({
+    mutationFn: (input: SupportOrderInput) =>
+      adminApiFetch<AdminGatewaySupportOrderDto>(`${base}/support`, {
+        method: 'POST',
+        json: input,
+      }),
+    onSettled: refresh,
+  });
+  const acceptCert = useMutation({
+    mutationFn: ({ controllerId, fingerprint }: { controllerId: string; fingerprint: string }) =>
+      adminApiFetch<AdminGatewaySupportOrderDto>(
+        `${base}/controllers/${controllerId}/accept-cert`,
+        { method: 'POST', json: { fingerprint } },
+      ),
+    onSettled: refresh,
+  });
+  return { request, acceptCert };
 }

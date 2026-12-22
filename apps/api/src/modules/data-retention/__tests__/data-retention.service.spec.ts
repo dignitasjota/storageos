@@ -37,6 +37,7 @@ function build() {
     impersonationLog: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
     superAdminAuditLog: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
     superAdminNotification: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    gatewaySupportLog: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     webChatConversation: {
       deleteMany: jest.fn().mockResolvedValue({ count: 2 }),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -88,6 +89,11 @@ describe('DataRetentionService', () => {
     const adminNotifCutoff = admin.superAdminNotification.deleteMany.mock.calls[0]![0].where
       .createdAt.lt as Date;
     expect(Math.abs(adminNotifCutoff.getTime() - (before - 180 * 86_400_000))).toBeLessThan(5000);
+
+    // Los registros del agente del gateway, a los 7 días.
+    const logsCutoff = admin.gatewaySupportLog.deleteMany.mock.calls[0]![0].where.createdAt
+      .lt as Date;
+    expect(Math.abs(logsCutoff.getTime() - (before - 7 * 86_400_000))).toBeLessThan(5000);
 
     // Los preavisos SEPA solo se borran pasado su propio plazo (430 días).
     const commsWhere = admin.communication.deleteMany.mock.calls[0]![0].where;

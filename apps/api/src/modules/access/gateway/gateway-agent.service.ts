@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { BadRequestException, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import {
+  GATEWAY_SUPPORT_ORDER_KINDS,
   type GatewayConfigDto,
   type GatewayEnrolInput,
   type GatewayEnrolResultDto,
@@ -26,6 +27,7 @@ import { GatewayInventoryService } from './gateway-inventory.service';
 import { GatewayOrdersService } from './gateway-orders.service';
 import { GatewayReleasesService } from './gateway-releases.service';
 import { GatewaySignalService } from './gateway-signal.service';
+import { GatewaySupportService } from './gateway-support.service';
 import {
   GATEWAY_DISK_LOW_MB,
   GATEWAY_DISK_OK_MB,
@@ -97,6 +99,7 @@ export class GatewayAgentService {
     private readonly notifications: NotificationsService,
     private readonly inventory: GatewayInventoryService,
     private readonly gatewayAlerts: GatewayAlertsService,
+    private readonly support: GatewaySupportService,
   ) {}
 
   /**
@@ -159,8 +162,8 @@ export class GatewayAgentService {
       });
       await tx.accessOrder.updateMany({
         where: {
-          controller: { gatewayId: found.id },
-          kind: { in: ['open', 'set_clock'] },
+          OR: [{ controller: { gatewayId: found.id } }, { gatewayId: found.id }],
+          kind: { in: ['open', 'set_clock', ...GATEWAY_SUPPORT_ORDER_KINDS] },
           status: 'delivered',
         },
         data: { status: 'unconfirmed', finishedAt: now },
@@ -704,6 +707,10 @@ export class GatewayAgentService {
             ...(c.clockOffsetSeconds !== undefined
               ? { clockOffsetSeconds: c.clockOffsetSeconds, clockCheckedAt: now }
               : {}),
+            // Lo que ve el gateway ahora: si deja de verse, se apaga.
+            foundAddress: c.online ? null : (c.foundAddress ?? null),
+            certChanged: !!c.certChanged,
+            certFingerprint: c.certChanged ? (c.certFingerprint ?? null) : null,
           },
         });
         if (known.count === 0) continue;
@@ -739,6 +746,15 @@ export class GatewayAgentService {
         link: `/admin/tenants/${gw.tenantId}?tab=gateways`,
       });
     }
+
+    await this.support.notifyDiscoveries(
+      gw,
+      input.controllers.map((c) => ({
+        id: c.id,
+        ...(c.online || !c.foundAddress ? {} : { foundAddress: c.foundAddress }),
+        ...(c.certChanged ? { certChanged: true } : {}),
+      })),
+    );
 
     await this.inventory.notifyClock(
       gw,

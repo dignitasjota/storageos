@@ -422,6 +422,9 @@ export class AdminGatewaysService {
         serial: c.serial,
         firmware: c.firmware,
         doorCount: c.doorCount,
+        foundAddress: c.foundAddress,
+        certChanged: c.certChanged,
+        certFingerprint: c.certChanged ? c.certFingerprint : null,
         doors: c.doors.map((d) => ({
           deviceId: d.id,
           door: d.controllerDoor ?? 0,

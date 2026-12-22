@@ -34,6 +34,7 @@ import { GatewayOrdersService } from './gateway/gateway-orders.service';
 import { GatewayReleasesController } from './gateway/gateway-releases.controller';
 import { GatewayReleasesService } from './gateway/gateway-releases.service';
 import { GatewaySignalService } from './gateway/gateway-signal.service';
+import { GatewaySupportService } from './gateway/gateway-support.service';
 import { GatewayWatchService } from './gateway/gateway-watch.service';
 import { KeypadNumbersService } from './gateway/keypad-numbers.service';
 import { GatewayLockProvider } from './providers/gateway-lock.provider';
@@ -79,6 +80,7 @@ import { StubLockProvider } from './providers/stub-lock.provider';
     GatewayAgentService,
     GatewayCodesService,
     GatewayInventoryService,
+    GatewaySupportService,
     GatewayAlertsService,
     KeypadNumbersService,
     GatewayReleasesService,
@@ -95,6 +97,7 @@ import { StubLockProvider } from './providers/stub-lock.provider';
     AccessVerifyService,
     GatewayCodesService,
     GatewaySignalService,
+    GatewaySupportService,
     KeypadNumbersService,
   ],
 })
