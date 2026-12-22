@@ -120,6 +120,13 @@ describe('Casos de éxito: cifras del centro, portada, funcionalidades y medici�
 
     // Un centro con un local, 4 trasteros y 2 inquilinos con contrato firmado.
     owner = await registerVerifiedUser(app, 'casosdos', { tenantName: 'Trasteros Ribera' });
+    // La primera factura no se emite sola al firmar: con el alta a partir del día 20
+    // el negocio la emite en el acto (primer pago con el mes siguiente) y las cifras
+    // de este caso dependerían del día en que corre la prueba.
+    await db.tenant.update({
+      where: { id: owner.tenantId },
+      data: { firstPaymentNextMonthFromDay: null },
+    });
     const auth = tenantAuth();
     const { unitIds } = await createFacilityWithUnits(app, owner.accessToken, {
       unitsCount: 4,
