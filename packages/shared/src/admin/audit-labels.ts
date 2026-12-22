@@ -88,6 +88,11 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
     'admin.gateway.created': { label: 'Gateway creado' },
     'admin.gateway.updated': { label: 'Gateway modificado' },
     'admin.gateway_release.published': { label: 'Versión del gateway publicada o retirada' },
+    'admin.gateway_release.rollout_changed': {
+      label: 'Porcentaje de despliegue de una versión del gateway',
+    },
+    'admin.gateway_release.paused': { label: 'Versión del gateway parada' },
+    'admin.gateway_release.resumed': { label: 'Versión del gateway reanudada' },
     'admin.gateway.code_renewed': { label: 'Código de gateway nuevo' },
     'admin.gateway.disconnected': { label: 'Gateway desconectado', tone: 'destructive' },
     'admin.gateway.support_order': { label: 'Orden de soporte a un gateway', tone: 'default' },

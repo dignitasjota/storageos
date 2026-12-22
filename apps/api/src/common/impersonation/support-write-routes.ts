@@ -58,6 +58,10 @@ export const SUPPORT_WRITE_ROUTES: Record<
     allow: ['resume', 'revoke', 'suspend', 'update'],
     access: ['create', 'createFacial', 'rotate'],
   },
+  GatewayCommissioningController: {
+    // Abre una puerta de verdad y da de alta un código de prueba.
+    access: ['complete', 'confirmEntry', 'runStep', 'start'],
+  },
   AccessDevicesController: {
     allow: ['close', 'ping', 'remove', 'update'],
     access: ['create', 'open', 'regenerateApiKey'],

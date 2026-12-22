@@ -408,6 +408,9 @@ export class AdminGatewaysService {
       updateChannel: g.updateChannel as GatewayUpdateChannel,
       lastUpdate: (g.lastUpdate as GatewayLastUpdateDto | null) ?? null,
       failedVersions: g.failedVersions,
+      // Sin gateway conectado no se sabe: el modo rescate solo se enseña si habla.
+      rescueActive: online && g.rescueActive,
+      commissionedAt: g.commissionedAt?.toISOString() ?? null,
       controllers: g.controllers.map((c) => ({
         id: c.id,
         vendor: c.vendor as ControllerVendor,

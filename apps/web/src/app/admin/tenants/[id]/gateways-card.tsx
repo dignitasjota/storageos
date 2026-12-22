@@ -284,6 +284,17 @@ function GatewayItem({
               )}
             </div>
           )}
+          {g.rescueActive && (
+            <p className="mt-1 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+              Modo rescate activo: el SSH local está reabierto. Llevaba horas sin hablar con
+              TrasterOS; se cierra solo cuando recupere la conexión.
+            </p>
+          )}
+          {g.commissionedAt && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              Puesto en marcha el {formatDateTime(g.commissionedAt)}.
+            </p>
+          )}
           {g.enrolledAt && (
             <GatewayMaintenanceLine tenantId={tenantId} gateway={g} canEdit={canEdit} />
           )}
