@@ -26,6 +26,8 @@ import { GatewayAgentController } from './gateway/gateway-agent.controller';
 import { GatewayAgentService } from './gateway/gateway-agent.service';
 import { GatewayAlertsService } from './gateway/gateway-alerts.service';
 import { GatewayCodesService } from './gateway/gateway-codes.service';
+import { GatewayCommissioningController } from './gateway/gateway-commissioning.controller';
+import { GatewayCommissioningService } from './gateway/gateway-commissioning.service';
 import { GatewayInventoryService } from './gateway/gateway-inventory.service';
 import { GatewayMaintenanceHub } from './gateway/gateway-maintenance-hub';
 import { GatewayMaintenanceInternalController } from './gateway/gateway-maintenance-internal.controller';
@@ -55,6 +57,7 @@ import { StubLockProvider } from './providers/stub-lock.provider';
     AccessToolsController,
     AccessRevocationsController,
     GatewayAgentController,
+    GatewayCommissioningController,
     GatewayReleasesController,
     GatewayMaintenanceInternalController,
   ],
@@ -78,6 +81,7 @@ import { StubLockProvider } from './providers/stub-lock.provider';
     GatewayOrdersService,
     GatewayAgentService,
     GatewayCodesService,
+    GatewayCommissioningService,
     GatewayInventoryService,
     GatewayAlertsService,
     KeypadNumbersService,
