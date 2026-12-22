@@ -215,6 +215,17 @@
       "fitShort": "Es nuestro trastero más grande; puede que necesites dos.",
       "seeResult": "Ver"
     },
+    "capacity": {
+      "xs": "Para cajas, maletas, documentos o la ropa de temporada.",
+      "s": "Para maletas, cajas de ropa, una bicicleta o archivo ligero.",
+      "sm": "Para lo de un trastero de casa: cajas, bicicletas, un colchón y algún mueble pequeño.",
+      "m1": "Para muchas cajas y algún mueble grande: una cama, una mesa o un sofá.",
+      "m2": "Para los muebles de una habitación y sus cajas.",
+      "m3": "Para los muebles de un salón o de dos habitaciones, con sus cajas.",
+      "l": "Para los muebles, los electrodomésticos y las cajas de un estudio.",
+      "xl": "Para un piso de 1 habitación completo, una reforma o el stock de un pequeño negocio.",
+      "xxl": "Para un piso de 2 o 3 habitaciones, maquinaria o el stock de una empresa."
+    },
     "languageSwitcher": {
       "label": "Idioma"
     },
@@ -762,11 +773,6 @@
       "unitsKicker": "Tarifas transparentes",
       "unitsTitle": "Elige el tamaño que necesitas",
       "unitsSubtitle": "Precios con IVA incluido y sin sorpresas.",
-      "ideal": {
-        "small": "Ideal para: cajas, maletas, bicicletas y enseres pequeños.",
-        "medium": "Ideal para: un piso de 1 o 2 habitaciones, electrodomésticos y cajas de mudanza.",
-        "large": "Ideal para: una vivienda completa, stock de empresa o maquinaria."
-      },
       "m2": "{m2} m²",
       "perMonth": "/mes",
       "vatIncl": "IVA incluido",
@@ -900,15 +906,6 @@
       "unitsTitle": "Encuentra tu tamaño ideal",
       "unitsSubtitle": "Precios mensuales con IVA incluido. Elige el formato que mejor se adapta a lo que vas a guardar.",
       "metres": "Metros",
-      "ideal": {
-        "xs": "Para cajas, maletas, documentos o la ropa de temporada.",
-        "s": "Ideal para maletas, cajas de ropa, una bicicleta o archivo ligero.",
-        "sm": "Cabe lo de un trastero de casa: cajas, bicicletas, un colchón y algún mueble pequeño.",
-        "m1": "Perfecto para los muebles y las cajas de un piso de 1 habitación.",
-        "m2": "Perfecto para un piso de 2 habitaciones, muebles, electrodomésticos y cajas.",
-        "l": "Para un piso de 3 habitaciones, una reforma o el stock de un pequeño negocio.",
-        "xl": "Apto para reformas, stock de negocio, maquinaria o la mudanza de una vivienda grande."
-      },
       "perMonth": "/mes",
       "vatIncl": "IVA incluido",
       "availableNow": "Disponible para contratar ya",
@@ -1050,7 +1047,7 @@
         "securityIntro": "Este centro en {city} cuenta con:",
         "capacityTitle": "Qué cabe en cada tamaño",
         "capacityIntro": "Orientativo, calculado con los metros cuadrados de cada trastero.",
-        "capacityLine": "{name} ({area} m²): para {preset}.",
+        "capacityLine": "{name} ({area} m²): {text}",
         "processTitle": "Cómo reservar en {tenantName}",
         "step1": "Eliges centro y tamaño",
         "step2": "Reservas online en unos minutos",

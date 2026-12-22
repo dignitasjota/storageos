@@ -159,15 +159,28 @@ export const STORAGE_PRESETS: StoragePreset[] = [
   { key: 'boxes', items: { caja_p: 10, caja_m: 10, caja_g: 5, maleta: 3 } },
 ];
 
+/** Tramos de «qué cabe» según los m², de menos a más. */
+export type StorageCapacity = 'xs' | 's' | 'sm' | 'm1' | 'm2' | 'm3' | 'l' | 'xl' | 'xxl';
+
+const presetM2 = (key: StoragePreset['key']): number =>
+  computeStorageM2(STORAGE_PRESETS.find((p) => p.key === key)?.items ?? {});
+
 /**
- * El atajo más grande que cabe en `areaM2` (con el margen de `computeStorageM2`),
- * o null si ninguno cabe. Para decir «qué cabe» en cada tamaño de la web.
+ * Qué cabe, orientativo, en un trastero de `areaM2`. Es la única tabla de
+ * tramos de la web: la usan las tarjetas de las plantillas y la guía de la
+ * página de ciudad. Los tramos de vivienda salen de los mismos atajos que la
+ * calculadora, así que nunca dicen algo distinto de lo que ella calcula. Null
+ * sin superficie.
  */
-export function largestPresetFitting(areaM2: number): StoragePreset | null {
-  let best: { preset: StoragePreset; m2: number } | null = null;
-  for (const preset of STORAGE_PRESETS) {
-    const m2 = computeStorageM2(preset.items);
-    if (m2 > 0 && m2 <= areaM2 && (!best || m2 > best.m2)) best = { preset, m2 };
-  }
-  return best?.preset ?? null;
+export function storageCapacity(areaM2: number | null | undefined): StorageCapacity | null {
+  if (areaM2 == null || !(areaM2 > 0)) return null;
+  if (areaM2 < 1.25) return 'xs';
+  if (areaM2 < 1.75) return 's';
+  if (areaM2 < 3) return 'sm';
+  if (areaM2 < 4.5) return 'm1';
+  if (areaM2 < 6) return 'm2';
+  if (areaM2 < presetM2('studio')) return 'm3';
+  if (areaM2 < presetM2('flat_1')) return 'l';
+  if (areaM2 < presetM2('flat_2_3')) return 'xl';
+  return 'xxl';
 }

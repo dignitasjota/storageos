@@ -1,6 +1,6 @@
 'use client';
 
-import { largestPresetFitting, toEmbedVideoUrl } from '@storageos/shared';
+import { storageCapacity, toEmbedVideoUrl } from '@storageos/shared';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
@@ -82,14 +82,15 @@ function CityGuide({
 }) {
   const t = useTranslations('publicWeb.city.guide');
   const tf = useTranslations('publicWeb.features');
-  const tp = useTranslations('publicWeb.calculator.presets');
+  const tCapacity = useTranslations('publicWeb.capacity');
   const tc = useTranslations('publicWeb.common');
   const safety = f.features.filter((k) => SECURITY_FEATURES.includes(k));
-  const fits = f.unitTypes.flatMap((u) => {
-    if (!u.areaM2) return [];
-    const preset = largestPresetFitting(u.areaM2);
-    return preset ? [{ id: u.id, name: u.name, area: u.areaM2, key: preset.key }] : [];
-  });
+  const fits = f.unitTypes
+    .flatMap((u) => {
+      const key = storageCapacity(u.areaM2);
+      return key && u.areaM2 ? [{ id: u.id, name: u.name, area: u.areaM2, key }] : [];
+    })
+    .sort((a, b) => a.area - b.area);
   const cta = (
     <Link
       href={reserveHref}
@@ -127,7 +128,7 @@ function CityGuide({
                   area: new Intl.NumberFormat(intlLocaleFor(locale), {
                     maximumFractionDigits: 1,
                   }).format(x.area),
-                  preset: tp(x.key),
+                  text: tCapacity(x.key),
                 })}
               </li>
             ))}

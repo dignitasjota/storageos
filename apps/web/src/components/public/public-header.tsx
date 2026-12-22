@@ -158,6 +158,7 @@ export function PublicHeader({
               links={SOLUTIONS_MENU}
               onNavigate={close}
               columns="sm:grid-cols-3"
+              more={{ href: '/soluciones', label: t('menu.allSolutions') }}
             />
           </DesktopPanel>
           <DesktopPanel visible={open === 'resources'}>
@@ -276,11 +277,14 @@ function LinkPanel({
   links,
   onNavigate,
   columns,
+  more,
 }: {
   title: string;
   links: SiteMenuLink[];
   onNavigate: () => void;
   columns: string;
+  /** Enlace final a la página que las reúne todas. */
+  more?: { href: string; label: string };
 }) {
   const t = useTranslations('publicHeader');
   return (
@@ -309,6 +313,15 @@ function LinkPanel({
           </li>
         ))}
       </ul>
+      {more && (
+        <Link
+          href={more.href}
+          onClick={onNavigate}
+          className="mt-3 inline-block text-sm font-medium text-primary hover:underline"
+        >
+          {more.label} →
+        </Link>
+      )}
     </div>
   );
 }

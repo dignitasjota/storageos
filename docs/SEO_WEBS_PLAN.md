@@ -671,12 +671,31 @@ Auditoría técnica de solo lectura de las dos webs. Código en #1120, #1121 y #
 **Descartado a propósito**: caché de las páginas (la cabecera de la petición las vuelve dinámicas; exigiría rehacer cómo se reparten las webs de negocios), `noindex` en las páginas legales (conviene que se indexen), versión inglesa de zonas y blog (el texto lo escribe el negocio en español).
 
 **Pendiente, de guardalobox.es (lo hace el dueño en el panel)**
+
 - Guardar las coordenadas del local y unificar precio «desde», horario y estado (hoy se dice «abierto» junto a «próxima apertura»).
 - Quitar la pregunta en inglés de la FAQ y corregir «1 a 10 m²» (el mayor es de 7 m²).
 - Reescribir con información propia las cuatro páginas «cerca de» o dejarlas sin indexar, y repartir las intenciones entre portada, ficha del local, precios y artículos.
 - Pedir en Search Console qué URL sale para «trasteros Mislata», «precio trasteros Mislata» y «trastero cerca de Valencia». El `www` ya redirige bien a `https://guardalobox.es` conservando la ruta.
 
 **Pendiente, de trasteros.pro**
+
 - Ampliar el blog (los dos artículos de fianzas por comunidad están publicados; falta el resto de la serie y la revisión jurídica de lo publicado), diferenciar los títulos de las tres páginas que se solapan y publicar el primer caso de éxito.
 - Rellenar las redes del pie para que salgan en `sameAs`, y crear la ficha de Google de la empresa.
 - Renovar la clave de SISTRIX para medir demanda y posiciones.
+
+## Auditorías del 2026-12-22 (trasteros.pro y guardalobox.es)
+
+Rastreo de las dos webs cruzado con los Excel maestros del 2026-11-25 (SISTRIX y Search Console; la clave de SISTRIX ya no funciona). La parte técnica está sana en las dos.
+
+**Hecho en código** (`docs/DEPLOYMENT.md §307`)
+
+- trasteros.pro: «alquiler de trasteros» y «centro de trasteros» en la portada (el grupo «alquiler» suma 890 impresiones en posición media 54) y dos preguntas nuevas; el título no se toca (D8). Cada página de funcionalidad y de solución, y `/precios`, enlazan a la portada con un ancla distinta. `/soluciones/operadores-self-storage` pasa a hablar de automatizar un centro y de multicentro, y `/soluciones` explica en qué se diferencia cada caso. El logo se sirve redimensionado.
+- Webs de negocios: enlace a la página del centro desde su tarjeta (Cabe y Trstrom), una sola tabla de «qué cabe» coherente con la calculadora (`storageCapacity`), ofertas ordenadas por superficie y sin «Trastero Taquilla», «desde X €» con el símbolo en el blog, descripción propia en la 404 y las páginas «cerca de» ya no declaran otra lista de zonas para el mismo local.
+
+**Aplazado**: variables (`{precio_desde}`, `{horario}`) en las preguntas frecuentes. Las mismas preguntas las leen el área de clientes, el chat de la web, WhatsApp y el asistente: hay que rellenarlas en todos a la vez o saldrían las llaves. La portada inglesa con canónica a la española, solo si Search Console confirma que compite.
+
+**Pendiente en los paneles (dueño)**
+
+- trasteros.pro: publicar la guía de Veri\*Factu (la de «cómo montar un negocio» la enlaza y da 404), subir un logo y una imagen para redes más ligeros, y dos artículos: cómo elegir programa (sin nombrar competidores, D7) y franquicia de trasteros.
+- guardalobox.es: estado del local («próxima apertura» junto a «abierto todos los días»), un solo horario, precios escritos a mano, coordenadas y fotos, títulos y descripciones, zona de Valencia (D11) y reescribir las zonas «cerca de».
+- Search Console: qué URL sale para «trasteros mislata», «precio trasteros mislata» y «trasteros valencia».

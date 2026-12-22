@@ -33,7 +33,14 @@ export async function generateMetadata(): Promise<Metadata> {
       const title = en
         ? `Page not found · ${landing.tenantName}`
         : `Página no encontrada · ${landing.tenantName}`;
-      return { title: { absolute: title }, robots: { index: false, follow: false } };
+      return {
+        title: { absolute: title },
+        // Sin la descripción ni las tarjetas de TrasterOS del layout raíz.
+        description: title,
+        openGraph: { title, siteName: landing.tenantName, type: 'website' },
+        twitter: { card: 'summary', title },
+        robots: { index: false, follow: false },
+      };
     }
     return { title: { absolute: 'Página no encontrada' }, robots: { index: false } };
   }

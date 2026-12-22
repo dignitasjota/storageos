@@ -335,7 +335,10 @@ export async function CityPageBody({
   const min = minPrice(page);
   const base = webBaseUrl(slug, data.customDomain);
   const pageUrl = `${base}/${areaPagePath(page.slug)}`;
-  const served = areaServedNames(page, page.content?.nearbyAreas ?? []);
+  // Una zona cercana no redefine a qué zonas da servicio el local: es el mismo
+  // negocio (`@id`) que en su página, y declararía otra lista distinta.
+  const served =
+    page.kind === 'nearby' ? [] : areaServedNames(page, page.content?.nearbyAreas ?? []);
   const faqLd = faqPageLd(faqs, `${pageUrl}#faq`);
   const jsonLd = {
     '@context': 'https://schema.org',

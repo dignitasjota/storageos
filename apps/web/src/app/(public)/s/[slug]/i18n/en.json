@@ -215,6 +215,17 @@
       "fitShort": "This is our largest unit; you may need two.",
       "seeResult": "View"
     },
+    "capacity": {
+      "xs": "For boxes, suitcases, documents or seasonal clothes.",
+      "s": "For suitcases, clothes boxes, a bike or light archives.",
+      "sm": "For what you keep in a home storeroom: boxes, bikes, a mattress and some small furniture.",
+      "m1": "For plenty of boxes and a large piece of furniture: a bed, a table or a sofa.",
+      "m2": "For the furniture of one room and its boxes.",
+      "m3": "For the furniture of a living room or two bedrooms, plus boxes.",
+      "l": "For the furniture, appliances and boxes of a studio flat.",
+      "xl": "For a full 1-bedroom flat, a renovation or a small business's stock.",
+      "xxl": "For a 2 or 3-bedroom flat, machinery or a company's stock."
+    },
     "languageSwitcher": {
       "label": "Language"
     },
@@ -762,11 +773,6 @@
       "unitsKicker": "Transparent pricing",
       "unitsTitle": "Choose the size you need",
       "unitsSubtitle": "Prices include VAT. No surprises.",
-      "ideal": {
-        "small": "Ideal for: boxes, suitcases, bikes and small items.",
-        "medium": "Ideal for: a 1–2 bedroom flat, appliances and moving boxes.",
-        "large": "Ideal for: a whole home, business stock or machinery."
-      },
       "m2": "{m2} m²",
       "perMonth": "/month",
       "vatIncl": "VAT included",
@@ -900,15 +906,6 @@
       "unitsTitle": "Find your ideal size",
       "unitsSubtitle": "Monthly prices including VAT. Choose the format that best fits what you want to store.",
       "metres": "Metres",
-      "ideal": {
-        "xs": "For boxes, suitcases, documents or seasonal clothes.",
-        "s": "Ideal for suitcases, clothes boxes, a bike or light archives.",
-        "sm": "Fits a home storeroom: boxes, bikes, a mattress and some small furniture.",
-        "m1": "Perfect for the furniture and boxes of a 1-bedroom flat.",
-        "m2": "Perfect for a 2-bedroom flat, furniture, appliances and boxes.",
-        "l": "For a 3-bedroom flat, a renovation or a small business's stock.",
-        "xl": "Suits renovations, business stock, machinery or moving a large home."
-      },
       "perMonth": "/month",
       "vatIncl": "VAT included",
       "availableNow": "Available to rent now",
@@ -1050,7 +1047,7 @@
         "securityIntro": "This location in {city} has:",
         "capacityTitle": "What fits in each size",
         "capacityIntro": "Approximate, based on the square metres of each unit.",
-        "capacityLine": "{name} ({area} m²): fits {preset}.",
+        "capacityLine": "{name} ({area} m²): {text}",
         "processTitle": "How to book with {tenantName}",
         "step1": "Choose the location and size",
         "step2": "Book online in a few minutes",

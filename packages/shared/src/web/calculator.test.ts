@@ -4,8 +4,8 @@ import {
   STORAGE_ITEMS,
   STORAGE_PRESETS,
   computeStorageM2,
-  largestPresetFitting,
   recommendStorageUnit,
+  storageCapacity,
 } from './calculator';
 
 import type { RecommendableUnit } from './calculator';
@@ -83,20 +83,29 @@ describe('STORAGE_PRESETS', () => {
   });
 });
 
-describe('largestPresetFitting', () => {
-  it('no da ninguno si el trastero es más pequeño que el atajo más chico', () => {
-    expect(largestPresetFitting(0.5)).toBeNull();
+describe('storageCapacity', () => {
+  const m2 = (key: string) => computeStorageM2(STORAGE_PRESETS.find((p) => p.key === key)!.items);
+
+  it('sin superficie no dice nada', () => {
+    expect(storageCapacity(null)).toBeNull();
+    expect(storageCapacity(0)).toBeNull();
   });
 
-  it('el atajo que elige cabe en el trastero y es el más grande que cabe', () => {
-    const area = 40;
-    const preset = largestPresetFitting(area);
-    expect(preset).not.toBeNull();
-    const m2 = computeStorageM2(preset!.items);
-    expect(m2).toBeLessThanOrEqual(area);
-    for (const other of STORAGE_PRESETS) {
-      const otherM2 = computeStorageM2(other.items);
-      if (otherM2 <= area) expect(otherM2).toBeLessThanOrEqual(m2);
-    }
+  it('los tamaños habituales no repiten el mismo tramo', () => {
+    expect([1, 1.5, 2.1, 3.2, 5, 7].map(storageCapacity)).toEqual([
+      'xs',
+      's',
+      'sm',
+      'm1',
+      'm2',
+      'm3',
+    ]);
+  });
+
+  it('los tramos de vivienda coinciden con la calculadora', () => {
+    expect(storageCapacity(m2('studio') - 0.1)).toBe('m3');
+    expect(storageCapacity(m2('studio'))).toBe('l');
+    expect(storageCapacity(m2('flat_1'))).toBe('xl');
+    expect(storageCapacity(m2('flat_2_3'))).toBe('xxl');
   });
 });

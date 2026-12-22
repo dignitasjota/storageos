@@ -77,11 +77,11 @@ export const LOCALS_LIMIT_TOKEN = '{limiteLocales}';
  */
 export const PLATFORM_PAGES_UPDATED_ON = {
   /** Portada (textos de `messages/es.json` → `landing`). */
-  home: '2026-12-02',
+  home: '2026-12-22',
   /** `/precios`. */
-  prices: '2026-12-02',
+  prices: '2026-12-22',
   /** `/funcionalidades` y `/soluciones` (sin contar sus páginas). */
-  indexes: '2026-12-02',
+  indexes: '2026-12-22',
   /** `/calculadora-rentabilidad-trasteros`. */
   calculator: '2026-12-02',
   /** `/blog` (sin contar las entradas). */
@@ -91,7 +91,7 @@ export const PLATFORM_PAGES_UPDATED_ON = {
 export const FEATURE_PAGES: MarketingPage[] = [
   {
     slug: 'facturacion-veri-factu',
-    updatedOn: '2026-12-02',
+    updatedOn: '2026-12-22',
     kind: 'feature',
     navTitle: 'Facturación Veri*Factu',
     summary: 'Facturas mensuales automáticas, conformes a Veri*Factu y listas para tu asesoría.',
@@ -99,7 +99,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
     metaDescription:
       'Programa de facturación para trasteros conforme a Veri*Factu: facturas recurrentes, QR, envío a la AEAT, rectificativas, libro de IVA y modelos 303 y 347.',
     h1: 'Facturación Veri*Factu para negocios de trasteros',
-    lead: 'Las facturas de cada trastero se emiten solas cada mes, con su registro encadenado, su código QR y el envío a la Agencia Tributaria. Tú solo revisas lo que necesita atención.',
+    lead: 'Las facturas de cada trastero se emiten solas cada mes, con su registro encadenado, su código QR y el envío a la Agencia Tributaria. Tú solo revisas lo que necesita atención. Es parte de TrasterOS, el [programa de gestión de alquiler de trasteros](/).',
     highlights: [
       'Registro de cada factura con huella encadenada y QR',
       'Envío a la AEAT con el certificado de tu empresa',
@@ -161,7 +161,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
   },
   {
     slug: 'cobros-sepa-tarjeta-bizum',
-    updatedOn: '2026-12-02',
+    updatedOn: '2026-12-22',
     kind: 'feature',
     navTitle: 'Cobros: SEPA, tarjeta y Bizum',
     summary: 'Cobra las cuotas solas por domiciliación, tarjeta guardada o Bizum.',
@@ -169,7 +169,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
     metaDescription:
       'Cobra las cuotas de tus trasteros de forma automática: tarjeta guardada, Bizum, reintentos de cobro y domiciliación SEPA (en Pro y Administrador o como extra).',
     h1: 'Cobros automáticos para tus trasteros: domiciliación SEPA, tarjeta y Bizum',
-    lead: 'El recibo que sale solo es el que no se olvida. Elige cómo cobrar a cada inquilino y deja que el sistema cobre, reintente y te avise solo cuando algo falla.',
+    lead: 'El recibo que sale solo es el que no se olvida. Elige cómo cobrar a cada inquilino y deja que el sistema cobre, reintente y te avise solo cuando algo falla. Todo dentro del mismo [software de gestión de trasteros](/).',
     highlights: [
       'Remesas SEPA para tu banco o domiciliación con GoCardless*',
       'Tarjeta guardada con tu TPV Redsys o tu cuenta de Stripe',
@@ -230,7 +230,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
   },
   {
     slug: 'control-de-accesos',
-    updatedOn: '2026-12-01',
+    updatedOn: '2026-12-22',
     kind: 'feature',
     navTitle: 'Control de accesos',
     summary: 'PIN, tarjeta, QR o móvil, con horarios y corte automático por impago.',
@@ -238,7 +238,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
     metaDescription:
       'Control de accesos para trasteros: PIN, tarjeta, QR y apertura desde el móvil, horarios por local, pases nocturnos y corte automático por impago.',
     h1: 'Control de accesos para centros de trasteros',
-    lead: 'Tus inquilinos entran cuando quieren y tú sabes quién ha entrado. El acceso se da al pagar, se corta si dejan de pagar y se quita al terminar el contrato, sin ir al local.',
+    lead: 'Tus inquilinos entran cuando quieren y tú sabes quién ha entrado. El acceso se da al pagar, se corta si dejan de pagar y se quita al terminar el contrato, sin ir al local. Va integrado en el [software para centros de trasteros](/) de TrasterOS.',
     highlights: [
       'PIN, tarjeta RFID, QR y apertura desde el móvil',
       'Horario por local, acceso 24 horas y pases nocturnos de pago',
@@ -297,7 +297,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
   },
   {
     slug: 'reserva-online',
-    updatedOn: '2026-12-01',
+    updatedOn: '2026-12-22',
     kind: 'feature',
     navTitle: 'Reserva y contratación online',
     summary: 'El cliente elige su trastero, firma y paga online, sin que intervengas.',
@@ -305,7 +305,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
     metaDescription:
       'Página de reserva online para tu negocio de trasteros: disponibilidad real, precio con IVA, firma del contrato y pago de la primera cuota y la fianza.',
     h1: 'Reserva y contratación online de trasteros',
-    lead: 'Mucha gente busca trastero por la noche o el fin de semana. Con la reserva online elige el local y el tamaño, firma el contrato desde el móvil, paga y recibe su acceso, aunque estés cerrado.',
+    lead: 'Mucha gente busca trastero por la noche o el fin de semana. Con la reserva online elige el local y el tamaño, firma el contrato desde el móvil, paga y recibe su acceso, aunque estés cerrado. Es una parte del [software de alquiler de trasteros](/) de TrasterOS.',
     highlights: [
       'Disponibilidad y precio con IVA de cada tamaño, en tiempo real',
       'Firma del contrato y pago de la primera cuota y la fianza',
@@ -351,7 +351,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
   },
   {
     slug: 'contratos-firma-electronica',
-    updatedOn: '2026-12-01',
+    updatedOn: '2026-12-22',
     kind: 'feature',
     navTitle: 'Contratos y firma electrónica',
     summary: 'Contratos con tus condiciones, firmados por enlace o en el local.',
@@ -359,7 +359,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
     metaDescription:
       'Contratos de alquiler de trasteros con firma electrónica por enlace o en el local, con huella del documento, condiciones propias, fianza, renovaciones y bajas.',
     h1: 'Contratos de alquiler de trasteros con firma electrónica',
-    lead: 'Prepara el contrato con tus condiciones y envíalo para firmar desde el móvil o fírmalo en el local en una tablet. Queda guardado con su huella, la fecha y la IP de quien firma.',
+    lead: 'Prepara el contrato con tus condiciones y envíalo para firmar desde el móvil o fírmalo en el local en una tablet. Queda guardado con su huella, la fecha y la IP de quien firma. Forma parte del [programa de gestión de trasteros](/) de TrasterOS.',
     highlights: [
       'Firma por enlace o en el local, dibujada o escrita',
       'Huella del documento, fecha, IP y navegador de quien firma',
@@ -407,7 +407,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
   },
   {
     slug: 'gestion-de-impagos',
-    updatedOn: '2026-12-01',
+    updatedOn: '2026-12-22',
     kind: 'feature',
     navTitle: 'Gestión de impagos',
     summary: 'Avisos, reintentos, corte de acceso y expedientes, con un calendario claro.',
@@ -415,7 +415,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
     metaDescription:
       'Reduce los impagos de tus trasteros: recordatorios automáticos, reintentos de cobro, recargo por mora, corte de acceso, planes de pago y expedientes de impago.',
     h1: 'Gestión de impagos para negocios de trasteros',
-    lead: 'Cada deuda sigue el mismo camino, sin depender de que alguien se acuerde: avisos al inquilino, reintentos, corte del acceso si lo has pactado y, si no paga, el expediente con sus pasos y plazos.',
+    lead: 'Cada deuda sigue el mismo camino, sin depender de que alguien se acuerde: avisos al inquilino, reintentos, corte del acceso si lo has pactado y, si no paga, el expediente con sus pasos y plazos. Lo hace el mismo [software para trasteros](/) que emite y cobra las facturas.',
     highlights: [
       'Calendario de reclamación configurable',
       'Corte automático del acceso y reactivación al pagar',
@@ -462,7 +462,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
   },
   {
     slug: 'web-y-seo-local',
-    updatedOn: '2026-12-02',
+    updatedOn: '2026-12-22',
     kind: 'feature',
     navTitle: 'Web y SEO local',
     summary: 'Una web para tu negocio con una página optimizada por local y ciudad.',
@@ -470,7 +470,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
     metaDescription:
       'Web para tu negocio de trasteros con página por local y por ciudad, precios y disponibilidad reales, reserva online, datos estructurados y dominio propio.',
     h1: 'Web para tu negocio de trasteros, con SEO local',
-    lead: 'Que te encuentren cuando alguien busca «trasteros en» tu ciudad. Tu web muestra tus locales, tamaños y precios reales, y cada local tiene su propia página preparada para Google.',
+    lead: 'Que te encuentren cuando alguien busca «trasteros en» tu ciudad. Tu web muestra tus locales, tamaños y precios reales, y cada local tiene su propia página preparada para Google. Se gestiona desde el [programa para gestionar trasteros](/) de TrasterOS.',
     highlights: [
       'Página por local y por ciudad, con datos estructurados',
       'Precios y disponibilidad reales, con reserva online',
@@ -526,7 +526,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
   },
   {
     slug: 'portal-del-inquilino',
-    updatedOn: '2026-12-01',
+    updatedOn: '2026-12-22',
     kind: 'feature',
     navTitle: 'Área de clientes (app)',
     summary: 'Tus inquilinos pagan, abren la puerta y hacen gestiones desde el móvil.',
@@ -534,7 +534,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
     metaDescription:
       'Área de clientes para los inquilinos de tus trasteros: facturas y pagos, código de acceso, apertura de puerta, incidencias y bajas desde el móvil.',
     h1: 'Área de clientes y app para los inquilinos de tus trasteros',
-    lead: 'Menos llamadas y correos: tus inquilinos ven sus facturas y pagan, tienen su código de acceso, abren la puerta y hacen sus gestiones desde el móvil, con tu marca.',
+    lead: 'Menos llamadas y correos: tus inquilinos ven sus facturas y pagan, tienen su código de acceso, abren la puerta y hacen sus gestiones desde el móvil, con tu marca. Es parte del [software de gestión de alquiler de trasteros](/) de TrasterOS.',
     highlights: [
       'Facturas, pagos y forma de pago',
       'Código de acceso, QR y apertura de puerta',
@@ -576,7 +576,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
   },
   {
     slug: 'plano-de-trasteros',
-    updatedOn: '2026-12-02',
+    updatedOn: '2026-12-22',
     kind: 'feature',
     navTitle: 'Plano y ocupación',
     summary: 'Tus locales en un plano interactivo con el estado y el precio de cada trastero.',
@@ -584,7 +584,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
     metaDescription:
       'Dibuja el plano de tu local y ve el estado, el precio y el inquilino de cada trastero. Ocupación, ingresos y precios sugeridos con datos del mercado.',
     h1: 'Plano de trasteros y control de la ocupación',
-    lead: 'Ve tu local como es: cada trastero en su sitio, con su estado, su precio y quién lo tiene. Y decide los precios con datos de tu ocupación y del mercado.',
+    lead: 'Ve tu local como es: cada trastero en su sitio, con su estado, su precio y quién lo tiene. Y decide los precios con datos de tu ocupación y del mercado. Con el mismo [software de gestión de trasteros](/) que lleva contratos y cobros.',
     highlights: [
       'Editor visual del plano por planta',
       'Estado, precio e inquilino de cada trastero',
@@ -625,15 +625,15 @@ export const FEATURE_PAGES: MarketingPage[] = [
 export const SOLUTION_PAGES: MarketingPage[] = [
   {
     slug: 'operadores-self-storage',
-    updatedOn: '2026-12-01',
+    updatedOn: '2026-12-22',
     kind: 'solution',
     navTitle: 'Operadores de self-storage',
     summary: 'Uno o varios locales propios, con cobros y accesos automáticos.',
-    metaTitle: 'Software para operadores de self-storage | TrasterOS',
+    metaTitle: 'Software para automatizar centros de trasteros | TrasterOS',
     metaDescription:
-      'Programa para operadores de self-storage con uno o varios locales: plano, reserva online, contratos, cobros automáticos, Veri*Factu y control de accesos.',
-    h1: 'Software para operadores de self-storage',
-    lead: 'Tanto si abres tu primer local como si tienes varios, TrasterOS se encarga del día a día: [la reserva](/funcionalidades/reserva-online), [el contrato](/funcionalidades/contratos-firma-electronica), [el cobro](/funcionalidades/cobros-sepa-tarjeta-bizum), [el acceso](/funcionalidades/control-de-accesos) y [la factura](/funcionalidades/facturacion-veri-factu), para que tú te dediques a llenar los trasteros.',
+      'Programa para centros de trasteros que funcionan sin personal: reserva online, contrato, cobro, acceso y factura automáticos, con uno o varios locales.',
+    h1: 'Software para automatizar tu centro de trasteros, con uno o varios locales',
+    lead: 'Tanto si abres tu primer local como si tienes varios, TrasterOS se encarga del día a día: [la reserva](/funcionalidades/reserva-online), [el contrato](/funcionalidades/contratos-firma-electronica), [el cobro](/funcionalidades/cobros-sepa-tarjeta-bizum), [el acceso](/funcionalidades/control-de-accesos) y [la factura](/funcionalidades/facturacion-veri-factu), para que tú te dediques a llenar los trasteros. Un [software de self-storage](/) hecho para el día a día de un centro.',
     highlights: [
       'Funciona sin personal en el local',
       'Uno o varios locales en la misma cuenta',
@@ -642,11 +642,11 @@ export const SOLUTION_PAGES: MarketingPage[] = [
     ],
     sections: [
       {
-        title: 'Un centro que funciona solo',
+        title: 'Un centro de trasteros que funciona sin personal',
         text: 'El cliente reserva y paga online, firma el contrato y recibe su código de acceso. Cada mes se emite su factura y se cobra sola. Tú recibes un aviso cuando algo necesita tu atención: un cobro que falla, una incidencia, una baja.',
       },
       {
-        title: 'Varios locales, un solo panel',
+        title: 'Varios centros, un solo panel (multicentro)',
         text: 'Cada local con [su plano](/funcionalidades/plano-de-trasteros), sus precios, su horario y su equipo. Compara la ocupación y los ingresos de cada uno, y da a cada empleado acceso solo a los locales que lleva.',
       },
       {
@@ -675,7 +675,7 @@ export const SOLUTION_PAGES: MarketingPage[] = [
   },
   {
     slug: 'administradores-de-trasteros',
-    updatedOn: '2026-12-02',
+    updatedOn: '2026-12-22',
     kind: 'solution',
     navTitle: 'Administradores de cartera',
     summary: 'Locales de varios propietarios, con su facturación y su liquidación.',
@@ -683,7 +683,7 @@ export const SOLUTION_PAGES: MarketingPage[] = [
     metaDescription:
       'Gestiona trasteros de varios propietarios: facturas a nombre de cada uno con Veri*Factu, liquidaciones mensuales con honorarios y fiscalidad por emisor.',
     h1: 'Software para administradores de trasteros de varios propietarios',
-    lead: 'Si gestionas locales que no son tuyos, cada propietario necesita sus facturas, su IVA y su liquidación. TrasterOS lo separa por propietario sin que tengas que llevar varias cuentas.',
+    lead: 'Si gestionas locales que no son tuyos, cada propietario necesita sus facturas, su IVA y su liquidación. TrasterOS lo separa por propietario sin que tengas que llevar varias cuentas. Todo con el mismo [programa de gestión de trasteros](/).',
     highlights: [
       'Facturas emitidas a nombre de cada propietario',
       'Serie y Veri*Factu propios de cada emisor',
@@ -722,7 +722,7 @@ export const SOLUTION_PAGES: MarketingPage[] = [
   },
   {
     slug: 'trasteros-y-viviendas',
-    updatedOn: '2026-12-01',
+    updatedOn: '2026-12-22',
     kind: 'solution',
     navTitle: 'Trasteros y viviendas',
     summary: 'Alquila viviendas junto a tus trasteros, con su contrato y su fianza.',
@@ -730,7 +730,7 @@ export const SOLUTION_PAGES: MarketingPage[] = [
     metaDescription:
       'Gestiona viviendas en alquiler junto a tus trasteros: contrato de vivienda, IVA exento, depósito de la fianza, subida anual de la renta y retención de IRPF.',
     h1: 'Gestión de alquiler de trasteros y viviendas en un solo programa',
-    lead: 'Si además de trasteros alquilas viviendas, no necesitas otro programa. Cada vivienda lleva su contrato, su IVA y sus obligaciones, con los mismos cobros y la misma área de clientes.',
+    lead: 'Si además de trasteros alquilas viviendas, no necesitas otro programa. Cada vivienda lleva su contrato, su IVA y sus obligaciones, con los mismos cobros y la misma área de clientes. Es el mismo [programa de gestión de alquileres de trasteros](/) con un extra para viviendas.',
     highlights: [
       'Contrato de vivienda con su plantilla',
       'Facturas exentas de IVA bien declaradas',
