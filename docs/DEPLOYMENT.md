@@ -5676,6 +5676,70 @@ Solo web (y `@storageos/shared`), sin migración ni variables nuevas. Los númer
 - El logo de la web se sirve ya redimensionado, pero la imagen para redes se sirve tal cual: conviene subir un JPG de 1200×630 de menos de 300 KB.
 - En las webs de los negocios cambian los textos de «qué cabe» de las plantillas Cabe y Trstrom y de la página de ciudad.
 
+## §308. Una migración fallida detiene el despliegue (2026-12-23)
+
+El servicio `migrate` salía con éxito aunque `prisma migrate deploy` fallara. Ahora sale con error y el API y el worker nuevos no arrancan: Portainer marcará el despliegue como fallido.
+
+Si pasa, mira el registro del contenedor `migrate`, corrige la causa y vuelve a desplegar. Mientras tanto se puede volver a la versión anterior con `IMAGE_TAG=sha-<commit>`.
+
+Sin migración ni variables nuevas. El compose cambia, así que Portainer debe leer el repositorio de nuevo («Pull and redeploy»).
+
+## §309. Webhooks de Stripe: sin secreto real, apagados (2026-12-23)
+
+`/webhooks/stripe` y `/webhooks/stripe-connect` responden 404 si `STRIPE_WEBHOOK_SECRET` o `STRIPE_CONNECT_WEBHOOK_SECRET` faltan o son un valor de ejemplo. Si se usa Stripe, cada variable tiene que llevar el secreto de firma de su endpoint (Stripe → Developers → Webhooks); si no, sus avisos se rechazan y Stripe los reintenta durante unos días.
+
+Sin migración. El compose cambia.
+
+## §310. `PORTAL_JWT_SECRET` y `SENTRY_DSN` llegan a los contenedores (2026-12-23)
+
+El compose no las nombraba, así que definirlas en Portainer no hacía nada.
+
+- `PORTAL_JWT_SECRET` (mínimo 32 caracteres): secreto propio de las sesiones del área de clientes. Al definirlo se cierran las abiertas.
+- `SENTRY_DSN`: activa Sentry en API y worker.
+
+Las dos son opcionales. Sin migración.
+
+## §311. Redis no arranca: cómo repararlo (2026-12-23)
+
+Si Redis no está sano, el API, el worker y la web no arrancan. Síntoma al desplegar: `container storageos-redis-1 is unhealthy`, y en su registro `Bad file format reading the append only file`.
+
+En el servidor, por SSH:
+
+```sh
+# 1. Para Redis
+docker stop storageos-redis-1
+
+# 2. Copia de seguridad antes de tocar nada
+docker run --rm -v storageos_redis-data:/data -v "$PWD":/backup redis:7.4.12-alpine \
+  tar czf /backup/redis-aof-$(date +%F-%H%M).tar.gz -C /data appendonlydir
+
+# 3. Ver qué está dañado
+docker run --rm -v storageos_redis-data:/data redis:7.4.12-alpine \
+  redis-check-aof /data/appendonlydir/appendonly.aof.manifest
+
+# 4. Reparar (pide confirmación: y). Descarta lo posterior al punto dañado
+docker run --rm -it -v storageos_redis-data:/data redis:7.4.12-alpine \
+  redis-check-aof --fix /data/appendonlydir/appendonly.aof.manifest
+
+# 5. Arrancar
+docker start storageos-redis-1
+```
+
+Después, «Update the stack» en Portainer.
+
+Solo si la reparación no funciona se puede vaciar el volumen. Se pierden las tareas en cola, los enlaces de acceso pendientes del área de clientes, los bloqueos por intentos fallidos, las sesiones cerradas del área de clientes (vuelven a valer hasta caducar) y las vinculaciones de Telegram a medias.
+
+Para descartar la causa: `df -h /` (disco lleno) y `dmesg -T | grep -i oom` (falta de memoria).
+
+### Ajuste del servidor (una sola vez)
+
+```sh
+echo 'vm.overcommit_memory = 1' | sudo tee /etc/sysctl.d/99-redis.conf
+sudo sysctl --system
+```
+
+El compose fija la versión de Redis, le da 30 s para parar y le pone un tope de 1 GB.
+
 ## §312. Estado en directo de las puertas (2026-12-23)
 
 En **Accesos → Puerta**, marca «Tiene contacto magnético» en cada puerta que lo tenga cableado. El panel muestra abierta, cerrada o forzada, con unos 10 segundos de retraso. Sin contacto no lo marques.
