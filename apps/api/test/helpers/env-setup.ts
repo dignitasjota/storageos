@@ -89,3 +89,7 @@ process.env.GATEWAY_RELEASE_PUBLIC_KEY = RELEASE_PUBLIC_KEY;
 process.env.GATEWAY_MAINTENANCE_ENDPOINT = 'vpn.test:51820';
 process.env.INTERNAL_API_TOKEN =
   process.env.INTERNAL_API_TOKEN || 'e2e-internal-token-0123456789abcdef0123';
+
+// Sin un secreto que no sea de ejemplo, los webhooks de Stripe responden 404.
+process.env.STRIPE_WEBHOOK_SECRET = 'whsec_e2e_plataforma';
+process.env.STRIPE_CONNECT_WEBHOOK_SECRET = 'whsec_e2e_connect';

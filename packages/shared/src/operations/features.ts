@@ -175,7 +175,14 @@ export interface DoorViewPersonDto {
 
 export interface DoorViewDto {
   facility: { id: string; name: string; timezone: string };
-  devices: { id: string; name: string; lastSeenAt: string | null }[];
+  devices: {
+    id: string;
+    name: string;
+    lastSeenAt: string | null;
+    gatewayDoor: boolean;
+    doorContact: boolean;
+    doorState: 'open' | 'closed' | 'forced' | null;
+  }[];
   moveIns: DoorViewPersonDto[];
   moveOuts: DoorViewPersonDto[];
   recent: {

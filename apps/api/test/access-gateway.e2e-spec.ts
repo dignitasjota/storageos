@@ -131,7 +131,7 @@ describe('Gateway de accesos (e2e)', () => {
           id: s.controllerId,
           address: 'https://192.168.1.50',
           password: 'Secreta123',
-          doors: [{ door: 1, name: 'Puerta 1' }],
+          doors: [{ door: 1, name: 'Puerta 1', contact: false }],
           eventCursor: '',
         },
       ],
@@ -451,6 +451,45 @@ describe('Gateway de accesos (e2e)', () => {
     await gateway.report(removes, 'applied');
     await http().delete(url).set(superadmin).expect(200);
     expect((await s.detail()).controllers).toEqual([]);
+  });
+
+  it('estado en directo: solo de las puertas con contacto', async () => {
+    const s = await setup('gw-puerta-estado');
+    const { gateway } = s;
+    const device = () =>
+      http().get(`/access/door?facilityId=${s.facilityId}`).set(s.auth).expect(200);
+    const report = (doorStates: object[]) =>
+      gateway
+        .post('status', {
+          version: '1.1.0',
+          health: {},
+          controllers: [{ id: s.controllerId, online: true, doorStates }],
+        })
+        .expect(200);
+
+    // Sin contacto no se guarda ni se muestra, aunque el gateway lo mande.
+    await report([{ door: 1, state: 'closed' }]);
+    expect((await device()).body.devices[0]).toMatchObject({
+      gatewayDoor: true,
+      doorContact: false,
+      doorState: null,
+    });
+
+    const before = (await gateway.get('orders?wait=0')).body.configVersion as string;
+    await http()
+      .patch(`/access/devices/${s.deviceId}`)
+      .set(s.auth)
+      .send({ doorContact: true })
+      .expect(200);
+    const config = (await gateway.get('config')).body as GatewayConfigDto;
+    expect(config.version).not.toBe(before);
+    expect(config.controllers[0]!.doors).toEqual([{ door: 1, name: 'Puerta 1', contact: true }]);
+
+    await report([{ door: 1, state: 'open' }]);
+    expect((await device()).body.devices[0]).toMatchObject({ doorState: 'open' });
+    // Si deja de venir, no se sabe: no se queda el último.
+    await report([]);
+    expect((await device()).body.devices[0]).toMatchObject({ doorState: null });
   });
 
   it('el negocio ve en qué puertas está cada código, y el inquilino si ya vale', async () => {
