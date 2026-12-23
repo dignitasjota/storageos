@@ -461,7 +461,16 @@ export class RedsysService {
           // `charging` = cobro con tarjeta guardada cuya respuesta se perdió;
           // `expired` = esa orden se dio por no cobrada y luego llega el aviso;
           // `replaced` = orden sustituida por otra con el importe actualizado.
-          where: { order, status: { in: ['pending', 'charging', 'expired', 'replaced'] } },
+          where: {
+            order,
+            // Un aprobado sobre una orden denegada también vale: el titular puede
+            // reintentar en la página del banco con el mismo pedido.
+            status: {
+              in: approved
+                ? ['pending', 'charging', 'expired', 'replaced', 'failed']
+                : ['pending', 'charging', 'expired', 'replaced'],
+            },
+          },
           data: {
             status: approved ? 'paid' : 'failed',
             dsResponse,
