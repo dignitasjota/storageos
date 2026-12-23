@@ -95,6 +95,8 @@ describe('Plataforma del panel admin: arreglos (e2e)', () => {
   });
 
   it('contacto: buscador, filtro, borrado y retención', async () => {
+    // La bandeja es global: otras suites dejan mensajes con estos mismos nombres.
+    await db.platformContactMessage.deleteMany({});
     await db.platformContactMessage.createMany({
       data: [
         { name: 'Marta Ruiz', email: 'marta@example.com', message: 'Quiero una demo, por favor.' },
