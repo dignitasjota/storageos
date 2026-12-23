@@ -5675,3 +5675,44 @@ Solo web (y `@storageos/shared`), sin migración ni variables nuevas. Los númer
 - Los textos nuevos de la portada están en el código: si en Panel admin → Web de TrasterOS → Textos de la portada hay un subtítulo o unas preguntas guardadas, mandan los del panel y hay que cambiarlos allí.
 - El logo de la web se sirve ya redimensionado, pero la imagen para redes se sirve tal cual: conviene subir un JPG de 1200×630 de menos de 300 KB.
 - En las webs de los negocios cambian los textos de «qué cabe» de las plantillas Cabe y Trstrom y de la página de ciudad.
+
+## §311. Redis no arranca: cómo repararlo (2026-12-23)
+
+Si Redis no está sano, el API, el worker y la web no arrancan. Síntoma al desplegar: `container storageos-redis-1 is unhealthy`, y en su registro `Bad file format reading the append only file`.
+
+En el servidor, por SSH:
+
+```sh
+# 1. Para Redis
+docker stop storageos-redis-1
+
+# 2. Copia de seguridad antes de tocar nada
+docker run --rm -v storageos_redis-data:/data -v "$PWD":/backup redis:7.4.12-alpine \
+  tar czf /backup/redis-aof-$(date +%F-%H%M).tar.gz -C /data appendonlydir
+
+# 3. Ver qué está dañado
+docker run --rm -v storageos_redis-data:/data redis:7.4.12-alpine \
+  redis-check-aof /data/appendonlydir/appendonly.aof.manifest
+
+# 4. Reparar (pide confirmación: y). Descarta lo posterior al punto dañado
+docker run --rm -it -v storageos_redis-data:/data redis:7.4.12-alpine \
+  redis-check-aof --fix /data/appendonlydir/appendonly.aof.manifest
+
+# 5. Arrancar
+docker start storageos-redis-1
+```
+
+Después, «Update the stack» en Portainer.
+
+Solo si la reparación no funciona se puede vaciar el volumen. Se pierden las tareas en cola, los enlaces de acceso pendientes del área de clientes, los bloqueos por intentos fallidos, las sesiones cerradas del área de clientes (vuelven a valer hasta caducar) y las vinculaciones de Telegram a medias.
+
+Para descartar la causa: `df -h /` (disco lleno) y `dmesg -T | grep -i oom` (falta de memoria).
+
+### Ajuste del servidor (una sola vez)
+
+```sh
+echo 'vm.overcommit_memory = 1' | sudo tee /etc/sysctl.d/99-redis.conf
+sudo sysctl --system
+```
+
+El compose fija la versión de Redis, le da 30 s para parar y le pone un tope de 1 GB.

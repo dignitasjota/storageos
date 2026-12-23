@@ -171,8 +171,13 @@ services:
       start_period: 20s
 
   redis:
-    image: redis:7-alpine
+    # Versión fija: que un redespliegue no cambie de Redis sin querer.
+    image: redis:7.4.12-alpine
     restart: unless-stopped
+    # Tiempo para terminar de escribir el AOF antes de forzar la parada.
+    stop_grace_period: 30s
+    # Por encima de `maxmemory`, con margen para reescribir el AOF.
+    mem_limit: 1g
     command:
       [
         'redis-server',
