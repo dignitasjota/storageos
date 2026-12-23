@@ -74,6 +74,9 @@ x-app-env: &app-env
   JWT_REFRESH_TTL_SECONDS: '604800'
   JWT_REFRESH_APP_TTL_SECONDS: ${JWT_REFRESH_APP_TTL_SECONDS:-7776000}
   JWT_2FA_PENDING_SECRET: ${JWT_2FA_PENDING_SECRET}
+  # Secreto propio de las sesiones del área de clientes (mínimo 32 caracteres).
+  # Sin él se usa el de 2FA. Definirlo cierra las sesiones abiertas.
+  PORTAL_JWT_SECRET: ${PORTAL_JWT_SECRET:-}
   JWT_2FA_PENDING_TTL_SECONDS: '300'
   MASTER_ENCRYPTION_KEY: ${MASTER_ENCRYPTION_KEY}
   COOKIE_DOMAIN: ${COOKIE_DOMAIN:-localhost}
@@ -81,8 +84,8 @@ x-app-env: &app-env
   COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
   STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-sk_test_dummy}
   STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-pk_test_dummy}
-  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-whsec_dummy}
-  STRIPE_CONNECT_WEBHOOK_SECRET: ${STRIPE_CONNECT_WEBHOOK_SECRET:-whsec_connect_dummy}
+  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+  STRIPE_CONNECT_WEBHOOK_SECRET: ${STRIPE_CONNECT_WEBHOOK_SECRET:-}
   # IA (asistente, sugerencias, textos de las páginas de zona). La clave se pone en
   # el panel admin o aquí (con AI_PROVIDER=anthropic). Sin clave, la IA no responde.
   AI_PROVIDER: ${AI_PROVIDER:-}
@@ -121,6 +124,8 @@ x-app-env: &app-env
   WEBHOOK_DELIVERIES_RETENTION_DAYS: '30'
   OPENAPI_ENABLED: ${OPENAPI_ENABLED:-false}
   SENTRY_TRACES_SAMPLE_RATE: '0'
+  # Errores de API y worker a Sentry. Vacío = desactivado.
+  SENTRY_DSN: ${SENTRY_DSN:-}
   WHATSAPP_PROVIDER: ${WHATSAPP_PROVIDER:-stub}
   # WhatsApp de la plataforma (Meta Cloud API) y verificación de su webhook.
   WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
@@ -142,7 +147,6 @@ x-app-env: &app-env
   # OPCIONALES de formato estricto (email/url): solo si las defines en
   # Portainer. Si las dejas vacias, NO las añadas — Zod las trata como
   # ausentes; un string vacio rompe la validacion .email()/.url().
-  # SENTRY_DSN: lo añade Portainer si lo defines.
   # SECURITY_ALERT_EMAIL: idem.
 
 services:
@@ -239,6 +243,9 @@ services:
     entrypoint: ['/bin/sh', '-c']
     command:
       - |
+        # Sin `set -e` el código de salida sería el del último `echo` y el API
+        # arrancaría aunque la migración hubiera fallado.
+        set -e
         echo "[migrate] Aplicando migraciones Prisma...";
         node /app/node_modules/prisma/build/index.js migrate deploy;
         echo "[migrate] OK";
@@ -300,7 +307,6 @@ services:
       # API HTTP-only: los Processors/Crons los ejecuta el `worker`.
       ENABLE_WORKERS_IN_API: 'false'
       # Opcionales de formato estricto: descomenta en Portainer solo si las usas.
-      # SENTRY_DSN: ${SENTRY_DSN}
       # SECURITY_ALERT_EMAIL: ${SECURITY_ALERT_EMAIL}
     depends_on:
       postgres:
