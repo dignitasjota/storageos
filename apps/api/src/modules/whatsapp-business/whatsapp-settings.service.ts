@@ -345,7 +345,9 @@ export class WhatsappSettingsService {
    * la firma de un aviso que no firmó la app de la plataforma). `null` si los
    * números son de varios tenants o el tenant no tiene secreto propio.
    */
-  async appSecretForPhoneNumberIds(phoneNumberIds: string[]): Promise<string | null> {
+  async appSecretForPhoneNumberIds(
+    phoneNumberIds: string[],
+  ): Promise<{ tenantId: string; secret: string } | null> {
     const ids = [...new Set(phoneNumberIds)];
     if (ids.length === 0) return null;
     const rows = await this.admin.tenantWhatsappSettings.findMany({
@@ -355,7 +357,10 @@ export class WhatsappSettingsService {
     const tenants = new Set(rows.map((r) => r.tenantId));
     if (rows.length !== ids.length || tenants.size !== 1) return null;
     const row = rows[0]!;
-    return row.appSecretEncrypted ? this.decrypt(row.appSecretEncrypted, row.tenantId) : null;
+    const secret = row.appSecretEncrypted
+      ? this.decrypt(row.appSecretEncrypted, row.tenantId)
+      : null;
+    return secret ? { tenantId: row.tenantId, secret } : null;
   }
 
   private toResolved(row: {
