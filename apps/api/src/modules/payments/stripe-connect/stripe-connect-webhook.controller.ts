@@ -7,6 +7,7 @@ import {
   Post,
   Req,
   VERSION_NEUTRAL,
+  NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
@@ -28,6 +29,7 @@ interface ConnectEvent {
   account?: string;
   data: { object: Record<string, unknown> };
 }
+import { usableWebhookSecret } from '../webhook-secret';
 
 /**
  * Webhook de las cuentas conectadas de Stripe (cobros de los tenants a sus
@@ -39,7 +41,7 @@ interface ConnectEvent {
 @Controller({ path: 'webhooks', version: VERSION_NEUTRAL })
 export class StripeConnectWebhookController {
   private readonly logger = new Logger(StripeConnectWebhookController.name);
-  private readonly secret: string;
+  private readonly secret: string | null;
 
   constructor(
     private readonly client: StripeConnectClient,
@@ -49,13 +51,14 @@ export class StripeConnectWebhookController {
     private readonly admin: PrismaAdminService,
     config: ConfigService<Env, true>,
   ) {
-    this.secret = config.get('STRIPE_CONNECT_WEBHOOK_SECRET', { infer: true });
+    this.secret = usableWebhookSecret(config.get('STRIPE_CONNECT_WEBHOOK_SECRET', { infer: true }));
   }
 
   @Public()
   @Post('stripe-connect')
   @HttpCode(HttpStatus.OK)
   async handle(@Req() req: Request): Promise<{ received: true }> {
+    if (!this.secret) throw new NotFoundException();
     const signature = req.header('stripe-signature');
     if (!signature) throw new BadRequestException('stripe-signature header ausente');
     const rawBody = (req as unknown as { body: Buffer }).body;

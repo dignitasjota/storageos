@@ -9,6 +9,7 @@ import {
   Req,
   VERSION_NEUTRAL,
   forwardRef,
+  NotFoundException,
 } from '@nestjs/common';
 
 import { Public } from '../../common/decorators/public.decorator';
@@ -24,6 +25,8 @@ import {
 import { StripeEventsService } from './stripe-events.service';
 
 import type { Request } from 'express';
+import { usableWebhookSecret } from './webhook-secret';
+import type { Env } from '../../config/env.schema';
 
 /**
  * Endpoint publico que recibe eventos de Stripe. La verificacion de
@@ -56,12 +59,16 @@ export class StripeWebhookController {
     private readonly stripeEvents: StripeEventsService,
     private readonly adminPrisma: PrismaAdminService,
     private readonly feeRefunds: ApplicationFeeRefundsService,
+    private readonly config: ConfigService<Env, true>,
   ) {}
 
   @Public()
   @Post('stripe')
   @HttpCode(HttpStatus.OK)
   async handle(@Req() req: Request): Promise<{ received: true }> {
+    if (!usableWebhookSecret(this.config.get('STRIPE_WEBHOOK_SECRET', { infer: true }))) {
+      throw new NotFoundException();
+    }
     const signature = req.header('stripe-signature');
     if (!signature) {
       throw new BadRequestException('stripe-signature header ausente');

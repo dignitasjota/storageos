@@ -5675,3 +5675,9 @@ Solo web (y `@storageos/shared`), sin migración ni variables nuevas. Los númer
 - Los textos nuevos de la portada están en el código: si en Panel admin → Web de TrasterOS → Textos de la portada hay un subtítulo o unas preguntas guardadas, mandan los del panel y hay que cambiarlos allí.
 - El logo de la web se sirve ya redimensionado, pero la imagen para redes se sirve tal cual: conviene subir un JPG de 1200×630 de menos de 300 KB.
 - En las webs de los negocios cambian los textos de «qué cabe» de las plantillas Cabe y Trstrom y de la página de ciudad.
+
+## §309. Webhooks de Stripe: sin secreto real, apagados (2026-12-23)
+
+`/webhooks/stripe` y `/webhooks/stripe-connect` responden 404 si `STRIPE_WEBHOOK_SECRET` o `STRIPE_CONNECT_WEBHOOK_SECRET` faltan o son un valor de ejemplo. Si se usa Stripe, cada variable tiene que llevar el secreto de firma de su endpoint (Stripe → Developers → Webhooks); si no, sus avisos se rechazan y Stripe los reintenta durante unos días.
+
+Sin migración. El compose cambia.
