@@ -234,6 +234,9 @@ services:
     entrypoint: ['/bin/sh', '-c']
     command:
       - |
+        # Sin `set -e` el código de salida sería el del último `echo` y el API
+        # arrancaría aunque la migración hubiera fallado.
+        set -e
         echo "[migrate] Aplicando migraciones Prisma...";
         node /app/node_modules/prisma/build/index.js migrate deploy;
         echo "[migrate] OK";
