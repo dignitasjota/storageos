@@ -5676,6 +5676,20 @@ Solo web (y `@storageos/shared`), sin migración ni variables nuevas. Los númer
 - El logo de la web se sirve ya redimensionado, pero la imagen para redes se sirve tal cual: conviene subir un JPG de 1200×630 de menos de 300 KB.
 - En las webs de los negocios cambian los textos de «qué cabe» de las plantillas Cabe y Trstrom y de la página de ciudad.
 
+## §308. Una migración fallida detiene el despliegue (2026-12-23)
+
+El servicio `migrate` salía con éxito aunque `prisma migrate deploy` fallara. Ahora sale con error y el API y el worker nuevos no arrancan: Portainer marcará el despliegue como fallido.
+
+Si pasa, mira el registro del contenedor `migrate`, corrige la causa y vuelve a desplegar. Mientras tanto se puede volver a la versión anterior con `IMAGE_TAG=sha-<commit>`.
+
+Sin migración ni variables nuevas. El compose cambia, así que Portainer debe leer el repositorio de nuevo («Pull and redeploy»).
+
+## §309. Webhooks de Stripe: sin secreto real, apagados (2026-12-23)
+
+`/webhooks/stripe` y `/webhooks/stripe-connect` responden 404 si `STRIPE_WEBHOOK_SECRET` o `STRIPE_CONNECT_WEBHOOK_SECRET` faltan o son un valor de ejemplo. Si se usa Stripe, cada variable tiene que llevar el secreto de firma de su endpoint (Stripe → Developers → Webhooks); si no, sus avisos se rechazan y Stripe los reintenta durante unos días.
+
+Sin migración. El compose cambia.
+
 ## §310. `PORTAL_JWT_SECRET` y `SENTRY_DSN` llegan a los contenedores (2026-12-23)
 
 El compose no las nombraba, así que definirlas en Portainer no hacía nada.

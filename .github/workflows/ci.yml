@@ -160,11 +160,18 @@ jobs:
       - name: Run Vitest (shared — lógica pura, sin BD)
         run: pnpm -F @storageos/shared test
 
-  test-api-e2e:
-    name: Tests API e2e (Jest + Supertest)
+  # Las e2e del API se reparten en 6 trabajos en paralelo, cada uno con su
+  # Postgres, Redis, Mailpit y MinIO. En fila tardaban unas dos horas.
+  test-api-e2e-group:
+    name: API e2e (grupo ${{ matrix.group }}/6)
     runs-on: ubuntu-24.04
-    # Las 4 tandas tardan ~38 min: con 40 se cortaba sin que fallara ninguna prueba.
-    timeout-minutes: 210
+    timeout-minutes: 90
+
+    strategy:
+      # Un grupo que falla no corta los demás: se ven todos los fallos de una vez.
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3, 4, 5, 6]
 
     services:
       postgres:
@@ -302,29 +309,37 @@ jobs:
           done
           echo "::error::MinIO no respondió en 60s"; docker logs minio || true; exit 1
 
-      # Ejecutamos el e2e en 3 shards SECUENCIALES en vez de una sola pasada.
-      # Motivo: las 100+ suites en un único proceso `jest --runInBand` acumulaban
-      # una fuga de memoria que agotaba el heap (OOM «Ineffective mark-compacts»)
-      # de forma intermitente. Cada `jest --shard=N/3` es un PROCESO NUEVO, así
-      # que el heap se libera por completo entre shards y nunca se acumula.
-      # Siguen siendo secuenciales → la BD compartida (Postgres/Redis/MinIO) no
-      # tiene conflictos. El nombre del job no cambia, así que el required check
-      # de branch protection sigue siendo el mismo.
-      #
-      # NODE_OPTIONS aquí replica lo que el script `test:e2e` ponía inline (VM
-      # modules para ESM + heap de 6 GB); llamamos a jest directamente para poder
-      # pasar `--shard` sin el problema del `--` de pnpm (que jest interpretaba
-      # como patrón de ruta → «No tests found»).
-      # 20 trozos (antes 3, 5, 10 y 14): con ~490 suites, un trozo de ~49 en el
-      # mismo proceso volvía a superar los 6 GB por la fuga acumulada (heap out
-      # of memory y arranques de la app que agotaban los 30 s del beforeAll), y
-      # con 14 (~35 suites) siguió pasando al crecer la app (módulos de SEO).
+      # 30 trozos en total, 5 por grupo: cada `jest --shard=N/30` es un proceso
+      # nuevo, porque la fuga de memoria acumulada entre suites agotaba el heap.
+      # Dentro de un grupo van seguidos (comparten Postgres, Redis y MinIO) y
+      # se ejecutan todos aunque uno falle. Se llama a jest directamente porque
+      # el `--` de pnpm hacía que jest leyera `--shard` como patrón de ruta.
       - name: Run API e2e tests (sharded to avoid OOM)
         env:
           NODE_OPTIONS: '--experimental-vm-modules --max-old-space-size=6144'
         run: |
-          for shard in $(seq 1 30); do
+          failed=()
+          for shard in $(seq ${{ matrix.group }} 6 30); do
             echo "::group::E2E shard ${shard}/30"
-            pnpm -F api exec jest --config test/jest-e2e.config.js --runInBand --shard=${shard}/30
+            pnpm -F api exec jest --config test/jest-e2e.config.js --runInBand --shard=${shard}/30 || failed+=("${shard}")
             echo "::endgroup::"
           done
+          if [ ${#failed[@]} -gt 0 ]; then
+            echo "::error::Han fallado los trozos: ${failed[*]}"
+            exit 1
+          fi
+
+  # Comprobación obligatoria de `main`: conserva el nombre de siempre. Usa
+  # `always()` porque una comprobación saltada contaría como superada.
+  test-api-e2e:
+    name: Tests API e2e (Jest + Supertest)
+    needs: test-api-e2e-group
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Resultado de los grupos
+        run: |
+          result='${{ needs.test-api-e2e-group.result }}'
+          echo "Grupos: ${result}"
+          [ "${result}" = success ]
