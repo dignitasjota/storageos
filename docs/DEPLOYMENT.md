@@ -5675,3 +5675,9 @@ Solo web (y `@storageos/shared`), sin migración ni variables nuevas. Los númer
 - Los textos nuevos de la portada están en el código: si en Panel admin → Web de TrasterOS → Textos de la portada hay un subtítulo o unas preguntas guardadas, mandan los del panel y hay que cambiarlos allí.
 - El logo de la web se sirve ya redimensionado, pero la imagen para redes se sirve tal cual: conviene subir un JPG de 1200×630 de menos de 300 KB.
 - En las webs de los negocios cambian los textos de «qué cabe» de las plantillas Cabe y Trstrom y de la página de ciudad.
+
+## §312. Estado en directo de las puertas (2026-12-23)
+
+En **Accesos → Puerta**, marca «Tiene contacto magnético» en cada puerta que lo tenga cableado. El panel muestra abierta, cerrada o forzada, con unos 10 segundos de retraso. Sin contacto no lo marques.
+
+Necesita la versión del gateway que lo lee (PR 13 de `trasteros-gateway`); con la anterior sale «Sin datos». Migración `20270621100000_door_state`.

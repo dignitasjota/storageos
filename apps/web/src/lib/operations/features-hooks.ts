@@ -144,7 +144,9 @@ export function useDoorView(facilityId: string | null | undefined) {
     queryKey: ['access', 'door', facilityId],
     queryFn: () => apiFetch<DoorViewDto>(`/access/door?facilityId=${facilityId}`),
     enabled: !!facilityId,
-    refetchInterval: 30_000,
+    // Con alguna puerta que diga cómo está, se mira más a menudo.
+    refetchInterval: (query) =>
+      query.state.data?.devices.some((d) => d.doorContact) ? 5_000 : 30_000,
     refetchIntervalInBackground: false,
   });
 }
