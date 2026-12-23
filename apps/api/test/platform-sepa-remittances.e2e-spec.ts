@@ -1,5 +1,6 @@
 import { hash as argonHash } from '@node-rs/argon2';
 import { PrismaClient } from '@storageos/database';
+import { nextSepaBusinessDay } from '@storageos/shared';
 import request from 'supertest';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
@@ -354,7 +355,9 @@ describe('Platform SEPA — remesas (e2e)', () => {
       .set(adminAuth())
       .send({
         name: 'Demasiado pronto',
-        collectionDate: futureCollectionDate(2),
+        // El primer día hábil desde hoy queda siempre dentro de los 5 de
+        // preaviso. «Dentro de 2 días» podía saltar un puente y cumplirlo.
+        collectionDate: nextSepaBusinessDay(madridToday()),
         tenantIds: [owner.tenantId],
       });
     expect(tooSoon.status).toBe(400);
