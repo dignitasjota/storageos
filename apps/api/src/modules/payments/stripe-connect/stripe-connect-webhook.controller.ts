@@ -15,6 +15,7 @@ import { Public } from '../../../common/decorators/public.decorator';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { PaymentsService, paymentIdsFromMetadata } from '../payments.service';
 import { StripeEventsService } from '../stripe-events.service';
+import { usableWebhookSecret } from '../webhook-secret';
 
 import { accountState, StripeConnectClient } from './stripe-connect.client';
 import { StripeConnectService } from './stripe-connect.service';
@@ -29,7 +30,6 @@ interface ConnectEvent {
   account?: string;
   data: { object: Record<string, unknown> };
 }
-import { usableWebhookSecret } from '../webhook-secret';
 
 /**
  * Webhook de las cuentas conectadas de Stripe (cobros de los tenants a sus

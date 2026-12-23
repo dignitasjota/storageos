@@ -11,6 +11,7 @@ import {
   forwardRef,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 
 import { Public } from '../../common/decorators/public.decorator';
 import { BillingSaasService } from '../billing-saas/billing-saas.service';
@@ -23,10 +24,10 @@ import {
   type StripeApplicationFeeLike,
 } from './stripe-connect/application-fee-refunds.service';
 import { StripeEventsService } from './stripe-events.service';
-
-import type { Request } from 'express';
 import { usableWebhookSecret } from './webhook-secret';
+
 import type { Env } from '../../config/env.schema';
+import type { Request } from 'express';
 
 /**
  * Endpoint publico que recibe eventos de Stripe. La verificacion de
