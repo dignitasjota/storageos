@@ -81,8 +81,8 @@ x-app-env: &app-env
   COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
   STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-sk_test_dummy}
   STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-pk_test_dummy}
-  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-whsec_dummy}
-  STRIPE_CONNECT_WEBHOOK_SECRET: ${STRIPE_CONNECT_WEBHOOK_SECRET:-whsec_connect_dummy}
+  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+  STRIPE_CONNECT_WEBHOOK_SECRET: ${STRIPE_CONNECT_WEBHOOK_SECRET:-}
   # IA (asistente, sugerencias, textos de las páginas de zona). La clave se pone en
   # el panel admin o aquí (con AI_PROVIDER=anthropic). Sin clave, la IA no responde.
   AI_PROVIDER: ${AI_PROVIDER:-}
@@ -234,6 +234,9 @@ services:
     entrypoint: ['/bin/sh', '-c']
     command:
       - |
+        # Sin `set -e` el código de salida sería el del último `echo` y el API
+        # arrancaría aunque la migración hubiera fallado.
+        set -e
         echo "[migrate] Aplicando migraciones Prisma...";
         node /app/node_modules/prisma/build/index.js migrate deploy;
         echo "[migrate] OK";
