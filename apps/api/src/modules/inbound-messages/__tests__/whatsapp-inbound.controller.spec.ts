@@ -36,7 +36,9 @@ describe('WhatsAppInboundController.receive (verificación de firma)', () => {
     handleStatus: jest.fn().mockResolvedValue(undefined),
     // El número 111 es de un tenant con su propia app de Meta.
     appSecretForPhoneNumberIds: jest.fn(async (ids: string[]) =>
-      ids.length > 0 && ids.every((id) => id === '111') ? 'secreto-de-la-app-del-tenant' : null,
+      ids.length > 0 && ids.every((id) => id === '111')
+        ? { tenantId: 'negocio-a', secret: 'secreto-de-la-app-del-tenant' }
+        : null,
     ),
     isTenantVerifyToken: jest.fn(async (t: string) => t === 'wa_token_del_tenant'),
   } as unknown as WhatsappInboxService;
@@ -146,6 +148,40 @@ describe('WhatsAppInboundController.receive (verificación de firma)', () => {
     await expect(
       controller.receive(makeReq(other, { 'x-hub-signature-256': `sha256=${sigOther}` })),
     ).rejects.toThrow(BadRequestException);
+  });
+
+  it('la firma de un negocio no sirve para escribir fuera de su número', async () => {
+    const config = fakeConfig({
+      WHATSAPP_APP_SECRET: 'el-secreto-real',
+      WHATSAPP_PROVIDER: 'meta_waba',
+    });
+    const controller = new WhatsAppInboundController(inboundStub, inboxStub, config);
+    const message = { from: '34600999888', type: 'text', text: { body: 'Hola' } };
+    const payload = {
+      entry: [
+        {
+          changes: [
+            // Sin `id`, aunque vaya con su número.
+            { value: { metadata: { phone_number_id: '111' }, messages: [message] } },
+            // Un bloque sin número de destino.
+            {
+              value: {
+                messages: [{ ...message, id: 'w-ajeno' }],
+                statuses: [{ id: 'w-otro', status: 'failed' }],
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const sig = createHmac('sha256', 'secreto-de-la-app-del-tenant')
+      .update(Buffer.from(JSON.stringify(payload)))
+      .digest('hex');
+    await controller.receive(makeReq(payload, { 'x-hub-signature-256': `sha256=${sig}` }));
+    expect(inboundStub.record).not.toHaveBeenCalled();
+    expect(inboxStub.handleStatus).toHaveBeenCalledWith(
+      expect.objectContaining({ waMessageId: 'w-otro', tenantId: 'negocio-a' }),
+    );
   });
 
   it('si no se puede guardar un mensaje → 500 para que Meta lo reenvíe', async () => {
