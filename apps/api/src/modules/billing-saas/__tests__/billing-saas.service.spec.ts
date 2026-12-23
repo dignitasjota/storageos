@@ -287,7 +287,10 @@ describe('BillingSaasService', () => {
 
   it('syncSubscriptionFromStripe SUMA el crédito manual al periodo de Stripe', async () => {
     const admin = buildAdmin();
-    admin.tenantSubscription.findUnique.mockResolvedValue({ manualExtensionDays: 30 });
+    admin.tenantSubscription.findUnique.mockResolvedValue({
+      tenantId: TENANT,
+      manualExtensionDays: 30,
+    });
     const { service, audit } = buildService(admin);
 
     await service.syncSubscriptionFromStripe(stripeSyncArgs);
@@ -303,7 +306,10 @@ describe('BillingSaasService', () => {
 
   it('syncSubscriptionFromStripe sin crédito manual usa la fecha de Stripe tal cual y mapea el status', async () => {
     const admin = buildAdmin();
-    admin.tenantSubscription.findUnique.mockResolvedValue({ manualExtensionDays: 0 });
+    admin.tenantSubscription.findUnique.mockResolvedValue({
+      tenantId: TENANT,
+      manualExtensionDays: 0,
+    });
     const { service } = buildService(admin);
 
     await service.syncSubscriptionFromStripe({ ...stripeSyncArgs, status: 'past_due' });

@@ -1767,7 +1767,6 @@ export class BillingSaasService {
     stripeSubscriptionId: string;
     stripeCustomerId: string;
   }): Promise<string | null> {
-    if (args.tenantIdHint) return args.tenantIdHint;
     if (args.stripeSubscriptionId) {
       const bySub = await this.admin.tenantSubscription.findUnique({
         where: { stripeSubscriptionId: args.stripeSubscriptionId },
@@ -1782,7 +1781,9 @@ export class BillingSaasService {
       });
       if (byCustomer) return byCustomer.tenantId;
     }
-    return null;
+    // Los metadatos del evento solo sirven para un alta nueva, que aún no tiene
+    // suscripción ni cliente guardados.
+    return args.tenantIdHint;
   }
 
   private toDto(
