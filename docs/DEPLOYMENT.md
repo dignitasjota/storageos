@@ -5675,3 +5675,12 @@ Solo web (y `@storageos/shared`), sin migración ni variables nuevas. Los númer
 - Los textos nuevos de la portada están en el código: si en Panel admin → Web de TrasterOS → Textos de la portada hay un subtítulo o unas preguntas guardadas, mandan los del panel y hay que cambiarlos allí.
 - El logo de la web se sirve ya redimensionado, pero la imagen para redes se sirve tal cual: conviene subir un JPG de 1200×630 de menos de 300 KB.
 - En las webs de los negocios cambian los textos de «qué cabe» de las plantillas Cabe y Trstrom y de la página de ciudad.
+
+## §310. `PORTAL_JWT_SECRET` y `SENTRY_DSN` llegan a los contenedores (2026-12-23)
+
+El compose no las nombraba, así que definirlas en Portainer no hacía nada.
+
+- `PORTAL_JWT_SECRET` (mínimo 32 caracteres): secreto propio de las sesiones del área de clientes. Al definirlo se cierran las abiertas.
+- `SENTRY_DSN`: activa Sentry en API y worker.
+
+Las dos son opcionales. Sin migración.

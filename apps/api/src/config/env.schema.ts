@@ -6,6 +6,13 @@ import { z } from 'zod';
  * aplicacion no arranca: preferimos romper en boot que descubrir el error
  * en runtime.
  */
+/** El compose pasa «vacío» las variables opcionales sin definir: es como no ponerla. */
+const optionalWhenEmpty = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    schema.optional(),
+  );
+
 const envSchemaBase = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(3001),
@@ -78,7 +85,7 @@ const envSchemaBase = z.object({
   /** Secret independiente para firmar el pendingToken del flujo 2FA. */
   // Secret dedicado del token del portal del inquilino. Opcional: sin él se
   // usa JWT_2FA_PENDING_SECRET (compatibilidad con despliegues existentes).
-  PORTAL_JWT_SECRET: z.string().min(32).optional(),
+  PORTAL_JWT_SECRET: optionalWhenEmpty(z.string().min(32)),
   JWT_2FA_PENDING_SECRET: z
     .string()
     .min(32, 'JWT_2FA_PENDING_SECRET debe tener al menos 32 caracteres'),
@@ -364,7 +371,7 @@ const envSchemaBase = z.object({
   /** DSN del proyecto Sentry. Sin valor, Sentry es un no-op total (dev/test
    *  no necesitan cuenta). Se lee en `instrument.ts` via `process.env`
    *  directamente (corre antes del ConfigService); aqui solo se valida. */
-  SENTRY_DSN: z.string().url().optional(),
+  SENTRY_DSN: optionalWhenEmpty(z.string().url()),
   /** Sample rate de tracing APM (0 = solo errores, sin transacciones). */
   SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0),
 
