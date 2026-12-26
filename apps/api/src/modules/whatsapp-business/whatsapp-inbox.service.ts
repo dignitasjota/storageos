@@ -224,9 +224,14 @@ export class WhatsappInboxService {
     waMessageId: string;
     status: string;
     error: string | null;
+    /** Si el aviso lo firmó la app de un negocio, solo puede tocar sus mensajes. */
+    tenantId?: string | undefined;
   }): Promise<void> {
     const row = await this.admin.whatsappMessage.findUnique({
-      where: { waMessageId: args.waMessageId },
+      where: {
+        waMessageId: args.waMessageId,
+        ...(args.tenantId ? { tenantId: args.tenantId } : {}),
+      },
       select: { id: true, status: true },
     });
     if (!row) return;
@@ -527,7 +532,7 @@ export class WhatsappInboxService {
   }
 
   /** Secreto de la app propia del tenant dueño de esos números (firma del aviso). */
-  appSecretForPhoneNumberIds(ids: string[]): Promise<string | null> {
+  appSecretForPhoneNumberIds(ids: string[]): Promise<{ tenantId: string; secret: string } | null> {
     return this.settings.appSecretForPhoneNumberIds(ids);
   }
 

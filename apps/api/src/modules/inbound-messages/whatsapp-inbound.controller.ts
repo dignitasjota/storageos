@@ -125,11 +125,15 @@ export class WhatsAppInboundController {
     const sig = req.headers['x-hub-signature-256'];
     const signature = typeof sig === 'string' ? sig : undefined;
     let verified = !!appSecret && verifyMetaSignature(rawBuf, signature, appSecret);
+    // Negocio cuya app firmó el aviso. Su firma solo vale para lo suyo: nada de
+    // ese aviso puede acabar en el número de la plataforma ni en otro negocio.
+    let signedByTenant: string | undefined;
     if (!verified && signature) {
       // Número conectado con la app de Meta propia del tenant: el aviso viene
       // firmado con el secreto de esa app (se busca por el número de destino).
-      const tenantSecret = await this.inbox.appSecretForPhoneNumberIds(phoneNumberIdsOf(rawBuf));
-      verified = !!tenantSecret && verifyMetaSignature(rawBuf, signature, tenantSecret);
+      const app = await this.inbox.appSecretForPhoneNumberIds(phoneNumberIdsOf(rawBuf));
+      verified = !!app && verifyMetaSignature(rawBuf, signature, app.secret);
+      if (verified) signedByTenant = app?.tenantId;
     }
     if (!verified) {
       if (appSecret) throw new BadRequestException({ code: 'invalid_signature' });
@@ -162,6 +166,7 @@ export class WhatsAppInboundController {
         for (const msg of value?.messages ?? []) {
           const parsed = msg.from ? parseWabaMessage(msg) : null;
           if (!msg.from || !parsed) continue;
+          if (signedByTenant && (!phoneNumberId || !msg.id)) continue;
           // Si falla al guardar, se sigue con el resto y al final se responde
           // 500: Meta reenvía el lote y los ya guardados se descartan por su id.
           const handled =
@@ -187,7 +192,7 @@ export class WhatsAppInboundController {
                     return true;
                   })
               : false;
-          if (handled) continue;
+          if (handled || signedByTenant) continue;
           await this.inbound
             .record({ channel: 'whatsapp', from: msg.from, body: parsed.body })
             .catch(() => undefined);
@@ -199,6 +204,7 @@ export class WhatsAppInboundController {
               waMessageId: st.id,
               status: st.status,
               error: st.errors?.[0]?.message ?? st.errors?.[0]?.title ?? null,
+              tenantId: signedByTenant,
             })
             .catch(() => undefined);
         }
