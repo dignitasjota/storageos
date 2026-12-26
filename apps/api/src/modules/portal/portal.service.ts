@@ -254,7 +254,8 @@ export class PortalService {
    */
   private portalSecret(): string {
     return (
-      this.config.get('PORTAL_JWT_SECRET', { infer: true }) ??
+      // `||`: si la variable llega vacía, `ConfigService` la devuelve vacía.
+      this.config.get('PORTAL_JWT_SECRET', { infer: true }) ||
       this.config.get('JWT_2FA_PENDING_SECRET', { infer: true })
     );
   }

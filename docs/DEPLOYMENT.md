@@ -5689,3 +5689,12 @@ Sin migración ni variables nuevas. El compose cambia, así que Portainer debe l
 `/webhooks/stripe` y `/webhooks/stripe-connect` responden 404 si `STRIPE_WEBHOOK_SECRET` o `STRIPE_CONNECT_WEBHOOK_SECRET` faltan o son un valor de ejemplo. Si se usa Stripe, cada variable tiene que llevar el secreto de firma de su endpoint (Stripe → Developers → Webhooks); si no, sus avisos se rechazan y Stripe los reintenta durante unos días.
 
 Sin migración. El compose cambia.
+
+## §310. `PORTAL_JWT_SECRET` y `SENTRY_DSN` llegan a los contenedores (2026-12-23)
+
+El compose no las nombraba, así que definirlas en Portainer no hacía nada.
+
+- `PORTAL_JWT_SECRET` (mínimo 32 caracteres): secreto propio de las sesiones del área de clientes. Al definirlo se cierran las abiertas.
+- `SENTRY_DSN`: activa Sentry en API y worker.
+
+Las dos son opcionales. Sin migración.
