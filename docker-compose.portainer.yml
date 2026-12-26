@@ -81,8 +81,8 @@ x-app-env: &app-env
   COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
   STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-sk_test_dummy}
   STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-pk_test_dummy}
-  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-whsec_dummy}
-  STRIPE_CONNECT_WEBHOOK_SECRET: ${STRIPE_CONNECT_WEBHOOK_SECRET:-whsec_connect_dummy}
+  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+  STRIPE_CONNECT_WEBHOOK_SECRET: ${STRIPE_CONNECT_WEBHOOK_SECRET:-}
   # IA (asistente, sugerencias, textos de las páginas de zona). La clave se pone en
   # el panel admin o aquí (con AI_PROVIDER=anthropic). Sin clave, la IA no responde.
   AI_PROVIDER: ${AI_PROVIDER:-}

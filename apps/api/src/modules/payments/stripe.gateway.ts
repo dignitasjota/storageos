@@ -53,7 +53,7 @@ export class StripeGateway extends PaymentGateway {
       typescript: true,
       telemetry: false,
     });
-    this.webhookSecret = config.get('STRIPE_WEBHOOK_SECRET', { infer: true });
+    this.webhookSecret = config.get('STRIPE_WEBHOOK_SECRET', { infer: true }) ?? '';
   }
 
   /** True si hay una clave real de Stripe (no el placeholder de dev/test). */
