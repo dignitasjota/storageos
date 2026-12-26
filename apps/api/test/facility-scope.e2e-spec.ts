@@ -308,6 +308,31 @@ describe('Permisos por local (facility scope) (e2e)', () => {
     expect(login.status).toBe(200);
     const mgrAuth = { Authorization: `Bearer ${login.body.accessToken}` };
 
+    // El mostrador no enseña el código de un inquilino de otro local.
+    // Con el contrato firmado: un borrador no saca a nadie de la vista del equipo.
+    const contractsB = await request(app.getHttpServer())
+      .get('/contracts')
+      .query({ customerId: custB })
+      .set(ownerAuth);
+    await request(app.getHttpServer())
+      .post(`/contracts/${(contractsB.body as { id: string }[])[0]!.id}/sign`)
+      .set(ownerAuth)
+      .send({})
+      .expect(200);
+    const desk = (id: string, headers: { Authorization: string }) =>
+      request(app.getHttpServer()).get(`/dashboard/today/desk/customers/${id}/access`).set(headers);
+    const deskB = await desk(custB, mgrAuth);
+    expect(deskB.status).toBe(404);
+    expect(deskB.body.code).toBe('customer_not_found');
+    expect((await desk(custA, mgrAuth)).status).toBe(200);
+    expect((await desk(custB, ownerAuth)).status).toBe(200);
+    // Ni se le puede tocar el método de pago.
+    const setupB = await request(app.getHttpServer())
+      .post('/payment-methods/setup-intent')
+      .set(mgrAuth)
+      .send({ customerId: custB });
+    expect(setupB.status).toBe(404);
+
     // list() filtra por el scope: solo ve la credencial de A.
     const list = await request(app.getHttpServer()).get('/access/credentials').set(mgrAuth);
     const listIds = (list.body as { id: string }[]).map((c) => c.id);

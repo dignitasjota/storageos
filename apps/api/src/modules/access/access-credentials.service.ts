@@ -1604,6 +1604,8 @@ export class AccessCredentialsService {
   async listForCustomer(
     tenantId: string,
     customerId: string,
+    /** Alcance por local del usuario del panel: fuera los códigos que no abren los suyos. */
+    facilityScope: string[] | null = null,
   ): Promise<(PortalAccessCredentialDto & { method: 'pin' | 'qr' })[]> {
     const rows = await this.prisma.withTenant(
       (tx) =>
@@ -1612,6 +1614,15 @@ export class AccessCredentialsService {
             customerId,
             status: 'active' as AccessCredentialStatus,
             method: { in: ['pin', 'qr'] as AccessMethod[] },
+            ...(facilityScope
+              ? {
+                  OR: [
+                    // Sin locales apuntados abre todos, también los suyos.
+                    { allowedFacilityIds: { isEmpty: true } },
+                    { allowedFacilityIds: { hasSome: facilityScope } },
+                  ],
+                }
+              : {}),
           },
           orderBy: { createdAt: 'desc' },
         }),

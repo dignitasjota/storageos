@@ -80,6 +80,26 @@ export async function customerVisibilityFacilities(
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** 404 si el alcance por local del usuario no le deja ver a ese inquilino. */
+export async function assertCustomerVisible(
+  prisma: PrismaService,
+  tenantId: string,
+  scope: FacilityScope | undefined,
+  customerId: string,
+): Promise<void> {
+  if (!scope) return;
+  const visible = await prisma.withTenant(
+    (tx) => tx.customer.count({ where: { id: customerId, ...customerScopeWhere(scope) } }),
+    tenantId,
+  );
+  if (visible === 0) {
+    throw new NotFoundException({
+      code: 'customer_not_found',
+      message: 'Inquilino no encontrado',
+    });
+  }
+}
+
 /**
  * Corta las rutas de un inquilino que el usuario no puede ver por su alcance:
  * para él no existe (404). El parámetro es `:customerId`, o `:id` en las rutas
@@ -97,16 +117,7 @@ export class CustomerScopeGuard implements CanActivate {
     const scope = req.user?.facilityScope;
     const id = req.params.customerId ?? req.params.id;
     if (!scope || !req.user || !id || !UUID.test(id)) return true;
-    const visible = await this.prisma.withTenant(
-      (tx) => tx.customer.count({ where: { id, ...customerScopeWhere(scope) } }),
-      req.user.tenantId,
-    );
-    if (visible === 0) {
-      throw new NotFoundException({
-        code: 'customer_not_found',
-        message: 'Inquilino no encontrado',
-      });
-    }
+    await assertCustomerVisible(this.prisma, req.user.tenantId, scope, id);
     return true;
   }
 }
