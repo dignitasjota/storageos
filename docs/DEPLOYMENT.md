@@ -5675,3 +5675,11 @@ Solo web (y `@storageos/shared`), sin migración ni variables nuevas. Los númer
 - Los textos nuevos de la portada están en el código: si en Panel admin → Web de TrasterOS → Textos de la portada hay un subtítulo o unas preguntas guardadas, mandan los del panel y hay que cambiarlos allí.
 - El logo de la web se sirve ya redimensionado, pero la imagen para redes se sirve tal cual: conviene subir un JPG de 1200×630 de menos de 300 KB.
 - En las webs de los negocios cambian los textos de «qué cabe» de las plantillas Cabe y Trstrom y de la página de ciudad.
+
+## §308. Una migración fallida detiene el despliegue (2026-12-23)
+
+El servicio `migrate` salía con éxito aunque `prisma migrate deploy` fallara. Ahora sale con error y el API y el worker nuevos no arrancan: Portainer marcará el despliegue como fallido.
+
+Si pasa, mira el registro del contenedor `migrate`, corrige la causa y vuelve a desplegar. Mientras tanto se puede volver a la versión anterior con `IMAGE_TAG=sha-<commit>`.
+
+Sin migración ni variables nuevas. El compose cambia, así que Portainer debe leer el repositorio de nuevo («Pull and redeploy»).
