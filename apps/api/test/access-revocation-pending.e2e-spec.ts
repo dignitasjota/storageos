@@ -212,19 +212,15 @@ describe('Bloqueo del realquiler con la revocación pendiente (e2e)', () => {
     expect(retryOffline.status).toBe(200);
     expect(retryOffline.body.removed).toBe(false);
 
-    // Vuelve la conexión: se quita en el momento y el A ya se puede alquilar. El gateway sigue
-    // trabajando y puede quitarlo él solo antes que el reintento: entonces la fila ya no existe.
+    // Vuelve la conexión. El gateway sigue trabajando por su cuenta: el reintento puede
+    // encontrar la fila ya quitada (404) o no llegar a ver su confirmación a tiempo. Lo que
+    // se exige es que el código salga de la cerradura y deje de figurar como pendiente.
     await gw.setBroken('Pasillo', false);
     const retry = await request(server)
       .post(`/access/pending-revocations/${syncId}/retry`)
       .set(auth);
-    if (retry.status === 404) {
-      expect(await eventually(async () => !(await inLock(credId)))).toBe(true);
-    } else {
-      expect(retry.status).toBe(200);
-      expect(retry.body.removed).toBe(true);
-    }
-    expect(await inLock(credId)).toBe(false);
+    expect([200, 404]).toContain(retry.status);
+    expect(await eventually(async () => !(await inLock(credId)), 10_000)).toBe(true);
     // El otro PIN de Ana (el de la firma) lo quita el gateway en su siguiente intento.
     await Promise.all(
       items
@@ -233,8 +229,14 @@ describe('Bloqueo del realquiler con la revocación pendiente (e2e)', () => {
           request(server).post(`/access/pending-revocations/${p.syncId}/retry`).set(auth),
         ),
     );
-    const free = await request(server).get(`/access/pending-revocations?unitId=${unitA}`).set(auth);
-    expect(free.body).toHaveLength(0);
+    expect(
+      await eventually(async () => {
+        const free = await request(server)
+          .get(`/access/pending-revocations?unitId=${unitA}`)
+          .set(auth);
+        return Array.isArray(free.body) && free.body.length === 0;
+      }, 10_000),
+    ).toBe(true);
     const ok = await contractFor(luis, unitA);
     expect(ok.status).toBe(201);
     await request(server).post(`/contracts/${ok.body.id}/sign`).set(auth).send({}).expect(200);

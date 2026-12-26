@@ -175,13 +175,18 @@ describe('Referrals (e2e)', () => {
     // La recompensa es un descuento en la siguiente factura (ya no un código).
     expect(converted?.rewardCode).toBeNull();
     expect(converted?.reward).toMatchObject({ type: 'fixed', value: 15, appliedAt: null });
-    // El equipo recibe el aviso.
-    const notes = await request(app.getHttpServer())
-      .get('/notifications')
-      .set('Authorization', `Bearer ${owner.accessToken}`);
-    expect(
-      (notes.body.items as { type: string }[]).some((n) => n.type === 'referral.converted'),
-    ).toBe(true);
+    // El equipo recibe el aviso, que se crea después de marcar la conversión.
+    let notified = false;
+    for (let i = 0; i < 20 && !notified; i++) {
+      const notes = await request(app.getHttpServer())
+        .get('/notifications')
+        .set('Authorization', `Bearer ${owner.accessToken}`);
+      notified = (notes.body.items as { type: string }[]).some(
+        (n) => n.type === 'referral.converted',
+      );
+      if (!notified) await sleep(300);
+    }
+    expect(notified).toBe(true);
     // El que recomienda recibe un correo con su recompensa.
     let rewardMail = 0;
     for (let i = 0; i < 20 && rewardMail === 0; i++) {
