@@ -272,7 +272,7 @@ export interface GatewayControllerConfigDto {
   address: string;
   username: string;
   password: string;
-  doors: { door: number; name: string }[];
+  doors: { door: number; name: string; contact: boolean }[];
   /** Hasta dónde se ha leído su historial. Vacío = desde el principio. */
   eventCursor: string;
 }
@@ -420,6 +420,16 @@ export const GatewayStatusSchema = z.object({
         serial: z.string().trim().max(80).optional(),
         firmware: z.string().trim().max(120).optional(),
         doors: z.number().int().min(0).max(64).optional(),
+        /** Cómo están las puertas con contacto magnético. Las que faltan no se saben. */
+        doorStates: z
+          .array(
+            z.object({
+              door: z.number().int().min(1).max(8),
+              state: z.enum(['open', 'closed', 'forced']),
+            }),
+          )
+          .max(8)
+          .optional(),
         /** `https://ip` donde la ha encontrado por número de serie si la configurada no responde. */
         foundAddress: z
           .string()

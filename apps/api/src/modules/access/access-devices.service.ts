@@ -18,6 +18,7 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 
 import { AccessAlertsService } from './access-alerts.service';
+import { currentDoorState } from './door-state';
 import { GatewaySignalService } from './gateway/gateway-signal.service';
 import { GATEWAY_WATCH_OFFLINE_MINUTES } from './gateway/gateway-watch.service';
 import { LockProviderRegistry } from './providers/lock-provider.registry';
@@ -340,6 +341,17 @@ export class AccessDevicesService {
         input.facilityId ?? existing.facilityId,
       );
     }
+    if (input.doorContact !== undefined) {
+      if (input.doorContact && !existing.controllerId) {
+        throw new BadRequestException({
+          code: 'door_contact_needs_gateway',
+          message: 'Solo las puertas de un gateway pueden decir si están abiertas',
+        });
+      }
+      data.doorContact = input.doorContact;
+      data.doorState = null;
+      data.doorStateAt = null;
+    }
     if (input.name !== undefined) data.name = input.name;
     if (input.facilityId !== undefined) data.facilityId = input.facilityId;
     if (input.unitId !== undefined) data.unitId = input.unitId ?? null;
@@ -642,6 +654,9 @@ export class AccessDevicesService {
       isOnline: d.controller ? gatewayOnline && d.controller.isOnline : d.isOnline,
       lastSeenAt: lastSeenAt?.toISOString() ?? null,
       isActive: d.isActive,
+      gatewayDoor: d.controllerId !== null,
+      doorContact: d.doorContact,
+      doorState: currentDoorState(d),
       metadata: (d.metadata ?? {}) as Record<string, unknown>,
       createdAt: d.createdAt.toISOString(),
     };

@@ -260,6 +260,7 @@ export const UpdateDeviceSchema = CreateDeviceSchema.partial()
     provider: LockProviderEnum.nullable().optional(),
     controlUrl: z.string().url().max(500).nullable().optional(),
     controlSecret: z.string().trim().min(8).max(200).nullable().optional(),
+    doorContact: z.boolean().optional(),
   })
   .refine((v) => Object.values(v).some((field) => field !== undefined), {
     message: 'Debes enviar al menos un campo',

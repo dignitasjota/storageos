@@ -5739,3 +5739,9 @@ sudo sysctl --system
 ```
 
 El compose fija la versión de Redis, le da 30 s para parar y le pone un tope de 1 GB.
+
+## §312. Estado en directo de las puertas (2026-12-23)
+
+En **Accesos → Puerta**, marca «Tiene contacto magnético» en cada puerta que lo tenga cableado. El panel muestra abierta, cerrada o forzada, con unos 10 segundos de retraso. Sin contacto no lo marques.
+
+Necesita la versión del gateway que lo lee (PR 13 de `trasteros-gateway`); con la anterior sale «Sin datos». Migración `20270621100000_door_state`.

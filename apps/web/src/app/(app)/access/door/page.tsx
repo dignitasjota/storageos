@@ -1,16 +1,18 @@
 'use client';
 
+import { useQueryClient } from '@tanstack/react-query';
 import { DoorOpen, KeyRound, LogIn, LogOut } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
-import type { DoorViewPersonDto, VisitorPinDto } from '@storageos/shared';
+import type { DoorViewDto, DoorViewPersonDto, VisitorPinDto } from '@storageos/shared';
 
 import { CustomerSearchSelect } from '@/components/customer-search-select';
 import { SectionError } from '@/components/dashboard/section-state';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -20,7 +22,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { useOpenDevice } from '@/lib/access/hooks';
+import { useOpenDevice, useUpdateDevice } from '@/lib/access/hooks';
 import { ApiError } from '@/lib/auth/api';
 import { useHasPermission } from '@/lib/auth/hooks';
 import { useFacilities } from '@/lib/facilities/hooks';
@@ -93,6 +95,11 @@ export default function DoorPage() {
               ))}
             </div>
           )}
+
+          <DoorStatesCard
+            doors={view.data.devices.filter((d) => d.gatewayDoor)}
+            canManage={canManage}
+          />
 
           <div className="grid gap-4 md:grid-cols-2">
             <PeopleCard
@@ -238,5 +245,94 @@ function VisitorPinCard({ facilityId }: { facilityId: string }) {
         )}
       </CardContent>
     </Card>
+  );
+}
+
+const DOOR_STATE = {
+  open: {
+    label: 'Abierta',
+    className: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200',
+  },
+  closed: {
+    label: 'Cerrada',
+    className: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200',
+  },
+  forced: {
+    label: 'Forzada',
+    className: 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200',
+  },
+} as const;
+
+function DoorStatesCard({
+  doors,
+  canManage,
+}: {
+  doors: DoorViewDto['devices'];
+  canManage: boolean;
+}) {
+  // Quien no puede activar el contacto solo ve las puertas que ya lo tienen.
+  const shown = canManage ? doors : doors.filter((d) => d.doorContact);
+  if (shown.length === 0) return null;
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base">Estado de las puertas</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {shown.map((d) => (
+          <DoorStateRow key={d.id} door={d} canManage={canManage} />
+        ))}
+        <p className="text-xs text-muted-foreground">
+          Necesita el contacto magnético cableado a la controladora. Sin él, no lo actives: la
+          puerta saldría siempre como cerrada.
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
+function DoorStateRow({
+  door,
+  canManage,
+}: {
+  door: DoorViewDto['devices'][number];
+  canManage: boolean;
+}) {
+  const update = useUpdateDevice(door.id);
+  const queryClient = useQueryClient();
+  const state = door.doorState ? DOOR_STATE[door.doorState] : null;
+
+  async function toggle(doorContact: boolean) {
+    try {
+      await update.mutateAsync({ doorContact });
+      await queryClient.invalidateQueries({ queryKey: ['access', 'door'] });
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se ha podido guardar.');
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+      <span className="font-medium">{door.name}</span>
+      <div className="flex items-center gap-4">
+        {door.doorContact && (
+          <span
+            className={`rounded-full px-2 py-0.5 text-xs font-medium ${state?.className ?? 'bg-muted text-muted-foreground'}`}
+          >
+            {state?.label ?? 'Sin datos'}
+          </span>
+        )}
+        {canManage && (
+          <label className="flex items-center gap-2 text-muted-foreground">
+            <Checkbox
+              checked={door.doorContact}
+              disabled={update.isPending}
+              onCheckedChange={(v) => void toggle(v === true)}
+            />
+            Tiene contacto magnético
+          </label>
+        )}
+      </div>
+    </div>
   );
 }

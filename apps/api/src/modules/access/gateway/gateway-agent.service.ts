@@ -192,7 +192,9 @@ export class GatewayAgentService {
         username: c.username,
         password: this.crypto.decryptString(c.passwordEncrypted, gw.tenantId),
         doors: c.doors.flatMap((d) =>
-          d.controllerDoor === null ? [] : [{ door: d.controllerDoor, name: d.name }],
+          d.controllerDoor === null
+            ? []
+            : [{ door: d.controllerDoor, name: d.name, contact: d.doorContact }],
         ),
         eventCursor: c.eventCursor,
       })),
@@ -227,7 +229,7 @@ export class GatewayAgentService {
                 doors: {
                   where: { isActive: true },
                   orderBy: { controllerDoor: 'asc' },
-                  select: { controllerDoor: true, name: true },
+                  select: { controllerDoor: true, name: true, doorContact: true },
                 },
               },
             },
@@ -731,6 +733,18 @@ export class GatewayAgentService {
             ? { isOnline: true, lastSeenAt: now, lastHeartbeatAt: now, offlineNotifiedAt: null }
             : { isOnline: false },
         });
+        // Estado de las puertas con contacto; de las que no vienen, no se sabe.
+        const states = c.online ? (c.doorStates ?? []) : [];
+        await tx.accessDevice.updateMany({
+          where: { controllerId: c.id, controllerDoor: { notIn: states.map((s) => s.door) } },
+          data: { doorState: null, doorStateAt: null },
+        });
+        for (const s of states) {
+          await tx.accessDevice.updateMany({
+            where: { controllerId: c.id, controllerDoor: s.door, doorContact: true },
+            data: { doorState: s.state, doorStateAt: now },
+          });
+        }
       }
     }, gw.tenantId);
 

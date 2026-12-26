@@ -18,6 +18,7 @@ import { todayInTimezone } from '../../common/format';
 import { PrismaService } from '../database/prisma.service';
 
 import { AccessCredentialsService } from './access-credentials.service';
+import { currentDoorState } from './door-state';
 
 import type { Request } from 'express';
 
@@ -74,7 +75,16 @@ export class AccessDoorController {
         tx.accessDevice.findMany({
           // Las puertas del local; las cerraduras de cada trastero van en Dispositivos.
           where: { facilityId: facility.id, isActive: true, unitId: null },
-          select: { id: true, name: true, lastSeenAt: true },
+          select: {
+            id: true,
+            name: true,
+            lastSeenAt: true,
+            controllerId: true,
+            doorContact: true,
+            doorState: true,
+            doorStateAt: true,
+            controller: { select: { isOnline: true, gateway: { select: { lastSeenAt: true } } } },
+          },
           orderBy: { name: 'asc' },
         }),
         tx.contract.findMany({
@@ -134,6 +144,9 @@ export class AccessDoorController {
           id: d.id,
           name: d.name,
           lastSeenAt: d.lastSeenAt?.toISOString() ?? null,
+          gatewayDoor: d.controllerId !== null,
+          doorContact: d.doorContact,
+          doorState: currentDoorState(d),
         })),
         moveIns: ins.map(person),
         moveOuts: outs.map(person),

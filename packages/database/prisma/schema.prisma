@@ -5448,6 +5448,11 @@ model AccessDevice {
   /// Puerta de una controladora que lleva un gateway (provider = 'gateway').
   controllerId           String?          @map("controller_id") @db.Uuid
   controllerDoor         Int?             @map("controller_door")
+  /// Puerta de gateway con contacto magnético: se muestra si está abierta.
+  doorContact            Boolean          @default(false) @map("door_contact")
+  /// 'open' | 'closed' | 'forced', según el último estado del gateway.
+  doorState              String?          @map("door_state")
+  doorStateAt            DateTime?        @map("door_state_at") @db.Timestamptz(6)
   metadata               Json             @default("{}")
   createdAt              DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt              DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)

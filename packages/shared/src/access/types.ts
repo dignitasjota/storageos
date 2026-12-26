@@ -59,6 +59,8 @@ export interface AccessCredentialWithSecretDto extends AccessCredentialDto {
   revealedSecret: string | null;
 }
 
+export type DoorStateValue = 'open' | 'closed' | 'forced';
+
 export interface AccessDeviceDto {
   id: string;
   facilityId: string;
@@ -79,6 +81,11 @@ export interface AccessDeviceDto {
   isOnline: boolean;
   lastSeenAt: string | null;
   isActive: boolean;
+  /** Puerta de un gateway (solo estas pueden decir si están abiertas). */
+  gatewayDoor: boolean;
+  doorContact: boolean;
+  /** Null: sin contacto, o sin noticias recientes. */
+  doorState: DoorStateValue | null;
   metadata: Record<string, unknown>;
   createdAt: string;
 }
