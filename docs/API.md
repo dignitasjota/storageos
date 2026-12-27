@@ -2453,6 +2453,8 @@ Páginas propias por promoción en la web del tenant, con el estilo de su planti
 - `PUT /me/app-lock/pin {pin}` (4-6 cifras; 204) y `DELETE /me/app-lock/pin` (204).
 - `POST /me/app-lock/passkeys/options` → opciones WebAuthn de alta (autenticador del dispositivo, verificación del usuario obligatoria); `POST /me/app-lock/passkeys {response, label}` (204; 400 `passkey_invalid` / `passkey_challenge_expired`); `DELETE /me/app-lock/passkeys/:id` (204; 404 `passkey_not_found`).
 - `POST /me/app-lock/unlock/options` → opciones WebAuthn de desbloqueo (400 `no_passkeys`); `POST /me/app-lock/unlock/passkey {response}` → `{unlocked: true}` (401 `passkey_unknown` / `passkey_failed`); `POST /me/app-lock/unlock/pin {pin}` → `{unlocked: true}` (400 `wrong_pin` con `details.attemptsLeft`, 400 `no_pin`; al 5.º fallo seguido 401 `app_lock_exhausted` y se cierran todas las sesiones). Ambos con el límite de peticiones del login.
+- `POST /me/app-lock/arm` (204): la app instalada lo llama al abrirse; desde entonces el servidor aplica el bloqueo a esa sesión. Pasados 18 min sin peticiones, y si el usuario tiene PIN o llave, todo responde 403 `app_locked` salvo `GET /auth/me`, `GET /me/app-lock`, los desbloqueos y cerrar sesión (renovar el token sigue funcionando). Desbloquear con el PIN o la llave la reabre.
+- El token de acceso lleva el id de su sesión (`sid`): cerrar esa sesión (Perfil, salir, cambiar la contraseña, reuso del refresh) lo invalida al momento (401 `session_revoked`).
 
 ### Equipo — avisos en el dispositivo (`/me/push`, 2026-10-22)
 

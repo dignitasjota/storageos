@@ -278,13 +278,23 @@ describe('Configuración: tu cuenta y equipo (arreglos)', () => {
     const setup = await http().post('/auth/2fa/setup').set(auth(owner.accessToken)).expect(201);
     expect(setup.body.otpauthUri as string).toContain('issuer=TrasterOS');
 
+    // Otra sesión suya: es la que se intentará renovar (al bloquearla se cierra,
+    // y su token de acceso con ella).
+    const second = await http()
+      .post('/auth/login')
+      .send({ tenantSlug: owner.slug, email: owner.email, password: owner.password })
+      .expect(200);
+    const secondCookie = ([] as string[])
+      .concat(second.headers['set-cookie'] ?? [])
+      .find((c) => c.startsWith('refresh_token='))!;
+
     // Sin 2FA y con la regla activa: la renovación pide activarla y borra la cookie.
     await http()
       .patch('/settings/tenant/security')
       .set(auth(owner.accessToken))
       .send({ requireTwoFactorForManagers: true })
       .expect(200);
-    const blocked = await http().post('/auth/refresh').set('Cookie', owner.refreshCookie);
+    const blocked = await http().post('/auth/refresh').set('Cookie', secondCookie);
     expect(blocked.status).toBe(403);
     expect(blocked.body.code).toBe('two_factor_enrolment_required');
     expect(typeof blocked.body.details?.enrolmentToken).toBe('string');

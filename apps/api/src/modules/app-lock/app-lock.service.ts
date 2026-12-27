@@ -25,6 +25,7 @@ import {
 } from '@storageos/shared';
 
 import { AuditService } from '../auth/audit.service';
+import { familyWhere } from '../auth/session-family';
 import { SessionsService } from '../auth/sessions.service';
 import { PrismaService } from '../database/prisma.service';
 import { SecurityEventsService } from '../security-events/security-events.service';
@@ -77,6 +78,19 @@ export class AppLockService {
       })),
       idleMinutes: APP_LOCK_IDLE_MINUTES,
     };
+  }
+
+  /** Empieza a contar la actividad de esta sesión (si aún no contaba). */
+  async arm(tenantId: string, userId: string, sessionId: string | undefined): Promise<void> {
+    if (!sessionId) return;
+    await this.prisma.withTenant(
+      (tx) =>
+        tx.session.updateMany({
+          where: { userId, revokedAt: null, appActiveAt: null, ...familyWhere(sessionId) },
+          data: { appActiveAt: new Date() },
+        }),
+      tenantId,
+    );
   }
 
   async setPin(tenantId: string, userId: string, pin: string, meta: RequestMeta): Promise<void> {
@@ -239,6 +253,7 @@ export class AppLockService {
     tenantId: string,
     userId: string,
     response: AuthenticationResponseJSON,
+    sessionId?: string,
   ): Promise<AppLockUnlockResultDto> {
     const expectedChallenge = await this.takeChallenge(tenantId, userId);
     const passkey = await this.prisma.withTenant(
@@ -285,6 +300,7 @@ export class AppLockService {
       });
       await tx.user.update({ where: { id: userId }, data: { appPinFailedAttempts: 0 } });
     }, tenantId);
+    await this.markUnlocked(tenantId, userId, sessionId);
     return { unlocked: true };
   }
 
@@ -293,6 +309,7 @@ export class AppLockService {
     userId: string,
     pin: string,
     meta: RequestMeta,
+    sessionId?: string,
   ): Promise<AppLockUnlockResultDto> {
     const user = await this.prisma.withTenant(
       (tx) =>
@@ -317,6 +334,7 @@ export class AppLockService {
           tenantId,
         );
       }
+      await this.markUnlocked(tenantId, userId, sessionId);
       return { unlocked: true };
     }
     await this.securityEvents.record({
@@ -356,6 +374,23 @@ export class AppLockService {
       message: `PIN incorrecto. Te ${left === 1 ? 'queda 1 intento' : `quedan ${left} intentos`}.`,
       details: { attemptsLeft: left },
     });
+  }
+
+  /** Desbloqueado: la sesión vuelve a contar como recién usada. */
+  private async markUnlocked(
+    tenantId: string,
+    userId: string,
+    sessionId: string | undefined,
+  ): Promise<void> {
+    if (!sessionId) return;
+    await this.prisma.withTenant(
+      (tx) =>
+        tx.session.updateMany({
+          where: { userId, revokedAt: null, appActiveAt: { not: null }, ...familyWhere(sessionId) },
+          data: { appActiveAt: new Date() },
+        }),
+      tenantId,
+    );
   }
 
   private async saveChallenge(tenantId: string, userId: string, challenge: string): Promise<void> {

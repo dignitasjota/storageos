@@ -16,7 +16,7 @@ import { insensitiveEquals } from '../../common/insensitive-match';
 import { escapeHtml } from '../../common/tenant-email-layout';
 import { tenantTwoFactorPolicy, TWO_FACTOR_POLICY_SELECT } from '../../common/two-factor-policy';
 import { AuditService } from '../auth/audit.service';
-import { disconnectNoticeDevices, SessionsService } from '../auth/sessions.service';
+import { SessionsService } from '../auth/sessions.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 import { EmailService } from '../email/email.service';
@@ -495,6 +495,7 @@ export class UsersService {
     tenantId: string;
     userId: string;
     currentSessionId: string | null;
+    currentFamilyId?: string | null;
     input: ChangePasswordInput;
     meta: RequestMeta;
   }): Promise<void> {
@@ -527,15 +528,12 @@ export class UsersService {
 
     // Revoca todas las sesiones del user EXCEPTO la actual (que sigue
     // valida tras el cambio).
-    await this.admin.session.updateMany({
-      where: {
-        userId: user.id,
-        revokedAt: null,
-        ...(args.currentSessionId ? { id: { not: args.currentSessionId } } : {}),
-      },
-      data: { revokedAt: new Date(), revokedReason: 'logout_all' },
+    await this.sessions.revokeOthers({
+      tenantId: args.tenantId,
+      userId: user.id,
+      keepSessionId: args.currentSessionId ?? null,
+      keepFamilyId: args.currentFamilyId ?? null,
     });
-    await disconnectNoticeDevices(this.admin, user.id);
 
     await this.audit.write({
       tenantId: args.tenantId,

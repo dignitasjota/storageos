@@ -561,7 +561,7 @@ export class InvitationsService {
       throw new Error('Tenant sin suscripcion');
     }
 
-    const { refreshToken } = await this.sessions.createForLogin({
+    const { session, refreshToken } = await this.sessions.createForLogin({
       tenantId: record.tenantId,
       userId: user.id,
       userAgent: meta.userAgent,
@@ -578,6 +578,7 @@ export class InvitationsService {
         : permissionsForRole(user.role),
       facilityScope: facilityIds.length > 0 ? facilityIds : null,
       tenantRoleId: customRole?.id ?? null,
+      sessionId: session.id,
     });
 
     const userDto: UserDto = {

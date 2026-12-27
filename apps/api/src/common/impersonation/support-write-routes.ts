@@ -116,6 +116,7 @@ export const SUPPORT_WRITE_ROUTES: Record<
   },
   AppLockController: {
     account: [
+      'arm',
       'register',
       'registrationOptions',
       'removePasskey',

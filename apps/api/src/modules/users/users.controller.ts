@@ -249,11 +249,14 @@ export class UsersController {
   async revokeSession(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', new ParseUUIDPipe()) id: string,
+    @Req() req: Request,
   ): Promise<void> {
     const ok = await this.sessions.revokeOwn({
       tenantId: user.tenantId,
       userId: user.sub,
       sessionId: id,
+      keepSessionId: this.currentSessionId(req, user.tenantId),
+      keepFamilyId: user.sessionId ?? null,
     });
     if (!ok)
       throw new NotFoundException({ code: 'session_not_found', message: 'Sesión no encontrada' });
@@ -269,6 +272,7 @@ export class UsersController {
       tenantId: user.tenantId,
       userId: user.sub,
       keepSessionId: this.currentSessionId(req, user.tenantId),
+      keepFamilyId: user.sessionId ?? null,
     });
     return { revoked };
   }
@@ -304,6 +308,7 @@ export class UsersController {
       tenantId: user.tenantId,
       userId: user.sub,
       currentSessionId,
+      currentFamilyId: user.sessionId ?? null,
       input,
       meta: extractMeta(req),
     });

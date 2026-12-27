@@ -43,6 +43,7 @@ interface TxMock {
     updateMany: jest.Mock;
     count: jest.Mock;
     findMany: jest.Mock;
+    findFirst: jest.Mock;
   };
 }
 
@@ -70,6 +71,7 @@ function buildTx(): TxMock {
       count: jest.fn().mockResolvedValue(1),
       // Sesiones emitidas a partir de la presentada (ninguna por defecto).
       findMany: jest.fn().mockResolvedValue([]),
+      findFirst: jest.fn().mockResolvedValue(null),
     },
   };
 }
@@ -88,6 +90,8 @@ function buildSession(overrides: Partial<Session> = {}): Session {
     revokedAt: null,
     revokedReason: null,
     rotatedFromId: null,
+    familyId: null,
+    appActiveAt: null,
     installedApp: false,
     createdAt: now,
     ...overrides,
@@ -170,7 +174,11 @@ describe('SessionsService', () => {
       );
       expect(tx.session.create).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({ rotatedFromId: SESSION_ID, userId: USER_ID }),
+          data: expect.objectContaining({
+            rotatedFromId: SESSION_ID,
+            userId: USER_ID,
+            familyId: SESSION_ID,
+          }),
         }),
       );
       expect(result.userId).toBe(USER_ID);
@@ -407,15 +415,28 @@ describe('SessionsService', () => {
   });
 
   describe('revoke', () => {
-    it('marca la sesion solo si esta activa (revokedAt=null)', async () => {
+    it('cierra las filas vivas de la familia de la sesion', async () => {
+      tx.session.findFirst.mockResolvedValue({ id: SESSION_ID, userId: USER_ID, familyId: 'root' });
       tx.session.updateMany.mockResolvedValue({ count: 1 });
       await svc.revoke({ tenantId: TENANT_A, sessionId: SESSION_ID });
       expect(tx.session.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { id: SESSION_ID, revokedAt: null },
+          where: {
+            userId: USER_ID,
+            revokedAt: null,
+            OR: [{ familyId: 'root' }, { id: 'root', familyId: null }],
+          },
           data: expect.objectContaining({ revokedReason: 'logout' }),
         }),
       );
+    });
+
+    it('no cierra nada si la sesion no es del usuario indicado', async () => {
+      await svc.revoke({ tenantId: TENANT_A, sessionId: SESSION_ID, userId: USER_ID });
+      expect(tx.session.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: SESSION_ID, userId: USER_ID } }),
+      );
+      expect(tx.session.updateMany).not.toHaveBeenCalled();
     });
   });
 
