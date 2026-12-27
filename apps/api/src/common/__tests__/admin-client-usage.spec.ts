@@ -11,8 +11,8 @@ import * as ts from 'typescript';
  *  - en cada fichero no puede haber más consultas sin `tenantId` sobre tablas de
  *    tenant que las que había.
  *
- * Para una consulta nueva: usa `PrismaService.withTenant` o pon `tenantId` en el
- * `where`/`data`. Si de verdad tiene que cruzar tenants (un repaso, un webhook),
+ * Para una consulta nueva: usa `PrismaService.withTenant`, el cliente atado al
+ * tenant (`admin.forTenant(tenantId)`) o pon `tenantId` en el `where`/`data`. Si de verdad tiene que cruzar tenants (un repaso, un webhook),
  * regenera la lista con `UPDATE_ADMIN_BASELINE=1 pnpm -F api test
  * admin-client-usage` y explícalo en la PR.
  */
@@ -136,6 +136,13 @@ describe('uso del cliente administrador', () => {
           await this.admin.invoice.findUnique({ where: { id, tenantId } });
           await this.admin.$transaction(async (tx) => tx.contract.update({ where: { id } }));
           await this.admin.tenant.findUnique({ where: { id } });
+          // Atado al tenant: no cuentan.
+          await this.admin.forTenant(tenantId).invoice.findUnique({ where: { id } });
+          await this.admin
+            .forTenant(tenantId)
+            .$transaction(async (tx) => tx.contract.update({ where: { id } }));
+          const db = this.admin.forTenant(tenantId);
+          await db.invoice.findUnique({ where: { id } });
         }
       }`;
     expect(unscopedQueries(code, models)).toBe(2);
