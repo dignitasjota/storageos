@@ -5,6 +5,7 @@ import { DataRetentionService } from '../src/modules/data-retention/data-retenti
 import { PrismaAdminService } from '../src/modules/database/prisma-admin.service';
 import { FilesService } from '../src/modules/files/files.service';
 
+import { anonymizeNow } from './helpers/anonymize';
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { cleanupSuperAdmins, seedSuperAdmin } from './helpers/super-admin';
 import { cleanupTestTenants, setTenantFeatureOverride } from './helpers/tenant-fixtures';
@@ -181,7 +182,7 @@ describe('RGPD de WhatsApp (e2e)', () => {
     await request(app.getHttpServer())
       .post(`/admin/tenants/${tenantId}/anonymize`)
       .set(adminAuth)
-      .send({ reason: 'baja del cliente (prueba)', exported: true })
+      .send({ reason: 'baja del cliente (prueba)', ...(await anonymizeNow(prismaAdmin, tenantId)) })
       .expect(200);
     const after = await prismaAdmin.whatsappConversation.findMany({
       where: { tenantId },

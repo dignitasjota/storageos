@@ -25,6 +25,7 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import { CustomDomainCheckService } from '../users/custom-domain-check.service';
 
 import { AdminTenantInteractionsService } from './admin-tenant-interactions.service';
+import { anonymizeBlock, recentExportAt } from './anonymize-guards';
 import { SuperAdminAuditService } from './super-admin-audit.service';
 
 import type {
@@ -167,7 +168,7 @@ export class AdminTenantToolsService {
   // ------------------------------------------------------- antes de anonimizar
 
   async anonymizePreview(tenantId: string): Promise<AdminAnonymizePreviewDto> {
-    await this.tenantOrThrow(tenantId);
+    const tenant = await this.tenantOrThrow(tenantId);
     const [customers, users, activeContracts, invoicesKept, sub, mandate, connect] =
       await Promise.all([
         this.admin.customer.count({
@@ -277,7 +278,19 @@ export class AdminTenantToolsService {
           'No se puede anonimizar con un gateway conectado: revoca antes los accesos para que se quiten de las controladoras y desconéctalo.',
       });
     }
-    return { customers, users, activeContracts, invoicesKept, warnings };
+    const [blocked, exportedAt] = await Promise.all([
+      anonymizeBlock(this.admin, tenant),
+      recentExportAt(this.admin, tenantId),
+    ]);
+    return {
+      customers,
+      users,
+      activeContracts,
+      invoicesKept,
+      warnings,
+      blocked,
+      recentExportAt: exportedAt?.toISOString() ?? null,
+    };
   }
 
   // ------------------------------------------------------------ en riesgo

@@ -1230,16 +1230,19 @@ function AnonymizeDialog({
   const preview = useAnonymizePreview(tenantId, open);
   const [step, setStep] = useState(1);
   const [churn, setChurn] = useState('');
-  const [exported, setExported] = useState(false);
+  const [force, setForce] = useState(false);
   const [reason, setReason] = useState('');
   const [graceDays, setGraceDays] = useState(30);
   const [confirmSlug, setConfirmSlug] = useState('');
   const slugMatches = confirmSlug.trim() === tenantSlug;
+  const recentExportAt = preview.data?.recentExportAt ?? null;
+  const blocked = preview.data?.blocked ?? null;
+  const exportOk = !!recentExportAt || force;
 
   function close() {
     setStep(1);
     setChurn('');
-    setExported(false);
+    setForce(false);
     setReason('');
     setGraceDays(30);
     setConfirmSlug('');
@@ -1247,11 +1250,12 @@ function AnonymizeDialog({
   }
 
   async function submit() {
-    if (!slugMatches || !exported || reason.trim().length < 3) return;
+    if (!slugMatches || !exportOk || blocked || reason.trim().length < 3) return;
     try {
       const result = await anonymize.mutateAsync({
         reason: reason.trim(),
-        exported: true,
+        confirmSlug: confirmSlug.trim(),
+        ...(recentExportAt ? {} : { force: true }),
         graceDays,
         ...(churn ? { churnReason: churn as 'other' } : {}),
       });
@@ -1274,7 +1278,13 @@ function AnonymizeDialog({
 
   const STEPS = ['Cortar cobros', 'Exportar', 'Qué se borra', 'Confirmar'];
   const canNext =
-    step === 1 ? cancelled || !!churn : step === 2 ? exported : step === 3 ? !!preview.data : true;
+    step === 1
+      ? !!preview.data && !blocked && (cancelled || !!churn)
+      : step === 2
+        ? exportOk
+        : step === 3
+          ? !!preview.data
+          : true;
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && close()}>
@@ -1304,7 +1314,17 @@ function AnonymizeDialog({
 
         {step === 1 && (
           <div className="space-y-2 text-sm">
-            {cancelled ? (
+            {preview.isError && (
+              <AdminError
+                message="No se pudo comprobar este tenant."
+                onRetry={() => void preview.refetch()}
+              />
+            )}
+            {blocked ? (
+              <p className="rounded-md border border-destructive/40 p-2 text-destructive">
+                {blocked.message}
+              </p>
+            ) : cancelled ? (
               <p>Ya está dado de baja (o lo tiene programado): no se le cobra nada más.</p>
             ) : (
               <>
@@ -1333,15 +1353,22 @@ function AnonymizeDialog({
         {step === 2 && (
           <div className="space-y-2 text-sm">
             <p>Si el cliente quiere sus datos, expórtalos ahora (después ya no se puede).</p>
-            <ExportNowButton tenantId={tenantId} onDone={() => setExported(true)} />
-            <label className="flex items-start gap-2">
-              <Checkbox
-                checked={exported}
-                onCheckedChange={(v) => setExported(v === true)}
-                className="mt-0.5"
-              />
-              <span>Ya he exportado sus datos (o el cliente no los quiere)</span>
-            </label>
+            <ExportNowButton tenantId={tenantId} onDone={() => void preview.refetch()} />
+            {recentExportAt ? (
+              <p>Exportados el {new Date(recentExportAt).toLocaleDateString('es-ES')}.</p>
+            ) : (
+              <label className="flex items-start gap-2">
+                <Checkbox
+                  checked={force}
+                  onCheckedChange={(v) => setForce(v === true)}
+                  className="mt-0.5"
+                />
+                <span>
+                  No hay una exportación reciente: anonimizar sin ella (el cliente no quiere sus
+                  datos)
+                </span>
+              </label>
+            )}
           </div>
         )}
 

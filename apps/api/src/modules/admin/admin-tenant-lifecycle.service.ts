@@ -7,6 +7,8 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  ANONYMIZE_EXPORT_MAX_AGE_DAYS,
+  DEFAULT_ANONYMIZE_GRACE_DAYS,
   renderAdminEmail,
   type AdminAnonymizeResultDto,
   type AdminConsistencyIssueDto,
@@ -33,6 +35,7 @@ import { EmailService } from '../email/email.service';
 import { AdminBillingOpsService, type SubscriptionStatePatch } from './admin-billing-ops.service';
 import { AdminTenantsService } from './admin-tenants.service';
 import { AdminTodayService } from './admin-today.service';
+import { anonymizeBlock, recentExportAt } from './anonymize-guards';
 import { SuperAdminAuditService } from './super-admin-audit.service';
 
 import type { Env } from '../../config/env.schema';
@@ -331,7 +334,8 @@ export class AdminTenantLifecycleService {
   // ============================================================ anonimizar
 
   /**
-   * Anonimizar: sin días de gracia, ahora (lo de siempre). Con días, se da de
+   * Anonimizar, con el identificador confirmado y una exportación reciente (o
+   * `force`). Con `graceDays: 0`, ahora. Con días (7 si no se indican), se da de
    * baja si no lo estaba (deja de cobrarse), se programa, se avisa a los
    * propietarios por correo y se puede cancelar hasta ese día.
    */
@@ -340,12 +344,34 @@ export class AdminTenantLifecycleService {
     input: AnonymizeTenantInput,
     meta: Meta,
   ): Promise<AdminAnonymizeResultDto> {
-    const graceDays = input.graceDays ?? 0;
+    let t = await this.tenantOrThrow(tenantId);
+    if (input.confirmSlug !== t.slug) {
+      throw new BadRequestException({
+        code: 'confirm_slug_mismatch',
+        message: 'El identificador no coincide con el del tenant.',
+      });
+    }
+    const blocked = await anonymizeBlock(this.admin, t);
+    if (blocked) {
+      throw new ConflictException(blocked);
+    }
+    if (!input.force && !(await recentExportAt(this.admin, tenantId))) {
+      throw new ConflictException({
+        code: 'export_required',
+        message: `No hay una exportación de sus datos de los últimos ${ANONYMIZE_EXPORT_MAX_AGE_DAYS} días. Expórtalos o confirma que se anonimiza sin exportación.`,
+      });
+    }
+    const withoutExport = input.force ? { withoutExport: true } : {};
+    const graceDays = input.graceDays ?? DEFAULT_ANONYMIZE_GRACE_DAYS;
     if (graceDays === 0) {
       const res = await this.tenants.anonymize(tenantId, { ...meta, reason: input.reason });
+      if (input.force) {
+        await this.trace(tenantId, 'admin.tenant.anonymized_without_export', meta, {
+          reason: input.reason,
+        });
+      }
       return { ...res, scheduledFor: null };
     }
-    let t = await this.tenantOrThrow(tenantId);
     if (t.anonymizeScheduledAt) {
       throw new ConflictException({
         code: 'anonymize_already_scheduled',
@@ -377,6 +403,7 @@ export class AdminTenantLifecycleService {
       reason: input.reason,
       scheduledFor: at.toISOString(),
       graceDays,
+      ...withoutExport,
     });
     return { tenantId, scheduledFor: at.toISOString(), anonymizedCustomers: 0, anonymizedUsers: 0 };
   }

@@ -77,6 +77,7 @@ import { FilesService } from '../files/files.service';
 
 import { INTENSITY_UNITS, loadFeatureIntensity } from './adoption-intensity';
 import { ADOPTION_SIGNALS, adoptionLimits, pickRecommendedPlan } from './adoption-rules';
+import { anonymizeBlock } from './anonymize-guards';
 import { SuperAdminAuditService } from './super-admin-audit.service';
 import { TenantHealthService } from './tenant-health.service';
 
@@ -2635,6 +2636,11 @@ export class AdminTenantsService {
    */
   async anonymize(tenantId: string, meta: ActionMeta): Promise<AnonymizeTenantResult> {
     const existing = await this.findOrThrow(tenantId);
+    // Aquí y no solo al pedirla: también corta las programadas.
+    const blocked = await anonymizeBlock(this.admin, existing);
+    if (blocked) {
+      throw new ConflictException(blocked);
+    }
     // Un gateway conectado tiene códigos en las controladoras del local; al anonimizar se
     // borra y ya no podría quitarlos: abrirían para siempre. Se desconecta antes, a propósito.
     const connected = await this.admin.gateway.findMany({

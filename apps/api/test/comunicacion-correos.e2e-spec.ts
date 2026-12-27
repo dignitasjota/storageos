@@ -7,6 +7,7 @@ import { PlatformEmailLogService } from '../src/modules/email/platform-email-log
 import { EMAIL_PROVIDER, type EmailProvider } from '../src/modules/email/providers/email-provider';
 import { JOB_EMAIL_SEND } from '../src/modules/queues/queue-names';
 
+import { anonymizeNow } from './helpers/anonymize';
 import { registerVerifiedUser, type VerifiedUser } from './helpers/auth-flow';
 import { deleteAllMessages, getMessageHeaders, waitForEmail } from './helpers/mailpit';
 import { cleanupSuperAdmins, seedSuperAdmin } from './helpers/super-admin';
@@ -380,7 +381,7 @@ describe('Comunicación: Correos enviados (e2e)', () => {
     await http()
       .post(`/admin/tenants/${owner.tenantId}/anonymize`)
       .set(superAuth)
-      .send({ reason: 'Derecho al olvido', exported: true })
+      .send({ reason: 'Derecho al olvido', ...(await anonymizeNow(db, owner.tenantId)) })
       .expect(200);
     const left = await db.platformEmailLog.findMany({
       where: { OR: [{ recipient: owner.email.toLowerCase() }, { tenantId: owner.tenantId }] },

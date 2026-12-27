@@ -2,6 +2,7 @@ import { hash as argonHash } from '@node-rs/argon2';
 import { PrismaClient } from '@storageos/database';
 import request from 'supertest';
 
+import { anonymizeNow } from './helpers/anonymize';
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { signedContractFor } from './helpers/contract-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
@@ -147,7 +148,7 @@ describe('Admin: revisión del apartado Tenants (e2e)', () => {
     await http()
       .post(`/admin/tenants/${owner.tenantId}/anonymize`)
       .set(admin())
-      .send({ reason: 'Baja y derecho al olvido', exported: true })
+      .send({ reason: 'Baja y derecho al olvido', ...(await anonymizeNow(db, owner.tenantId)) })
       .expect(200);
 
     const tenantId = owner.tenantId;

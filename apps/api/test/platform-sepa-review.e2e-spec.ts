@@ -7,6 +7,7 @@ import { PlatformSepaRetentionService } from '../src/modules/billing-saas/platfo
 import { subscriptionDueOf } from '../src/modules/billing-saas/subscription-due.loader';
 import { PrismaAdminService } from '../src/modules/database/prisma-admin.service';
 
+import { anonymizeNow } from './helpers/anonymize';
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { madridToday } from './helpers/madrid-date';
 import { assignPlatformCoupon } from './helpers/platform-coupon';
@@ -519,7 +520,7 @@ describe('Platform SEPA — revisión (e2e)', () => {
     await http()
       .post(`/admin/tenants/${t.tenantId}/anonymize`)
       .set(admin())
-      .send({ reason: 'baja RGPD', exported: true })
+      .send({ reason: 'baja RGPD', ...(await anonymizeNow(db, t.tenantId)) })
       .expect(200);
     const item = await itemOf(remId);
     expect(item.itemStatus).not.toBe('pending');
