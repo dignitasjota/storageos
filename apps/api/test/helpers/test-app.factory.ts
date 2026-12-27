@@ -7,6 +7,7 @@ import cookieParser from 'cookie-parser';
 import { raw } from 'express';
 
 import { AppModule } from '../../src/app.module';
+import { createCorsDelegate } from '../../src/common/cors-origin';
 import { HttpExceptionFilter } from '../../src/common/filters/http-exception.filter';
 import { bankFileJsonParser } from '../../src/common/http/bank-file-body';
 import { importFileJsonParser } from '../../src/common/http/import-file-body';
@@ -14,6 +15,7 @@ import { inboundEmailBodyParser } from '../../src/common/http/inbound-email-body
 import { signatureJsonParser } from '../../src/common/http/signature-body';
 import { configureTrustProxy } from '../../src/common/http/trust-proxy';
 import { legacyRedirectHandler } from '../../src/common/middleware/legacy-redirect.middleware';
+import { resolveOriginPolicy } from '../../src/common/security/origin-policy';
 import { RedisThrottlerStorage } from '../../src/modules/security-events/redis-throttler-storage';
 
 import type { INestApplication } from '@nestjs/common';
@@ -33,13 +35,18 @@ export interface CreateTestAppOptions {
    * responde con 308. Usalo solo en specs que verifican el redirect.
    */
   rewriteLegacyToV1?: boolean;
+  /**
+   * Con un valor, activa CORS igual que `main.ts`; decide qué hosts son webs de
+   * negocios (en `main.ts` se consulta la base de datos).
+   */
+  corsTenantHost?: (host: string) => Promise<boolean>;
 }
 
 /**
  * Arranca una instancia del AppModule lista para Supertest. Aplica
  * cookie-parser, el filtro global de excepciones y el versioning URI
- * (`/v1/...`), igual que `main.ts`. Helmet y CORS no se aplican (no
- * afectan al body de respuesta).
+ * (`/v1/...`), igual que `main.ts`. Helmet no se aplica y CORS solo si
+ * se pide (`corsTenantHost`).
  *
  * Particularidad de tests: por defecto se inserta un rewrite in-place
  * de URLs legacy a `/v1/...` (ver `CreateTestAppOptions.rewriteLegacyToV1`),
@@ -53,7 +60,7 @@ export interface CreateTestAppOptions {
  * se valida con smoke tests cURL (ver docs/API.md).
  */
 export async function createTestApp(options: CreateTestAppOptions = {}): Promise<INestApplication> {
-  const { rewriteLegacyToV1 = true } = options;
+  const { rewriteLegacyToV1 = true, corsTenantHost } = options;
 
   const moduleRef = await Test.createTestingModule({
     imports: [AppModule],
@@ -90,6 +97,10 @@ export async function createTestApp(options: CreateTestAppOptions = {}): Promise
   // Gateway de accesos: firma el cuerpo tal cual y lo lee su guard.
   app.use('/v1/gateway', raw({ type: () => true, limit: '1mb' }));
   app.use(cookieParser());
+  if (corsTenantHost) {
+    const policy = resolveOriginPolicy(app.get(ConfigService));
+    app.enableCors(createCorsDelegate({ ...policy, isTenantHost: corsTenantHost }));
+  }
 
   if (rewriteLegacyToV1) {
     app.use((req: Request, _res: Response, next: NextFunction) => {

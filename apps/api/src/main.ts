@@ -15,7 +15,7 @@ import { Logger } from 'nestjs-pino';
 import { cleanupOpenApiDoc } from 'nestjs-zod';
 
 import { AppModule } from './app.module';
-import { createCorsOrigin, createTenantHostCheck } from './common/cors-origin';
+import { createCorsDelegate, createTenantHostCheck } from './common/cors-origin';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { bankFileJsonParser } from './common/http/bank-file-body';
 import { importFileJsonParser } from './common/http/import-file-body';
@@ -23,6 +23,7 @@ import { inboundEmailBodyParser } from './common/http/inbound-email-body';
 import { signatureJsonParser } from './common/http/signature-body';
 import { configureTrustProxy } from './common/http/trust-proxy';
 import { legacyRedirectHandler } from './common/middleware/legacy-redirect.middleware';
+import { logOriginPolicy, resolveOriginPolicy } from './common/security/origin-policy';
 import { PrismaAdminService } from './modules/database/prisma-admin.service';
 import { RedisThrottlerStorage } from './modules/security-events/redis-throttler-storage';
 
@@ -80,9 +81,10 @@ async function bootstrap() {
   // Gateway de accesos: firma el cuerpo tal cual y lo lee su guard.
   app.use('/v1/gateway', raw({ type: () => true, limit: '1mb' }));
   app.use(cookieParser());
-  // CORS dinámico: orígenes fijos + dominios propios de tenant verificados
-  // (white-label) + subdominios `<slug>.<plataforma>` de negocios que existen
-  // (SEO web D4), resueltos con caché en memoria (TTL 5 min).
+  // CORS dinámico: los orígenes del panel entran en todo el API; los dominios
+  // propios verificados (white-label) y los subdominios `<slug>.<plataforma>` de
+  // negocios que existen (SEO web D4), solo en las rutas públicas y del área de
+  // clientes. Hosts resueltos con caché en memoria (TTL 5 min).
   const adminPrisma = app.get(PrismaAdminService);
   let platformHost: string | null = null;
   try {
@@ -90,10 +92,13 @@ async function bootstrap() {
   } catch {
     platformHost = null;
   }
-  app.enableCors({
-    origin: createCorsOrigin(
-      config.get('ALLOWED_ORIGINS', { infer: true }),
-      createTenantHostCheck({
+  const originPolicy = resolveOriginPolicy(config);
+  logOriginPolicy(originPolicy);
+  app.enableCors(
+    createCorsDelegate({
+      panelOrigins: originPolicy.panelOrigins,
+      protect: originPolicy.protect,
+      isTenantHost: createTenantHostCheck({
         platformHost,
         subdomainOf: tenantSubdomainOf,
         isVerifiedCustomDomain: async (host) => {
@@ -111,9 +116,8 @@ async function bootstrap() {
           return t !== null;
         },
       }),
-    ),
-    credentials: true,
-  });
+    }),
+  );
 
   // --- Legacy redirect ---
   // Captura rutas sin prefijo `/v1/` y responde 308 → `/v1/<path>`. Debe

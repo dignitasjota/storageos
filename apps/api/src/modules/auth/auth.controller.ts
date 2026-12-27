@@ -10,6 +10,7 @@ import {
   Res,
   UnauthorizedException,
   Logger,
+  UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiTags } from '@nestjs/swagger';
@@ -46,6 +47,7 @@ import {
   ThrottleRefresh,
   ThrottleRegister,
 } from '../../common/decorators/throttle-presets';
+import { PanelOriginGuard } from '../../common/guards/panel-origin.guard';
 import { isInstalledAppRequest } from '../../common/http/app-mode';
 import { respondThenRun } from '../../common/security/respond-then-run';
 
@@ -88,6 +90,7 @@ export class AuthController {
   @Public()
   @ThrottleLogin()
   @Post('login')
+  @UseGuards(PanelOriginGuard)
   @HttpCode(HttpStatus.OK)
   async login(
     @Body() input: LoginDto,
@@ -104,6 +107,7 @@ export class AuthController {
   @Public()
   @ThrottleRefresh()
   @Post('refresh')
+  @UseGuards(PanelOriginGuard)
   @HttpCode(HttpStatus.OK)
   async refresh(
     @Req() req: Request,
@@ -134,6 +138,7 @@ export class AuthController {
   @Public()
   @ThrottleRefresh()
   @Post('verify-email')
+  @UseGuards(PanelOriginGuard)
   @HttpCode(HttpStatus.OK)
   async verifyEmail(
     @Body() input: VerifyEmailDto,
@@ -193,6 +198,7 @@ export class AuthController {
 
   @AllowWhileAppLocked()
   @Post('logout')
+  @UseGuards(PanelOriginGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
   async logout(
     @CurrentUser() user: AuthenticatedUser,
@@ -215,6 +221,7 @@ export class AuthController {
 
   @AllowWhileAppLocked()
   @Post('logout-all')
+  @UseGuards(PanelOriginGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
   async logoutAll(
     @CurrentUser() user: AuthenticatedUser,
