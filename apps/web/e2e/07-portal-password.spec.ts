@@ -10,7 +10,14 @@
  */
 import { expect, test } from '@playwright/test';
 
-import { API_URL, WEB_URL, apiCreateCustomer, apiLogin, seedTestTenant } from './helpers';
+import {
+  API_URL,
+  WEB_URL,
+  apiCreateCustomer,
+  apiLogin,
+  seedTestTenant,
+  waitForEmail,
+} from './helpers';
 
 const PASSWORD = 'PortalE2e-2026!';
 
@@ -36,10 +43,23 @@ test('el inquilino entra con contraseña y, al revocar sus sesiones, vuelve al l
   });
   expect(consume.ok).toBeTruthy();
   const portalToken = ((await consume.json()) as { accessToken: string }).accessToken;
+  // La primera contraseña pide un código enviado al email de la ficha.
+  const portalHeaders = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${portalToken}`,
+  };
+  const codeRequest = await fetch(`${API_URL}/portal/me/security-code`, {
+    method: 'POST',
+    headers: portalHeaders,
+    body: JSON.stringify({ purpose: 'password' }),
+  });
+  expect(codeRequest.status).toBe(204);
+  const mail = await waitForEmail(email, { subjectIncludes: 'código' });
+  const code = mail.Text.match(/\b(\d{6})\b/)?.[1];
   const setPassword = await fetch(`${API_URL}/portal/me/password`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${portalToken}` },
-    body: JSON.stringify({ password: PASSWORD }),
+    headers: portalHeaders,
+    body: JSON.stringify({ password: PASSWORD, code }),
   });
   expect(setPassword.ok).toBeTruthy();
 
@@ -60,6 +80,7 @@ test('el inquilino entra con contraseña y, al revocar sus sesiones, vuelve al l
   });
 
   // --- El staff cierra las sesiones del portal del inquilino ---
+  // Sin cuerpo: por defecto también quita la contraseña.
   const revoke = await fetch(`${API_URL}/customers/${customer.id}/portal-link/revoke-sessions`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${accessToken}` },
