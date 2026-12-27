@@ -14,6 +14,7 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { AccessAlertsService } from './access-alerts.service';
 import { AccessRateLimitService } from './access-rate-limit.service';
+import { apiKeyPreview } from './device-api-key';
 import { LockProviderRegistry } from './providers/lock-provider.registry';
 
 import type { Env } from '../../config/env.schema';
@@ -277,10 +278,6 @@ export class AccessVerifyService {
   /**
    * Resuelve un device por hardwareId (o UUID) y valida la API key.
    * Devuelve null si no existe o la API key no matchea.
-   *
-   * NOTA: itera devices con `hardwareId` y verifica argon2 contra el hash.
-   * Para Fase 7 esto es aceptable; en Fase 8 puede optimizarse con un
-   * cache LRU en memoria o un prefix-index.
    */
   async authenticateDevice(args: ResolveDeviceArgs): Promise<AccessDevice | null> {
     // 1) intentar por UUID
@@ -290,26 +287,28 @@ export class AccessVerifyService {
         where: { id: args.deviceRef, isActive: true, facility: { deletedAt: null } },
       });
     }
-    // 2) fallback por hardwareId (puede haber varios tenants distintos). El
-    // `take` acota el peor caso de verificaciones argon2 en cadena si muchos
-    // devices (de varios tenants) llegaran a compartir el mismo hardwareId.
+    // 2) fallback por hardwareId, que solo es único dentro de cada tenant. No se
+    // recorta la lista (otro negocio dejaría fuera a este lector): la vista
+    // previa guardada de la clave deja como candidato, en la práctica, solo al
+    // suyo, así que tampoco se encadenan verificaciones argon2.
     if (!device) {
       const candidates = await this.admin.accessDevice.findMany({
-        where: { hardwareId: args.deviceRef, isActive: true, facility: { deletedAt: null } },
-        take: 20,
+        where: {
+          hardwareId: args.deviceRef,
+          isActive: true,
+          facility: { deletedAt: null },
+          apiKeyHash: { not: null },
+          OR: [{ apiKeyPreview: apiKeyPreview(args.apiKey) }, { apiKeyPreview: null }],
+        },
       });
       for (const candidate of candidates) {
         if (!candidate.apiKeyHash) continue;
         try {
-          if (await argonVerify(candidate.apiKeyHash, args.apiKey)) {
-            device = candidate;
-            break;
-          }
+          if (await argonVerify(candidate.apiKeyHash, args.apiKey)) return candidate;
         } catch {
           // fallthrough
         }
       }
-      if (device) return device;
       return null;
     }
     // device por UUID: verificar API key
