@@ -834,6 +834,8 @@
     },
     "enable": {
       "cta": "Activar 2FA",
+      "password": "Tu contraseña actual",
+      "continue": "Continuar",
       "scanTitle": "Paso 1 · Escanea el código",
       "scanBody": "Abre tu app de autenticación (Google Authenticator, 1Password, Authy...) y escanea este QR. Si no puedes escanearlo, copia el secreto manualmente.",
       "secretLabel": "Secreto",

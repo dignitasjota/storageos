@@ -138,9 +138,11 @@ export class AuthController {
     @Body() input: VerifyEmailDto,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
-  ): Promise<AuthSuccessResponse> {
+  ): Promise<AuthSuccessResponse | LoginRequires2faResponse | LoginRequires2faEnrolmentResponse> {
     const result = await this.authService.verifyEmail(input, this.extractMeta(req));
-    setTenantRefreshCookie(res, this.config, result.refreshToken);
+    if ('refreshToken' in result) {
+      setTenantRefreshCookie(res, this.config, result.refreshToken);
+    }
     return result.body;
   }
 

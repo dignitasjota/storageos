@@ -13,6 +13,7 @@ import type {
   Enrol2faRequiredVerifyInput,
   RecoveryCodesResponse,
   Regenerate2faRecoveryCodesInput,
+  Setup2faInput,
   Setup2faResponse,
   TwoFactorStatusResponse,
   Verify2faSetupInput,
@@ -31,7 +32,8 @@ export function useTwoFactorStatus(enabled = true) {
 
 export function useSetup2fa() {
   return useMutation({
-    mutationFn: () => apiFetch<Setup2faResponse>('/auth/2fa/setup', { method: 'POST' }),
+    mutationFn: (input: Setup2faInput) =>
+      apiFetch<Setup2faResponse>('/auth/2fa/setup', { method: 'POST', json: input }),
   });
 }
 

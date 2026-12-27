@@ -41,8 +41,13 @@ export function AcceptInvitationContent({ token }: { token: string }) {
 
   async function onSubmit(values: AcceptInvitationInput) {
     try {
-      await accept.mutateAsync(values);
-      navigateOutOfMeasurement(router, '/dashboard');
+      const result = await accept.mutateAsync(values);
+      navigateOutOfMeasurement(
+        router,
+        'requires2faEnrolment' in result
+          ? `/security/enrolment/${result.enrolmentToken}`
+          : '/dashboard',
+      );
     } catch (err) {
       if (err instanceof ApiError) {
         if (err.statusCode === 404 || err.statusCode === 410) {

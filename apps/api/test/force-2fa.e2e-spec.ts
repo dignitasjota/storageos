@@ -50,7 +50,8 @@ async function enable2fa(
 ): Promise<{ secret: string; recoveryCodes: string[] }> {
   const setup = await request(app.getHttpServer())
     .post('/auth/2fa/setup')
-    .set('Authorization', `Bearer ${accessToken}`);
+    .set('Authorization', `Bearer ${accessToken}`)
+    .send({ currentPassword: 'Secret123' });
   expect(setup.status).toBe(201);
   const secret = setup.body.secretBase32 as string;
   const verify = await request(app.getHttpServer())

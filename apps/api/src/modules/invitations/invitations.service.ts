@@ -10,6 +10,7 @@ import { ConfigService } from '@nestjs/config';
 import { hash as argonHash } from '@node-rs/argon2';
 import { permissionsForRole } from '@storageos/shared';
 
+import { twoFactorEnrolmentIfRequired } from '../../common/two-factor-policy';
 import { AuditService } from '../auth/audit.service';
 import { type AuthFlowResult, type RequestMeta } from '../auth/auth.service';
 import { SessionsService } from '../auth/sessions.service';
@@ -29,6 +30,7 @@ import type {
   AcceptInvitationInput,
   AuthSuccessResponse,
   InvitationDto,
+  LoginRequires2faEnrolmentResponse,
   InvitationStatus,
   InviteUserInput,
   Permission,
@@ -446,7 +448,7 @@ export class InvitationsService {
     token: string,
     input: AcceptInvitationInput,
     meta: RequestMeta,
-  ): Promise<AuthFlowResult<AuthSuccessResponse>> {
+  ): Promise<AuthFlowResult<AuthSuccessResponse> | { body: LoginRequires2faEnrolmentResponse }> {
     await this.assertIpAllowed(meta);
     const record = await this.invitationTokens.lookup(token);
     if (!record) {
@@ -560,6 +562,16 @@ export class InvitationsService {
     if (!subscription) {
       throw new Error('Tenant sin suscripcion');
     }
+
+    // Con la cuenta ya creada, la regla de dos pasos del negocio se aplica
+    // igual que al entrar: primero la activa y después tiene sesión.
+    const enrolment = await twoFactorEnrolmentIfRequired(
+      { admin: this.admin, tokens: this.tokens, audit: this.audit },
+      user,
+      tenant,
+      meta,
+    );
+    if (enrolment) return { body: enrolment };
 
     const { refreshToken } = await this.sessions.createForLogin({
       tenantId: record.tenantId,

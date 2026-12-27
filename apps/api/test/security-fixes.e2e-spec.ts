@@ -235,7 +235,11 @@ describe('Arreglos de Seguridad y Eventos de seguridad (e2e)', () => {
 
   it('un código de dos pasos malo del equipo es un evento', async () => {
     const owner = await registerVerifiedUser(app, 'fix2fa');
-    const setup = await http().post('/auth/2fa/setup').set(bearer(owner.accessToken)).expect(201);
+    const setup = await http()
+      .post('/auth/2fa/setup')
+      .set(bearer(owner.accessToken))
+      .send({ currentPassword: owner.password })
+      .expect(201);
     await http()
       .post('/auth/2fa/verify')
       .set(bearer(owner.accessToken))

@@ -30,7 +30,8 @@ describe('2FA TOTP (e2e)', () => {
   }> {
     const setup = await request(app.getHttpServer())
       .post('/auth/2fa/setup')
-      .set('Authorization', `Bearer ${accessToken}`);
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ currentPassword: 'Secret123' });
     expect(setup.status).toBe(201);
     const secret = setup.body.secretBase32 as string;
 
@@ -69,7 +70,8 @@ describe('2FA TOTP (e2e)', () => {
     const user = await registerVerifiedUser(app, '2fa-bad-code');
     const setup = await request(app.getHttpServer())
       .post('/auth/2fa/setup')
-      .set('Authorization', `Bearer ${user.accessToken}`);
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .send({ currentPassword: user.password });
     expect(setup.status).toBe(201);
 
     const verify = await request(app.getHttpServer())

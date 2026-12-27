@@ -75,6 +75,8 @@ export function TwoFactorPanel() {
   const [regenerateOpen, setRegenerateOpen] = useState(false);
 
   const setup = useSetup2fa();
+  const [askPassword, setAskPassword] = useState(false);
+  const [password, setPassword] = useState('');
   const verify = useVerify2faSetup();
   const disable = useDisable2fa();
   const regenerate = useRegenerate2faRecoveryCodes();
@@ -86,7 +88,9 @@ export function TwoFactorPanel() {
 
   async function handleSetup() {
     try {
-      const result = await setup.mutateAsync();
+      const result = await setup.mutateAsync({ currentPassword: password });
+      setAskPassword(false);
+      setPassword('');
       setSetupUri(result.otpauthUri);
       setSetupSecret(result.secretBase32);
     } catch (err) {
@@ -165,10 +169,45 @@ export function TwoFactorPanel() {
           )}
         </CardHeader>
         <CardContent className="flex flex-wrap gap-3">
-          {!enabled && !setupUri && (
-            <Button onClick={handleSetup} disabled={setup.isPending}>
-              {setup.isPending ? tCommon('loading') : t('enable.cta')}
-            </Button>
+          {!enabled && !setupUri && !askPassword && (
+            <Button onClick={() => setAskPassword(true)}>{t('enable.cta')}</Button>
+          )}
+          {!enabled && !setupUri && askPassword && (
+            <form
+              method="post"
+              className="w-full max-w-sm space-y-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSetup();
+              }}
+            >
+              <div className="space-y-1.5">
+                <Label htmlFor="setup-password">{t('enable.password')}</Label>
+                <Input
+                  id="setup-password"
+                  type="password"
+                  autoComplete="current-password"
+                  autoFocus
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </div>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setAskPassword(false);
+                    setPassword('');
+                  }}
+                >
+                  {t('enable.cancel')}
+                </Button>
+                <Button type="submit" disabled={!password || setup.isPending}>
+                  {setup.isPending ? tCommon('loading') : t('enable.continue')}
+                </Button>
+              </div>
+            </form>
           )}
           {enabled && (
             <>
