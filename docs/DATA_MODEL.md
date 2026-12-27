@@ -321,7 +321,7 @@ Reservas previas a la firma.
 ### `payments`
 
 - id, tenant_id, invoice_id, customer_id, amount, currency, method (card/sepa/cash/transfer/other), status (pending/processing/succeeded/failed/refunded), gateway (stripe/gocardless/redsys/manual), gateway_payment_id, gateway_response (jsonb), paid_at, refunded_at, failure_reason
-- **Anti-doble-cobro (2026-07-08)**: índice único parcial `payments_one_live_gateway_charge` sobre `(invoice_id) WHERE gateway IN ('stripe','gocardless') AND status IN ('pending','processing','succeeded')` — máximo un cobro de pasarela vivo por factura (los `manual`/efectivo quedan fuera → parciales OK). Complementa el `pg_advisory_xact_lock(tenant, invoice_id)` en `chargeInvoice`. `amountPaid` se actualiza con `increment` atómico (no read-modify-write). Dedup de webhooks entrantes: `processed_stripe_events` y `processed_gocardless_events` (PK = event id).
+- **Anti-doble-cobro (2026-07-08)**: índice único parcial `payments_one_live_gateway_charge` sobre `(invoice_id) WHERE gateway IN ('stripe','gocardless') AND status IN ('pending','processing','succeeded')` — máximo un cobro de pasarela vivo por factura (los `manual`/efectivo quedan fuera → parciales OK). Complementa el `pg_advisory_xact_lock(tenant, invoice_id)` en `chargeInvoice`. `amountPaid` se actualiza con `increment` atómico (no read-modify-write). Dedup de webhooks entrantes: `processed_stripe_events` (PK = event id) y, para GoCardless, `gocardless_tenant_events` (PK = tenant + event id, con RLS; `processed_gocardless_events` solo se lee para los avisos anteriores).
 
 ### `payment_methods`
 

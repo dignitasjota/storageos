@@ -540,6 +540,7 @@ policy | ga4_page_rows | tenant_isolation | PERMISSIVE ALL TO storageos_app USIN
 policy | ga4_source_rows | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
 policy | gateways | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
 policy | gocardless_settings | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | gocardless_tenant_events | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
 policy | google_ads_settings | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
 policy | holded_settings | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
 policy | import_column_mappings | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
@@ -799,6 +800,7 @@ rls | ga4_page_rows |  | enabled
 rls | ga4_source_rows |  | enabled
 rls | gateways |  | enabled
 rls | gocardless_settings |  | enabled
+rls | gocardless_tenant_events |  | enabled
 rls | google_ads_settings |  | enabled
 rls | holded_settings |  | enabled
 rls | import_column_mappings |  | enabled
