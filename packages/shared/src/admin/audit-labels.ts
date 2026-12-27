@@ -117,6 +117,10 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
     'admin.tenant.suspended': { label: 'Tenant suspendido', tone: 'destructive' },
     'admin.tenant.reactivated': { label: 'Tenant reactivado' },
     'admin.tenant.anonymized': { label: 'Tenant anonimizado', tone: 'destructive' },
+    'admin.tenant.anonymized_without_export': {
+      label: 'Anonimizado sin exportación reciente',
+      tone: 'destructive',
+    },
     'admin.tenant.cancelled': { label: 'Tenant dado de baja', tone: 'destructive' },
     'admin.tenant.cancel_scheduled': { label: 'Baja programada', tone: 'destructive' },
     'admin.tenant.cancel_undone': { label: 'Baja deshecha' },
