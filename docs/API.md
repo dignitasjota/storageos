@@ -110,18 +110,18 @@ rotacion + deteccion de reuso, logout (individual y global) y `/me`.
 
 ### Endpoints
 
-| Metodo | Ruta                        | Auth | Throttle  | Descripcion                                                                          |
-| ------ | --------------------------- | ---- | --------- | ------------------------------------------------------------------------------------ |
-| POST   | `/auth/register`            | NO   | 3/hora/IP | Crea tenant + owner + serie de facturación por defecto; envia email; no emite tokens |
-| POST   | `/auth/login`               | NO   | 5/min/IP  | Login `(tenantSlug, email, password)`                                                |
-| POST   | `/auth/refresh`             | NO   | 30/min/IP | Rota refresh y emite nuevo access                                                    |
-| POST   | `/auth/verify-email`        | NO   | 30/min/IP | Activa la cuenta con el token del email; emite sesion                                |
-| POST   | `/auth/resend-verification` | NO   | 3/hora/IP | Reenvia el email de verificacion; 204 generico                                       |
-| POST   | `/auth/password/forgot`     | NO   | 3/hora/IP | Pide reset; envia email; 204 generico                                                |
-| POST   | `/auth/password/reset`      | NO   | 5/min/IP  | Cambia password con el token; revoca todas las sesiones                              |
-| POST   | `/auth/logout`              | SI   | 60/min/IP | Revoca la sesion actual                                                              |
-| POST   | `/auth/logout-all`          | SI   | 60/min/IP | Revoca todas las sesiones del user                                                   |
-| GET    | `/auth/me`                  | SI   | 60/min/IP | Devuelve `{ user, tenant, subscription }`                                            |
+| Metodo | Ruta                        | Auth | Throttle  | Descripcion                                                                                               |
+| ------ | --------------------------- | ---- | --------- | --------------------------------------------------------------------------------------------------------- |
+| POST   | `/auth/register`            | NO   | 3/hora/IP | Crea tenant + owner + serie de facturación por defecto; envia email; no emite tokens                      |
+| POST   | `/auth/login`               | NO   | 5/min/IP  | Login `(tenantSlug, email, password)`                                                                     |
+| POST   | `/auth/refresh`             | NO   | 30/min/IP | Rota refresh y emite nuevo access                                                                         |
+| POST   | `/auth/verify-email`        | NO   | 30/min/IP | Activa la cuenta con el token del email; emite sesion (o `requires2faEnrolment`/`requires2fa` sin sesión) |
+| POST   | `/auth/resend-verification` | NO   | 3/hora/IP | Reenvia el email de verificacion; 204 generico                                                            |
+| POST   | `/auth/password/forgot`     | NO   | 3/hora/IP | Pide reset; envia email; 204 generico                                                                     |
+| POST   | `/auth/password/reset`      | NO   | 5/min/IP  | Cambia password con el token; revoca todas las sesiones                                                   |
+| POST   | `/auth/logout`              | SI   | 60/min/IP | Revoca la sesion actual                                                                                   |
+| POST   | `/auth/logout-all`          | SI   | 60/min/IP | Revoca todas las sesiones del user                                                                        |
+| GET    | `/auth/me`                  | SI   | 60/min/IP | Devuelve `{ user, tenant, subscription }`                                                                 |
 
 #### POST `/auth/register`
 
@@ -317,14 +317,14 @@ efectivos de un usuario (rol custom si lo tiene, si no el enum) viajan en el
 access JWT y los devuelve `/auth/me` en `permissions`. Editar/asignar un rol
 aplica al siguiente refresh del access token (≤15 min).
 
-| Metodo | Ruta                                  | Auth | Role  | Descripcion                                                      |
-| ------ | ------------------------------------- | ---- | ----- | ---------------------------------------------------------------- |
-| GET    | `/settings/roles`                     | SI   | owner | Lista los roles custom (con `userCount`)                         |
-| POST   | `/settings/roles`                     | SI   | owner | Crea rol `{name, description?, permissions[], baseRole}`         |
-| PATCH  | `/settings/roles/:id`                 | SI   | owner | Actualiza un rol (parcial)                                       |
-| DELETE | `/settings/roles/:id`                 | SI   | owner | Borra el rol (los usuarios vuelven a su rol enum)                |
-| PATCH  | `/settings/users/:userId/tenant-role` | SI   | owner | Asigna/quita rol custom `{tenantRoleId: uuid\|null}`             |
-| PATCH  | `/settings/users/:userId/facilities`  | SI   | owner | Permisos por local: fija `{facilityIds: uuid[]}` ([] = ve todos) |
+| Metodo | Ruta                                  | Auth | Role  | Descripcion                                                                                                   |
+| ------ | ------------------------------------- | ---- | ----- | ------------------------------------------------------------------------------------------------------------- |
+| GET    | `/settings/roles`                     | SI   | owner | Lista los roles custom (con `userCount`)                                                                      |
+| POST   | `/settings/roles`                     | SI   | owner | Crea rol `{name, description?, permissions[], baseRole}`                                                      |
+| PATCH  | `/settings/roles/:id`                 | SI   | owner | Actualiza un rol (parcial)                                                                                    |
+| DELETE | `/settings/roles/:id`                 | SI   | owner | Borra el rol (los usuarios vuelven a su rol enum) . `?moveTo=` obligatorio si está en uso (409 `role_in_use`) |
+| PATCH  | `/settings/users/:userId/tenant-role` | SI   | owner | Asigna/quita rol custom `{tenantRoleId: uuid\|null}`                                                          |
+| PATCH  | `/settings/users/:userId/facilities`  | SI   | owner | Permisos por local: fija `{facilityIds: uuid[]}` ([] = ve todos)                                              |
 
 #### Permisos por local (facility scope)
 
@@ -358,16 +358,16 @@ global (`Throttler → JwtAuth → Roles`). Reglas:
 
 ### Endpoints
 
-| Metodo | Ruta                            | Auth | Roles          | Descripcion                                               |
-| ------ | ------------------------------- | ---- | -------------- | --------------------------------------------------------- |
-| GET    | `/users`                        | SI   | owner, manager | Lista todos los users del tenant                          |
-| GET    | `/users/:id`                    | SI   | owner, manager | Detalle de un user                                        |
-| PATCH  | `/users/:id`                    | SI   | owner, manager | Actualiza `fullName`, `phone`, `role`, `isActive`         |
-| DELETE | `/users/:id`                    | SI   | owner, manager | Soft delete (isActive=false) + revoca sesiones del user   |
-| POST   | `/users/:id/transfer-ownership` | SI   | owner          | Intercambia roles owner ↔ target. `204 No Content`.       |
-| GET    | `/me`                           | SI   | cualquiera     | Alias de `/auth/me` proximo (de momento devuelve el user) |
-| PATCH  | `/me`                           | SI   | cualquiera     | Actualiza el propio perfil (`fullName`, `phone`)          |
-| POST   | `/me/change-password`           | SI   | cualquiera     | Cambia la propia password. Revoca las **otras** sesiones  |
+| Metodo | Ruta                            | Auth | Roles          | Descripcion                                                                                 |
+| ------ | ------------------------------- | ---- | -------------- | ------------------------------------------------------------------------------------------- |
+| GET    | `/users`                        | SI   | owner, manager | Lista todos los users del tenant                                                            |
+| GET    | `/users/:id`                    | SI   | owner, manager | Detalle de un user                                                                          |
+| PATCH  | `/users/:id`                    | SI   | owner, manager | Actualiza `fullName`, `phone`, `role`, `isActive` . 403 `target_has_more_permissions`       |
+| DELETE | `/users/:id`                    | SI   | owner, manager | Soft delete (isActive=false) + revoca sesiones del user . 403 `target_has_more_permissions` |
+| POST   | `/users/:id/transfer-ownership` | SI   | owner          | Intercambia roles owner ↔ target. `204 No Content`.                                         |
+| GET    | `/me`                           | SI   | cualquiera     | Alias de `/auth/me` proximo (de momento devuelve el user)                                   |
+| PATCH  | `/me`                           | SI   | cualquiera     | Actualiza el propio perfil (`fullName`, `phone`)                                            |
+| POST   | `/me/change-password`           | SI   | cualquiera     | Cambia la propia password. Revoca las **otras** sesiones                                    |
 
 `PATCH /me/change-password` mantiene la sesion del refresh cookie en
 curso (la identifica parseando el cookie y extrayendo el `sessionId`).
@@ -397,14 +397,14 @@ pendientes para el mismo email en un mismo tenant.
 
 ### Endpoints
 
-| Metodo | Ruta                               | Auth | Roles                    | Descripcion                                              |
-| ------ | ---------------------------------- | ---- | ------------------------ | -------------------------------------------------------- |
-| GET    | `/invitations`                     | SI   | owner, manager           | Lista las invitaciones del tenant                        |
-| POST   | `/invitations`                     | SI   | owner, manager           | Crea una invitacion + envia email                        |
-| POST   | `/invitations/:id/revoke`          | SI   | owner, manager           | Revoca una invitacion pendiente. `204 No Content`.       |
-| POST   | `/invitations/:id/resend`          | SI   | owner, manager           | Revoca la actual y crea una nueva con token nuevo        |
-| GET    | `/invitations/token/:token`        | NO   | publico                  | Devuelve la informacion publica para mostrar la pantalla |
-| POST   | `/invitations/token/:token/accept` | NO   | publico (throttle login) | Crea el user, marca la invitacion aceptada, emite sesion |
+| Metodo | Ruta                               | Auth | Roles                    | Descripcion                                                                                    |
+| ------ | ---------------------------------- | ---- | ------------------------ | ---------------------------------------------------------------------------------------------- |
+| GET    | `/invitations`                     | SI   | owner, manager           | Lista las invitaciones del tenant                                                              |
+| POST   | `/invitations`                     | SI   | owner, manager           | Crea una invitacion + envia email                                                              |
+| POST   | `/invitations/:id/revoke`          | SI   | owner, manager           | Revoca una invitacion pendiente. `204 No Content`.                                             |
+| POST   | `/invitations/:id/resend`          | SI   | owner, manager           | Revoca la actual y crea una nueva con token nuevo                                              |
+| GET    | `/invitations/token/:token`        | NO   | publico                  | Devuelve la informacion publica para mostrar la pantalla                                       |
+| POST   | `/invitations/token/:token/accept` | NO   | publico (throttle login) | Crea el user, marca la invitacion aceptada, emite sesion (o `requires2faEnrolment` sin sesión) |
 
 #### POST `/invitations`
 
@@ -505,14 +505,14 @@ estandar de login (cookie `refresh_token` + `accessToken` + `user/tenant/subscri
 
 ### Endpoints
 
-| Metodo | Ruta                                  | Auth | Throttle  | Descripcion                                                      |
-| ------ | ------------------------------------- | ---- | --------- | ---------------------------------------------------------------- |
-| GET    | `/auth/2fa/status`                    | SI   | 60/min/IP | `{ enabled, enrolledAt, recoveryCodesRemaining }`                |
-| POST   | `/auth/2fa/setup`                     | SI   | 60/min/IP | Genera secret + URI; aun no activa 2FA                           |
-| POST   | `/auth/2fa/verify`                    | SI   | 60/min/IP | Activa 2FA con el primer codigo; emite recovery codes            |
-| POST   | `/auth/2fa/disable`                   | SI   | 5/min/IP  | Requiere `currentPassword` + (`code` o `recoveryCode`)           |
-| POST   | `/auth/2fa/recovery-codes/regenerate` | SI   | 60/min/IP | Requiere `currentPassword` + `code`; invalida los anteriores     |
-| POST   | `/auth/2fa/challenge`                 | NO   | 5/min/IP  | Recibe `pendingToken` + `code` o `recoveryCode`; emite la sesion |
+| Metodo | Ruta                                  | Auth | Throttle  | Descripcion                                                       |
+| ------ | ------------------------------------- | ---- | --------- | ----------------------------------------------------------------- |
+| GET    | `/auth/2fa/status`                    | SI   | 60/min/IP | `{ enabled, enrolledAt, recoveryCodesRemaining }`                 |
+| POST   | `/auth/2fa/setup`                     | SI   | 60/min/IP | Genera secret + URI; aun no activa 2FA . Body `{currentPassword}` |
+| POST   | `/auth/2fa/verify`                    | SI   | 60/min/IP | Activa 2FA con el primer codigo; emite recovery codes             |
+| POST   | `/auth/2fa/disable`                   | SI   | 5/min/IP  | Requiere `currentPassword` + (`code` o `recoveryCode`)            |
+| POST   | `/auth/2fa/recovery-codes/regenerate` | SI   | 60/min/IP | Requiere `currentPassword` + `code`; invalida los anteriores      |
+| POST   | `/auth/2fa/challenge`                 | NO   | 5/min/IP  | Recibe `pendingToken` + `code` o `recoveryCode`; emite la sesion  |
 
 ### Codigos `code` (en respuestas 403/400)
 

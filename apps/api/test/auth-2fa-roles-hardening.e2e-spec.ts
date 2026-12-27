@@ -17,15 +17,25 @@ const ADMIN_URL =
 
 /**
  * 2FA obligatoria al aceptar una invitación o activar la cuenta, contraseña
- * para activar la 2FA y tope de fallos con contador propio.
+ * para activar la 2FA, tope de fallos con contador propio, destino al borrar
+ * un rol a medida y límite de «Gestionar usuarios».
  */
-describe('2FA: endurecimiento (e2e)', () => {
+describe('2FA y roles: endurecimiento (e2e)', () => {
   let app: INestApplication;
   let admin: PrismaClient;
 
   const http = () => request(app.getHttpServer());
   const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
   const password = 'Passw0rd!';
+
+  async function createRole(token: string, name: string, permissions: string[]): Promise<string> {
+    const res = await http()
+      .post('/settings/roles')
+      .set(auth(token))
+      .send({ name, permissions, baseRole: 'staff' })
+      .expect(201);
+    return res.body.id as string;
+  }
 
   async function invite(token: string, body: Record<string, unknown>) {
     const email = `p-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@e2e.local`;
@@ -42,6 +52,12 @@ describe('2FA: endurecimiento (e2e)', () => {
     return http()
       .post(`/invitations/token/${inviteToken}/accept`)
       .send({ fullName: 'Persona', password });
+  }
+
+  async function member(token: string, body: Record<string, unknown>) {
+    const { email, inviteToken } = await invite(token, body);
+    const res = await accept(inviteToken).expect(200);
+    return { email, id: res.body.user.id as string, token: res.body.accessToken as string };
   }
 
   /** Alta sin activar: devuelve el enlace de verificación. */
@@ -181,5 +197,88 @@ describe('2FA: endurecimiento (e2e)', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('borrar un rol en uso pide destino y mueve también las invitaciones', async () => {
+    const owner = await registerVerifiedUser(app, 'hard-role');
+    const limited = await createRole(owner.accessToken, 'Limitado', ['units:read']);
+    const person = await member(owner.accessToken, { role: 'manager', tenantRoleId: limited });
+    const pending = await invite(owner.accessToken, { role: 'manager', tenantRoleId: limited });
+
+    const list = await http().get('/settings/roles').set(auth(owner.accessToken)).expect(200);
+    expect(list.body[0]).toMatchObject({ userCount: 1, invitationCount: 1 });
+
+    const refused = await http()
+      .delete(`/settings/roles/${limited}`)
+      .set(auth(owner.accessToken))
+      .expect(409);
+    expect(refused.body.code).toBe('role_in_use');
+    await http()
+      .delete(`/settings/roles/${limited}?moveTo=${limited}`)
+      .set(auth(owner.accessToken))
+      .expect(400);
+
+    await http()
+      .delete(`/settings/roles/${limited}?moveTo=readonly`)
+      .set(auth(owner.accessToken))
+      .expect(204);
+    const user = await admin.user.findUniqueOrThrow({ where: { id: person.id } });
+    expect(user).toMatchObject({ role: 'readonly', tenantRoleId: null });
+    const res = await accept(pending.inviteToken).expect(200);
+    expect(res.body.user.role).toBe('readonly');
+
+    // A otro rol a medida.
+    const from = await createRole(owner.accessToken, 'Origen', ['units:read']);
+    const to = await createRole(owner.accessToken, 'Destino', ['units:read']);
+    await http()
+      .patch(`/settings/users/${person.id}/tenant-role`)
+      .set(auth(owner.accessToken))
+      .send({ tenantRoleId: from })
+      .expect(204);
+    await http()
+      .delete(`/settings/roles/${from}?moveTo=${to}`)
+      .set(auth(owner.accessToken))
+      .expect(204);
+    const moved = await admin.user.findUniqueOrThrow({ where: { id: person.id } });
+    expect(moved.tenantRoleId).toBe(to);
+
+    // Un rol que nadie usa se borra sin destino.
+    const unused = await createRole(owner.accessToken, 'Sin uso', []);
+    await http().delete(`/settings/roles/${unused}`).set(auth(owner.accessToken)).expect(204);
+  });
+
+  it('«Gestionar usuarios» no alcanza a quien tiene más permisos; el propietario sí', async () => {
+    const owner = await registerVerifiedUser(app, 'hard-users');
+    const manager = await member(owner.accessToken, { role: 'manager' });
+    const hr = await createRole(owner.accessToken, 'Personal', [
+      'users:read',
+      'users:manage',
+      'units:read',
+    ]);
+    const small = await createRole(owner.accessToken, 'Consulta', ['units:read']);
+    const boss = await member(owner.accessToken, { role: 'staff', tenantRoleId: hr });
+    const junior = await member(owner.accessToken, { role: 'staff', tenantRoleId: small });
+
+    const downgrade = await http()
+      .patch(`/users/${manager.id}`)
+      .set(auth(boss.token))
+      .send({ role: 'readonly' })
+      .expect(403);
+    expect(downgrade.body.code).toBe('target_has_more_permissions');
+    await http().delete(`/users/${manager.id}`).set(auth(boss.token)).expect(403);
+    await http()
+      .patch(`/users/${boss.id}`)
+      .set(auth(boss.token))
+      .send({ role: 'readonly' })
+      .expect(400);
+
+    // Sobre sí (datos) y sobre quien puede menos, sigue pudiendo.
+    await http()
+      .patch(`/users/${boss.id}`)
+      .set(auth(boss.token))
+      .send({ fullName: 'Jefa de personal' })
+      .expect(200);
+    await http().delete(`/users/${junior.id}`).set(auth(boss.token)).expect(204);
+    await http().delete(`/users/${manager.id}`).set(auth(owner.accessToken)).expect(204);
   });
 });

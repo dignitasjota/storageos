@@ -113,6 +113,7 @@ export class UsersController {
       tenantId: user.tenantId,
       actorUserId: user.sub,
       actorRole: user.role,
+      actorPermissions: user.permissions,
       targetUserId: id,
       input,
       meta: extractMeta(req),
@@ -130,6 +131,8 @@ export class UsersController {
     await this.users.deactivate({
       tenantId: user.tenantId,
       actorUserId: user.sub,
+      actorRole: user.role,
+      actorPermissions: user.permissions,
       targetUserId: id,
       meta: extractMeta(req),
     });

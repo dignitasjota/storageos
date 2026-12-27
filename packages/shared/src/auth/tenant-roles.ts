@@ -30,6 +30,15 @@ export const AssignTenantRoleSchema = z.object({
 });
 export type AssignTenantRoleInput = z.infer<typeof AssignTenantRoleSchema>;
 
+/**
+ * DELETE /settings/roles/:id — a qué pasan quienes tenían el rol: otro rol a
+ * medida o un rol de serie. Obligatorio si alguien lo tiene (o está invitado).
+ */
+export const DeleteTenantRoleQuerySchema = z.object({
+  moveTo: z.union([z.string().uuid(), z.enum(['manager', 'staff', 'readonly'])]).optional(),
+});
+export type DeleteTenantRoleQuery = z.infer<typeof DeleteTenantRoleQuerySchema>;
+
 /** Permisos por local: locales a los que se restringe un usuario ([] = todos). */
 export const AssignUserFacilitiesSchema = z.object({
   facilityIds: z.array(z.string().uuid()).max(200),
@@ -44,6 +53,8 @@ export interface TenantRoleDto {
   baseRole: UserRole;
   /** Nº de usuarios con este rol asignado. */
   userCount: number;
+  /** Invitaciones sin aceptar que dan este rol. */
+  invitationCount: number;
   createdAt: string;
   updatedAt: string;
 }

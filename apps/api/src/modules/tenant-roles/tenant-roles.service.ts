@@ -17,9 +17,17 @@ import type {
   UpdateTenantRoleInput,
 } from '@storageos/shared';
 
-type TenantRoleRow = Prisma.TenantRoleGetPayload<{
-  include: { _count: { select: { users: true } } };
-}>;
+/** Invitaciones que aún pueden dar el rol: pendientes o caducadas reenviables. */
+const OPEN_INVITATIONS = {
+  acceptedAt: null,
+  OR: [{ revokedAt: null }, { revokedReason: 'expired' }],
+} satisfies Prisma.InvitationWhereInput;
+
+const WITH_COUNTS = {
+  _count: { select: { users: true, invitations: { where: OPEN_INVITATIONS } } },
+} satisfies Prisma.TenantRoleInclude;
+
+type TenantRoleRow = Prisma.TenantRoleGetPayload<{ include: typeof WITH_COUNTS }>;
 
 function toDto(row: TenantRoleRow): TenantRoleDto {
   return {
@@ -29,10 +37,13 @@ function toDto(row: TenantRoleRow): TenantRoleDto {
     permissions: row.permissions as Permission[],
     baseRole: row.baseRole,
     userCount: row._count.users,
+    invitationCount: row._count.invitations,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
 }
+
+const BASE_ROLES = ['manager', 'staff', 'readonly'] as const;
 
 /** Quién hace el cambio (para comprobar que es el propietario y auditar). */
 export interface RoleActor {
@@ -96,7 +107,7 @@ export class TenantRolesService {
     const rows = await this.prisma.withTenant(
       (tx) =>
         tx.tenantRole.findMany({
-          include: { _count: { select: { users: true } } },
+          include: WITH_COUNTS,
           orderBy: { name: 'asc' },
         }),
       tenantId,
@@ -126,7 +137,7 @@ export class TenantRolesService {
           permissions: input.permissions,
           baseRole: input.baseRole,
         },
-        include: { _count: { select: { users: true } } },
+        include: WITH_COUNTS,
       });
       return toDto(row);
     }, tenantId);
@@ -170,7 +181,7 @@ export class TenantRolesService {
           ...(input.permissions !== undefined ? { permissions: input.permissions } : {}),
           ...(input.baseRole !== undefined ? { baseRole: input.baseRole } : {}),
         },
-        include: { _count: { select: { users: true } } },
+        include: WITH_COUNTS,
       });
       return toDto(row);
     }, tenantId);
@@ -187,23 +198,43 @@ export class TenantRolesService {
     return dto;
   }
 
-  async remove(tenantId: string, id: string, actor: RoleActor): Promise<void> {
+  async remove(tenantId: string, id: string, actor: RoleActor, moveTo?: string): Promise<void> {
     this.assertOwner(actor);
     const removed = await this.prisma.withTenant(async (tx) => {
-      const role = await tx.tenantRole.findUnique({
-        where: { id },
-        include: { _count: { select: { users: true } } },
-      });
+      const role = await tx.tenantRole.findUnique({ where: { id }, include: WITH_COUNTS });
       if (!role)
         throw new NotFoundException({ message: 'Rol no encontrado', code: 'role_not_found' });
-      // La FK users.tenant_role_id es ON DELETE SET NULL: los usuarios vuelven
-      // a su rol enum automáticamente.
+      const users = role._count.users;
+      const invitations = role._count.invitations;
+
+      // Sin destino volverían a su rol de serie, que puede dar más permisos.
+      if (!moveTo && (users > 0 || invitations > 0)) {
+        throw new ConflictException({
+          message: 'Elige a qué rol pasan las personas que tienen este',
+          code: 'role_in_use',
+          details: { users, invitations },
+        });
+      }
+      if (moveTo) {
+        const baseRole = BASE_ROLES.find((r) => r === moveTo);
+        if (!baseRole) {
+          const target = await tx.tenantRole.findUnique({ where: { id: moveTo } });
+          if (!target || moveTo === id) {
+            throw new BadRequestException({ message: 'Rol no válido', code: 'role_not_found' });
+          }
+        }
+        const data = baseRole ? { role: baseRole, tenantRoleId: null } : { tenantRoleId: moveTo };
+        await tx.user.updateMany({ where: { tenantRoleId: id }, data });
+        await tx.invitation.updateMany({ where: { tenantRoleId: id, acceptedAt: null }, data });
+      }
       await tx.tenantRole.delete({ where: { id } });
       return role;
     }, tenantId);
     await this.trace(tenantId, actor, 'tenant_role.deleted', 'TenantRole', id, {
       name: removed.name,
       users: removed._count.users,
+      invitations: removed._count.invitations,
+      ...(moveTo ? { moveTo } : {}),
     });
   }
 
