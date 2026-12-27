@@ -35,6 +35,7 @@ import {
   readTenantRefreshCookie,
   setTenantRefreshCookie,
 } from '../../common/cookies/tenant-refresh-cookie';
+import { AllowWhileAppLocked } from '../../common/decorators/allow-while-app-locked.decorator';
 import {
   type AuthenticatedUser,
   CurrentUser,
@@ -190,6 +191,7 @@ export class AuthController {
     await this.authService.resetPassword(input, this.extractMeta(req));
   }
 
+  @AllowWhileAppLocked()
   @Post('logout')
   @HttpCode(HttpStatus.NO_CONTENT)
   async logout(
@@ -211,6 +213,7 @@ export class AuthController {
     clearTenantRefreshCookie(res, this.config);
   }
 
+  @AllowWhileAppLocked()
   @Post('logout-all')
   @HttpCode(HttpStatus.NO_CONTENT)
   async logoutAll(
@@ -224,6 +227,7 @@ export class AuthController {
     clearTenantRefreshCookie(res, this.config);
   }
 
+  @AllowWhileAppLocked()
   @Get('me')
   async me(@CurrentUser() user: AuthenticatedUser): Promise<MeResponse> {
     const me = await this.authService.me({ tenantId: user.tenantId, userId: user.sub });

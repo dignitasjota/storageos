@@ -1511,6 +1511,12 @@ model Session {
   rotatedFromId    String?   @map("rotated_from_id") @db.Uuid
   /// Abierta desde la app instalada en el móvil: dura `JWT_REFRESH_APP_TTL_SECONDS`.
   installedApp     Boolean   @default(false) @map("installed_app")
+  /// Inicio de sesión del que sale esta renovación; null = ella misma. El token
+  /// de acceso lo lleva (`sid`) y deja de valer si no queda ninguna viva.
+  familyId         String?   @map("family_id") @db.Uuid
+  /// Última actividad en la app instalada. Con valor, el servidor aplica el
+  /// bloqueo por inactividad.
+  appActiveAt      DateTime? @map("app_active_at") @db.Timestamptz(6)
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)

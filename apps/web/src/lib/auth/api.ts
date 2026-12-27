@@ -1,3 +1,4 @@
+import { APP_LOCKED_EVENT } from '../app-lock/idle';
 import { env } from '../env';
 import { isInstalledApp } from '../pwa/installed';
 
@@ -308,6 +309,10 @@ export async function apiFetchResponse(
  * de errores sueltos.
  */
 function leaveIfTenantGone(body: Partial<ApiErrorBody>, options: ApiFetchOptions): void {
+  // La app se quedó sin uso según el servidor: la pantalla de bloqueo.
+  if (body.code === 'app_locked' && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(APP_LOCKED_EVENT));
+  }
   if (body.code !== 'tenant_unavailable' || options.requiresAuth === false) return;
   useAuthStore.getState().clear();
   if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {

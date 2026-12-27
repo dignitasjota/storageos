@@ -21,6 +21,18 @@ export function useAppLockStatus(enabled = true) {
   });
 }
 
+/**
+ * La app instalada avisa de que lo es: desde entonces el servidor aplica el
+ * bloqueo por inactividad a su sesión. Si falla, queda el de la pantalla.
+ */
+export async function armAppLock(): Promise<void> {
+  try {
+    await apiFetch<void>('/me/app-lock/arm', { method: 'POST' });
+  } catch {
+    // Servidor anterior o app bloqueada: no hay nada que hacer.
+  }
+}
+
 export function useSetAppPin() {
   const qc = useQueryClient();
   return useMutation({

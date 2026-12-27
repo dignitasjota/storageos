@@ -30,6 +30,7 @@ const SESSION_ONLY: Record<string, Exemptions> = {
     TwoFactorController: ['status', 'setup', 'verify', 'disable', 'regenerate'],
     AppLockController: [
       'status',
+      'arm',
       'setPin',
       'removePin',
       'registrationOptions',

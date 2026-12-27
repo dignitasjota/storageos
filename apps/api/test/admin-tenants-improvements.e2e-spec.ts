@@ -227,6 +227,12 @@ describe('Admin: mejoras del apartado Tenants (e2e)', () => {
       .set(admin())
       .expect(200);
     expect(left.body.length).toBe(sessions.body.length - 1);
+    // Con la sesión cerrada, su token deja de valer: el propietario vuelve a entrar.
+    const again = await http()
+      .post('/auth/login')
+      .send({ tenantSlug: owner.slug, email: owner.email, password: owner.password })
+      .expect(200);
+    owner.accessToken = again.body.accessToken as string;
 
     const customerId = await createCustomer(app, owner.accessToken, { email: 'aeat@e2e.local' });
     const invoiceId = await createDraftInvoice(app, owner.accessToken, customerId);

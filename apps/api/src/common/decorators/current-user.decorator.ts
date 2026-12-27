@@ -7,6 +7,10 @@ import type { Permission, UserRole } from '@storageos/shared';
  * Coincide con lo que firma `TokensService.signAccess`.
  */
 export interface AuthenticatedUser {
+  /** Familia de la sesión (`sid`); no la llevan la impersonación ni los tokens antiguos. */
+  sessionId?: string;
+  /** App instalada inactiva: solo se admiten las rutas de desbloqueo y de salida. */
+  appLocked?: boolean;
   /** UUID del usuario; alias del claim `sub` del JWT. */
   sub: string;
   tenantId: string;

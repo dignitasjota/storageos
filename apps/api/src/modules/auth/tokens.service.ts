@@ -21,6 +21,8 @@ export interface AccessTokenPayload {
   facilityScope: string[] | null;
   /** Rol personalizado con el que se emitió (para invalidar el token si cambia). */
   tenantRoleId: string | null;
+  /** Familia de la sesión: cerrarla invalida el token al momento. */
+  sessionId: string;
 }
 
 /** Payload + claims estandar al verificar. */
@@ -63,6 +65,7 @@ export class TokensService {
         permissions: payload.permissions,
         facilityScope: payload.facilityScope,
         trid: payload.tenantRoleId,
+        sid: payload.sessionId,
         // Momento de emisión en milisegundos: `iat` va en segundos y un token
         // emitido en el mismo segundo que «cerrar todas las sesiones» seguía
         // valiendo (o no) según el reloj.

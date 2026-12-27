@@ -7,6 +7,9 @@ import { APP_LOCK_IDLE_MINUTES } from '@storageos/shared';
  */
 const KEY = 'storageos.appLock.lastActive';
 
+/** El servidor ha respondido que la app está bloqueada (403 `app_locked`). */
+export const APP_LOCKED_EVENT = 'storageos:app-locked';
+
 export function markAppActive(): void {
   try {
     localStorage.setItem(KEY, String(Date.now()));
