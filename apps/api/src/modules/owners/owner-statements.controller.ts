@@ -8,6 +8,7 @@ import {
   Query,
   Req,
   StreamableFile,
+  UseGuards,
 } from '@nestjs/common';
 import {
   IssueOwnerFeeInvoiceSchema,
@@ -23,6 +24,7 @@ import {
 } from '../../common/decorators/current-user.decorator';
 import { RequireFeature } from '../../common/decorators/require-feature.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
+import { CompanyWideGuard } from '../../common/guards/company-wide.guard';
 
 import { OwnerFeeInvoiceService } from './owner-fee-invoice.service';
 import {
@@ -66,6 +68,8 @@ function xlsxFile(xlsx: Buffer, s: OwnerStatementDto): StreamableFile {
 /** Liquidaciones al propietario (plan Administrador). */
 @Controller('owners/:ownerId/statements')
 @RequireFeature('multi_owner')
+// Mezcla cobros y gastos de todos los locales del propietario.
+@UseGuards(CompanyWideGuard)
 export class OwnerStatementsController {
   constructor(
     private readonly service: OwnerStatementsService,
