@@ -413,30 +413,72 @@ describe('Webhooks: revisión (e2e)', () => {
     ).toBe(1);
   });
 
-  it.each([
-    ['Stripe', StripeEventsService, 'processed_stripe_events'],
-    ['GoCardless', GoCardlessEventsService, 'processed_gocardless_events'],
-  ] as const)(
-    '%s: un aviso que se quedó a medias vuelve a entrar; uno terminado, no',
-    async (_name, token, table) => {
-      const events = app.get<StripeEventsService | GoCardlessEventsService>(token, {
-        strict: false,
-      });
-      const id = `evt_review_${table}_${Date.now()}`;
-      const age = () =>
-        prisma.$executeRawUnsafe(
-          `UPDATE ${table} SET received_at = now() - interval '1 hour' WHERE id = $1`,
-          id,
-        );
-      expect(await events.markProcessed(id, 'x')).toBe(true);
-      // Recién anotado y sin terminar: error, para que el proveedor insista.
-      await expect(events.markProcessed(id, 'x')).rejects.toMatchObject({ status: 409 });
-      await age();
-      expect(await events.markProcessed(id, 'x')).toBe(true);
-      await events.markCompleted(id);
-      await age();
-      expect(await events.markProcessed(id, 'x')).toBe(false);
-      await prisma.$executeRawUnsafe(`DELETE FROM ${table} WHERE id = $1`, id);
-    },
-  );
+  async function expectHalfDoneRetried(
+    table: 'processed_stripe_events' | 'gocardless_tenant_events',
+    column: 'id' | 'event_id',
+    id: string,
+    mark: () => Promise<boolean>,
+    complete: () => Promise<void>,
+  ): Promise<void> {
+    const age = () =>
+      prisma.$executeRawUnsafe(
+        `UPDATE ${table} SET received_at = now() - interval '1 hour' WHERE ${column} = $1`,
+        id,
+      );
+    expect(await mark()).toBe(true);
+    // Recién anotado y sin terminar: error, para que el proveedor insista.
+    await expect(mark()).rejects.toMatchObject({ status: 409 });
+    await age();
+    expect(await mark()).toBe(true);
+    await complete();
+    await age();
+    expect(await mark()).toBe(false);
+    await prisma.$executeRawUnsafe(`DELETE FROM ${table} WHERE ${column} = $1`, id);
+  }
+
+  it('Stripe: un aviso que se quedó a medias vuelve a entrar; uno terminado, no', async () => {
+    const events = app.get(StripeEventsService, { strict: false });
+    const id = `evt_review_stripe_${Date.now()}`;
+    await expectHalfDoneRetried(
+      'processed_stripe_events',
+      'id',
+      id,
+      () => events.markProcessed(id, 'x'),
+      () => events.markCompleted(id),
+    );
+  });
+
+  it('GoCardless: un aviso que se quedó a medias vuelve a entrar; uno terminado, no', async () => {
+    const events = app.get(GoCardlessEventsService, { strict: false });
+    const owner = await registerVerifiedUser(app, 'wh-review-gc');
+    tenantIds.push(owner.tenantId);
+    const id = `evt_review_gocardless_${Date.now()}`;
+    await expectHalfDoneRetried(
+      'gocardless_tenant_events',
+      'event_id',
+      id,
+      () => events.markProcessed(owner.tenantId, id, 'x'),
+      () => events.markCompleted(owner.tenantId, id),
+    );
+  });
+
+  it('GoCardless: un aviso anterior a la separación por negocio no se repite', async () => {
+    const events = app.get(GoCardlessEventsService, { strict: false });
+    const owner = await registerVerifiedUser(app, 'wh-review-gcold');
+    tenantIds.push(owner.tenantId);
+    const id = `evt_review_previous_${Date.now()}`;
+    const previous = await prisma.processedGoCardlessEvent.create({
+      data: { id, eventType: 'x' },
+    });
+    // A medias y reciente: se está procesando.
+    await expect(events.markProcessed(owner.tenantId, id, 'x')).rejects.toMatchObject({
+      status: 409,
+    });
+    await prisma.processedGoCardlessEvent.update({
+      where: { id: previous.id },
+      data: { completedAt: new Date() },
+    });
+    expect(await events.markProcessed(owner.tenantId, id, 'x')).toBe(false);
+    await prisma.processedGoCardlessEvent.delete({ where: { id } });
+  });
 });

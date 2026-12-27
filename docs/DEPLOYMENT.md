@@ -5745,3 +5745,48 @@ El compose fija la versión de Redis, le da 30 s para parar y le pone un tope de
 En **Accesos → Puerta**, marca «Tiene contacto magnético» en cada puerta que lo tenga cableado. El panel muestra abierta, cerrada o forzada, con unos 10 segundos de retraso. Sin contacto no lo marques.
 
 Necesita la versión del gateway que lo lee (PR 13 de `trasteros-gateway`); con la anterior sale «Sin datos». Migración `20270621100000_door_state`.
+
+## §313. Restaurar una copia: privilegios del rol de la aplicación (2026-12-27)
+
+La copia no guarda privilegios. `scripts/restore.sh` los vuelve a aplicar solo. Si se restaura a mano (por ejemplo, desde la copia del servicio `backup` en Portainer), después de `pg_restore` hay que ejecutar:
+
+```sh
+docker exec -i <contenedor-postgres> psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" < scripts/app-role-privileges.sql
+```
+
+Si la base de producción se restauró alguna vez desde una copia, hay que ejecutarlo una vez; repetirlo no tiene efectos.
+
+## §314. Freno por cuenta y límites de entrada en Redis (2026-12-27)
+
+Migración `20270622100000_auto_block_default` (se aplica sola). Sin variables nuevas.
+
+- Tras desplegar, revisar **Panel admin → Seguridad → Bloqueo automático**: viene encendido, pero si ya había ajustes guardados se conserva lo que hubiera.
+- El bloqueo automático solo acierta si `TRUST_PROXY_HOPS` refleja los proxies reales: comprobar que las IP de los eventos de seguridad son las de los usuarios y no la del proxy.
+- Quien vea «Demasiados intentos con esta cuenta» puede esperar 15 minutos o restablecer la contraseña. Para liberar todas las cuentas: borrar en Redis las claves `auth:fail:*`.
+
+## §315. Tipo de contenido de los ficheros (2026-12-27)
+
+Sin migración ni variables. Desplegar api, worker y web juntos.
+
+1. Revisar lo ya guardado: `docker exec <contenedor-api> node dist/scripts/fix-content-types.js` (solo lista). Si la lista es razonable, repetir con `--apply`. Importa sobre todo para el bucket público. Se puede repetir.
+2. Recomendado, en Nginx Proxy Manager → Proxy Host de `files.trasteros.pro` → Advanced:
+
+```nginx
+add_header X-Content-Type-Options "nosniff" always;
+add_header Content-Security-Policy "script-src 'none'; form-action 'none'; base-uri 'none'" always;
+```
+
+Después, abrir un PDF y una imagen para comprobar que se siguen viendo (no probado en NPM). No usar `sandbox`: impide ver PDF en línea en algunos navegadores.
+
+## §316. Avisos de GoCardless por negocio y otros cambios sin pasos (2026-12-27)
+
+La migración `20270622100000_gocardless_events_by_tenant` crea `gocardless_tenant_events` y se aplica sola. La tabla `processed_gocardless_events` se conserva para no repetir avisos anteriores y se vacía sola a los 30 días.
+
+Sin pasos manuales: los Excel de importación que ocupan más de 50 MB descomprimidos (100 MB el de Search Console) se rechazan.
+
+### Para quien desarrolle
+
+- Una migración que añada o cambie índices, restricciones, disparadores, funciones o políticas tiene que regenerar el inventario: `UPDATE_SQL_INVENTORY=1 pnpm -F @storageos/database test sql-only-objects`.
+- Todo `REVOKE` nuevo se apunta también en `scripts/app-role-privileges.sql`.
+- `pnpm db:migrate` (`migrate dev`) está desactivado.
+- Una consulta nueva sin `tenantId` con el cliente administrador hace fallar `admin-client-usage`.
