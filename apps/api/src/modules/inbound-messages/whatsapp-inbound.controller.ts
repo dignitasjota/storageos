@@ -18,6 +18,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 
 import { Public } from '../../common/decorators/public.decorator';
+import { ThrottleWebhook } from '../../common/decorators/throttle-presets';
 import { WhatsappInboxService } from '../whatsapp-business/whatsapp-inbox.service';
 import {
   parseWabaMessage,
@@ -116,6 +117,7 @@ export class WhatsAppInboundController {
   }
 
   @Post()
+  @ThrottleWebhook()
   @HttpCode(HttpStatus.OK)
   async receive(@Req() req: Request): Promise<{ received: true }> {
     const raw = req.body as Buffer | Record<string, unknown>;

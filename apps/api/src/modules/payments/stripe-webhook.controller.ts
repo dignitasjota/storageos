@@ -14,6 +14,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 
 import { Public } from '../../common/decorators/public.decorator';
+import { ThrottleWebhook } from '../../common/decorators/throttle-presets';
 import { BillingSaasService } from '../billing-saas/billing-saas.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
@@ -65,6 +66,7 @@ export class StripeWebhookController {
 
   @Public()
   @Post('stripe')
+  @ThrottleWebhook()
   @HttpCode(HttpStatus.OK)
   async handle(@Req() req: Request): Promise<{ received: true }> {
     if (!usableWebhookSecret(this.config.get('STRIPE_WEBHOOK_SECRET', { infer: true }))) {

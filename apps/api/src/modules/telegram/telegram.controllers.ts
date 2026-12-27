@@ -15,7 +15,6 @@ import {
   UseGuards,
   VERSION_NEUTRAL,
 } from '@nestjs/common';
-import { SkipThrottle } from '@nestjs/throttler';
 import {
   UpdateAdminTelegramSchema,
   UpdateNoticePrefsSchema,
@@ -33,6 +32,7 @@ import {
 } from '../../common/decorators/current-user.decorator';
 import { Public } from '../../common/decorators/public.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
+import { ThrottleWebhook } from '../../common/decorators/throttle-presets';
 import { ThrottleLogin } from '../../common/decorators/throttle-presets';
 import { AdminAudit } from '../admin/admin-audit.decorator';
 import { AdminGuard } from '../admin/admin.guard';
@@ -196,7 +196,7 @@ export class TelegramWebhookController {
 
   @Post()
   @Public()
-  @SkipThrottle()
+  @ThrottleWebhook()
   @HttpCode(HttpStatus.OK)
   async receive(
     @Headers('x-telegram-bot-api-secret-token') secret: string | undefined,

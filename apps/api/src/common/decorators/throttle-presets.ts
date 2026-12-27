@@ -39,6 +39,15 @@ export const ThrottleLinkView = () =>
 export const ThrottleRegister = () =>
   applyDecorators(Throttle({ default: { limit: 3, ttl: HOUR } }));
 
+/**
+ * Avisos de pasarelas y proveedores (firmados o con secreto). Llegan desde
+ * pocas IP para todos los negocios, así que el límite general de 60 los
+ * cortaba; este sigue frenando un abuso sin firma.
+ */
+export const WEBHOOK_LIMIT_PER_MINUTE = 1200;
+export const ThrottleWebhook = () =>
+  applyDecorators(Throttle({ default: { limit: WEBHOOK_LIMIT_PER_MINUTE, ttl: MINUTE } }));
+
 export const ThrottleRefresh = () =>
   applyDecorators(Throttle({ default: { limit: 30, ttl: MINUTE } }));
 
