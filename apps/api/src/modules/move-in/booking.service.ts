@@ -104,6 +104,18 @@ export class BookingService {
       const tenantId = tenant.id;
 
       await this.prisma.withTenant(async (tx) => {
+        // Ruta pública: solo se guardan el local y el tamaño si son de este negocio.
+        const [facility, unitType] = await Promise.all([
+          input.facilityId
+            ? tx.facility.findFirst({
+                where: { id: input.facilityId, deletedAt: null },
+                select: { id: true },
+              })
+            : null,
+          input.unitTypeId
+            ? tx.unitType.findFirst({ where: { id: input.unitTypeId }, select: { id: true } })
+            : null,
+        ]);
         // Si ya es un contacto abierto (de cualquier origen y antigüedad), se
         // completa ese: antes se creaba otro y el original quedaba abierto.
         const existing = await tx.lead.findFirst({
@@ -117,8 +129,8 @@ export class BookingService {
         if (existing) {
           const clickIds = existing.clickIds ? undefined : clickIdsData(input.clickIds);
           const data = {
-            ...(input.facilityId ? { preferredFacilityId: input.facilityId } : {}),
-            ...(input.unitTypeId ? { preferredUnitTypeId: input.unitTypeId } : {}),
+            ...(facility ? { preferredFacilityId: facility.id } : {}),
+            ...(unitType ? { preferredUnitTypeId: unitType.id } : {}),
             ...(input.firstName?.trim() && !existing.firstName
               ? { firstName: input.firstName.trim() }
               : {}),
@@ -137,8 +149,8 @@ export class BookingService {
               source: 'widget',
               email: input.email.trim().toLowerCase(),
               firstName: input.firstName?.trim() || null,
-              preferredFacilityId: input.facilityId ?? null,
-              preferredUnitTypeId: input.unitTypeId ?? null,
+              preferredFacilityId: facility?.id ?? null,
+              preferredUnitTypeId: unitType?.id ?? null,
               utmSource: input.utmSource ?? null,
               utmMedium: input.utmMedium ?? null,
               utmCampaign: input.utmCampaign ?? null,
