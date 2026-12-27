@@ -642,10 +642,17 @@ describe('Gateway de accesos (e2e)', () => {
     const extra = await s.newPin({ metadata: { source: 'portal_self_service' } });
     const night = await s.newPin({ metadata: { source: 'night_pass' } });
     const puts = (await gateway.orders()) as Put[];
-    const refOf = (pin: string) => puts.find((p) => p.code.pin === pin)?.code.ref;
-    expect(refOf(main.pin)).toBe('12');
-    expect(refOf(extra.pin)).toBe('5012');
-    expect(refOf(night.pin)).toBe('9012');
+    // Con número delante el PIN puede repetirse: cada orden se casa por su credencial.
+    const codeOf = async (orders: Put[], { id }: { id: string }) => {
+      const sent = await db.accessOrder.findMany({
+        where: { credentialId: id, kind: 'put' },
+        select: { id: true },
+      });
+      return orders.find((o) => sent.some((s) => s.id === o.id))?.code;
+    };
+    expect(await codeOf(puts, main)).toMatchObject({ pin: main.pin, ref: '12' });
+    expect(await codeOf(puts, extra)).toMatchObject({ pin: extra.pin, ref: '5012' });
+    expect(await codeOf(puts, night)).toMatchObject({ pin: night.pin, ref: '9012' });
 
     // El panel y el área de clientes dicen qué teclear.
     const detail = await http().get(`/access/credentials/${main.id}`).set(s.auth).expect(200);
@@ -656,10 +663,12 @@ describe('Gateway de accesos (e2e)', () => {
     // Otro acceso adicional va a la siguiente casilla; uno de más, a la serie 4.
     const second = await s.newPin({ metadata: { source: 'portal_self_service' } });
     const third = await s.newPin({ metadata: { source: 'portal_self_service' } });
-    const fourth = await s.newPin({ metadata: { source: 'portal_self_service' } });
+    // A propósito con el mismo PIN que el principal: es otro número.
+    const fourth = await s.newPin({ metadata: { source: 'portal_self_service' }, pin: main.pin });
     const more = (await gateway.orders()) as Put[];
-    const ref2 = (pin: string) => more.find((p) => p.code.pin === pin)?.code.ref;
-    expect([ref2(second.pin), ref2(third.pin), ref2(fourth.pin)]).toEqual(['6012', '7012', '4001']);
+    expect(await codeOf(more, second)).toMatchObject({ pin: second.pin, ref: '6012' });
+    expect(await codeOf(more, third)).toMatchObject({ pin: third.pin, ref: '7012' });
+    expect(await codeOf(more, fourth)).toMatchObject({ pin: main.pin, ref: '4001' });
 
     // Un acceso sube con su número y se casa con su inquilino.
     await gateway.report([...puts, ...more], 'applied');
