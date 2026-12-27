@@ -4,6 +4,7 @@ import {
   sanitizeQuery,
   sanitizeUrl,
   serializeRequestForLog,
+  serializeResponseForLog,
 } from '../logging/sanitize';
 
 describe('sanitizeUrl', () => {
@@ -39,6 +40,13 @@ describe('sanitizeUrl', () => {
     ['/sign/abc.def123/l/en', `/sign/${REDACTED}/l/en`],
     ['/v1/customers?search=ana&cursor=abc', '/v1/customers?search=ana&cursor=abc'],
     ['/health', '/health'],
+    // Lo que es público en la web se sigue leyendo en los registros.
+    ['/public/landing/mi-negocio/centro', '/public/landing/mi-negocio/centro'],
+    ['/v1/public/move-in/book/demo/quote', '/v1/public/move-in/book/demo/quote'],
+    ['/v1/public/waitlist/demo/options', '/v1/public/waitlist/demo/options'],
+    ['/v1/public/verifactu/declaration/pdf', '/v1/public/verifactu/declaration/pdf'],
+    ['/v1/public/invoices/abc.def/pdf', `/v1/public/invoices/${REDACTED}/pdf`],
+    ['/sign/annex/abc.def', `/sign/annex/${REDACTED}`],
   ])('%s', (input, expected) => {
     expect(sanitizeUrl(input)).toBe(expected);
   });
@@ -93,6 +101,23 @@ describe('secretos de Telegram', () => {
   it('tapa el secreto del webhook', () => {
     expect(sanitizeHeaders({ 'x-telegram-bot-api-secret-token': 's3cr3t' })).toEqual({
       'x-telegram-bot-api-secret-token': REDACTED,
+    });
+  });
+});
+
+describe('cabeceras con direcciones', () => {
+  it('tapa el token del referer y de Location', () => {
+    expect(sanitizeHeaders({ referer: 'https://x.test/sepa-mandate/abc.def' })).toEqual({
+      referer: `https://x.test/sepa-mandate/${REDACTED}`,
+    });
+    expect(
+      serializeResponseForLog({
+        statusCode: 302,
+        headers: { location: 'https://files.test/f.pdf?X-Amz-Signature=abc' },
+      }),
+    ).toEqual({
+      statusCode: 302,
+      headers: { location: `https://files.test/f.pdf?X-Amz-Signature=${REDACTED}` },
     });
   });
 });
