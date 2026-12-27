@@ -1,17 +1,20 @@
 import { WorkerHost } from '@nestjs/bullmq';
 import { VersioningType } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { DiscoveryService } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import cookieParser from 'cookie-parser';
-import { json, raw } from 'express';
+import { raw } from 'express';
 
 import { AppModule } from '../../src/app.module';
 import { HttpExceptionFilter } from '../../src/common/filters/http-exception.filter';
 import { bankFileJsonParser } from '../../src/common/http/bank-file-body';
 import { importFileJsonParser } from '../../src/common/http/import-file-body';
+import { inboundEmailBodyParser } from '../../src/common/http/inbound-email-body';
 import { signatureJsonParser } from '../../src/common/http/signature-body';
 import { configureTrustProxy } from '../../src/common/http/trust-proxy';
 import { legacyRedirectHandler } from '../../src/common/middleware/legacy-redirect.middleware';
+import { RedisThrottlerStorage } from '../../src/modules/security-events/redis-throttler-storage';
 
 import type { INestApplication } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
@@ -60,11 +63,13 @@ export async function createTestApp(options: CreateTestAppOptions = {}): Promise
   // Igual que prod (1 proxy delante): la IP del cliente sale de X-Forwarded-For.
   configureTrustProxy(app, 1);
   // Webhooks firmados sobre el raw body (deben ir antes del parser JSON).
-  // Un correo entrante trae sus adjuntos dentro. Va envuelto porque, si Nest ve
-  // un `jsonParser` ya puesto, no añade el suyo para el resto de rutas.
-  const inboundJson = json({ limit: '30mb' });
-  app.use('/webhooks/email-inbound', (req: Request, res: Response, next: NextFunction) =>
-    inboundJson(req, res, next),
+  // Correo entrante: el secreto se comprueba antes de leer el cuerpo.
+  app.use(
+    '/webhooks/email-inbound',
+    inboundEmailBodyParser(
+      app.get(ConfigService).get('EMAIL_INBOUND_SECRET', { infer: true }) as string,
+      app.get(RedisThrottlerStorage),
+    ),
   );
   // Firmas dibujadas (contratos, anexos, mandatos SEPA): admiten un cuerpo mayor
   // que los 100 KB del resto; uno más grande da 413 con mensaje, no 500.

@@ -9,7 +9,7 @@ import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { tenantSubdomainOf } from '@storageos/shared';
 import cookieParser from 'cookie-parser';
-import { json, raw, type NextFunction, type Request, type Response } from 'express';
+import { raw } from 'express';
 import helmet from 'helmet';
 import { Logger } from 'nestjs-pino';
 import { cleanupOpenApiDoc } from 'nestjs-zod';
@@ -19,10 +19,12 @@ import { createCorsOrigin, createTenantHostCheck } from './common/cors-origin';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { bankFileJsonParser } from './common/http/bank-file-body';
 import { importFileJsonParser } from './common/http/import-file-body';
+import { inboundEmailBodyParser } from './common/http/inbound-email-body';
 import { signatureJsonParser } from './common/http/signature-body';
 import { configureTrustProxy } from './common/http/trust-proxy';
 import { legacyRedirectHandler } from './common/middleware/legacy-redirect.middleware';
 import { PrismaAdminService } from './modules/database/prisma-admin.service';
+import { RedisThrottlerStorage } from './modules/security-events/redis-throttler-storage';
 
 import type { Env } from './config/env.schema';
 import type { NestExpressApplication } from '@nestjs/platform-express';
@@ -48,11 +50,15 @@ async function bootstrap() {
   // Raw body para la verificacion de firma de webhooks Stripe.
   // DEBE ir antes de cualquier parser JSON; las demas rutas pasan a JSON
   // via el parser que aplica NestJS internamente.
-  // Un correo entrante trae sus adjuntos dentro. Va envuelto porque, si Nest ve
-  // un `jsonParser` ya puesto, no añade el suyo para el resto de rutas.
-  const inboundJson = json({ limit: '30mb' });
-  app.use('/webhooks/email-inbound', (req: Request, res: Response, next: NextFunction) =>
-    inboundJson(req, res, next),
+  // Correo entrante: el secreto se comprueba antes de leer el cuerpo (hasta
+  // 30 MB). Va envuelto porque, si Nest ve un `jsonParser` ya puesto, no añade
+  // el suyo para el resto de rutas.
+  app.use(
+    '/webhooks/email-inbound',
+    inboundEmailBodyParser(
+      config.get('EMAIL_INBOUND_SECRET', { infer: true }),
+      app.get(RedisThrottlerStorage),
+    ),
   );
   // Firmas dibujadas (contratos, anexos, mandatos SEPA): admiten un cuerpo mayor
   // que los 100 KB del resto; uno más grande da 413 con mensaje, no 500.

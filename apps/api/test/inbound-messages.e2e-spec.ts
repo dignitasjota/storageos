@@ -110,6 +110,12 @@ describe('Inbound de mensajes (e2e)', () => {
       .post('/webhooks/email-inbound')
       .send({ from: 'mail-inbound@e2e.local', text: 'Respondo por correo' })
       .expect(403);
+    // Y no se llega a analizar el cuerpo: uno roto daría 400.
+    await request(app.getHttpServer())
+      .post('/webhooks/email-inbound')
+      .type('application/json')
+      .send('{roto')
+      .expect(403);
 
     // Con el secret correcto → registrado.
     const ok = await request(app.getHttpServer())
