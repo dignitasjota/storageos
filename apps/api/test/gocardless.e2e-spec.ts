@@ -13,7 +13,7 @@ import { createTestApp } from './helpers/test-app.factory';
 
 import type { INestApplication } from '@nestjs/common';
 
-/** Ids de evento únicos por ejecución (la tabla de deduplicación es global y no se limpia). */
+/** Ids de evento únicos por ejecución. */
 const RUN = Date.now().toString(36);
 
 describe('GoCardless settings + webhook (e2e)', () => {
@@ -389,8 +389,6 @@ describe('GoCardless settings + webhook (e2e)', () => {
       .set(auth)
       .send({});
     const gatewayPaymentId = charge.body.gatewayPaymentId as string;
-    // Id de evento único por tenant: `processed_gocardless_events` es global y no
-    // se limpia entre runs → un id fijo daría "duplicado" en la 2ª ejecución.
     const okBody = JSON.stringify({
       events: [
         {
