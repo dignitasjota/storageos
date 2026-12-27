@@ -4540,4 +4540,5 @@ Lo ve soporte; lo cambia el superadmin. Todo bajo `/admin/tenants/:tenantId/gate
 - `POST /portal/me/password {password, currentPassword?, code?}`: con contraseña puesta exige `currentPassword`; la primera exige `code` (400 `identity_code_required` / `identity_code_invalid`). Avisa por correo, también al restablecerla.
 - `POST /portal/me/email-change {email, currentPassword?, code?}`: la misma regla, con `purpose: 'email'`. Un cambio pendiente deja de valer si cambian la contraseña o se cierran las sesiones.
 - `POST /portal/me/session/renew`: la sesión no pasa de 90 días (`PORTAL_MAX_SESSION_DAYS`) desde la última identificación (claim `auth_time`; en los tokens anteriores cuenta `iat`) → 401.
+- `POST /customers/:id/portal-link` y `…/password-reset-link` piden además `access:manage` (propietario y gestor). Al usar uno de esos enlaces el inquilino recibe un aviso. `send-email` sigue con `customers:write`.
 - `POST /customers/:id/portal-link/revoke-sessions {removePassword?: boolean}` (por defecto `true`): cierra las sesiones, deja sin valor los enlaces y cambios de email pendientes y, salvo `false`, quita la contraseña.

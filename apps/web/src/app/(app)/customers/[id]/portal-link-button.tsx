@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { ApiError } from '@/lib/auth/api';
+import { useHasPermission } from '@/lib/auth/hooks';
 import {
   useCreatePasswordResetLink,
   useCreatePortalLink,
@@ -45,6 +46,8 @@ export function PortalLinkButton({
   className?: string;
 }) {
   const ask = useConfirm();
+  // Copiar un enlace es poder entrar como el inquilino: propietario y gestor.
+  const canCopyLink = useHasPermission('access:manage');
   const createLink = useCreatePortalLink(customerId);
   const createReset = useCreatePasswordResetLink(customerId);
   const disable = useDisablePortalPassword(customerId);
@@ -156,12 +159,20 @@ export function PortalLinkButton({
             <Mail className="mr-2 h-4 w-4" />{' '}
             {customerEmail ? 'Enviar acceso por email' : 'Enviar por email (sin email)'}
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => void genAccess()}>
-            <Link2 className="mr-2 h-4 w-4" /> Enlace de acceso (un uso)
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => void genReset()}>
-            <KeyRound className="mr-2 h-4 w-4" /> Enlace para establecer contraseña
-          </DropdownMenuItem>
+          {canCopyLink ? (
+            <>
+              <DropdownMenuItem onClick={() => void genAccess()}>
+                <Link2 className="mr-2 h-4 w-4" /> Enlace de acceso (un uso)
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void genReset()}>
+                <KeyRound className="mr-2 h-4 w-4" /> Enlace para establecer contraseña
+              </DropdownMenuItem>
+            </>
+          ) : (
+            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+              Solo el propietario o un gestor pueden copiar su enlace.
+            </DropdownMenuLabel>
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuItem className="text-destructive" onClick={() => void revokeSessions()}>
             <LogOut className="mr-2 h-4 w-4" /> Cerrar sesiones del portal

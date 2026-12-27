@@ -73,8 +73,12 @@ export class PortalBulkController {
 export class PortalLinkController {
   constructor(private readonly portal: PortalService) {}
 
-  /** Magic link de acceso (lo reparte a mano). */
-  @RequirePermission('customers:write')
+  /**
+   * Magic link de acceso (lo reparte a mano). Quien lo tiene entra como el
+   * inquilino (ve su código, abre la puerta, firma): solo propietario y gestor.
+   * El resto del equipo usa `send-email`, que no enseña el enlace.
+   */
+  @RequirePermission('customers:write', 'access:manage')
   @Post()
   @HttpCode(HttpStatus.CREATED)
   async create(
@@ -98,7 +102,7 @@ export class PortalLinkController {
   }
 
   /** Enlace para que el inquilino (re)establezca su contraseña (lo reparte a mano). */
-  @RequirePermission('customers:write')
+  @RequirePermission('customers:write', 'access:manage')
   @Post('password-reset-link')
   @HttpCode(HttpStatus.CREATED)
   async passwordResetLink(

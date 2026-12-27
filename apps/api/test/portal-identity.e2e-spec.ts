@@ -3,6 +3,7 @@ import request from 'supertest';
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createCustomer } from './helpers/customer-fixtures';
 import { deleteAllMessages, waitForEmail } from './helpers/mailpit';
+import { scopedUser } from './helpers/scoped-user';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -196,5 +197,23 @@ describe('Portal — comprobaciones de identidad (e2e)', () => {
     } finally {
       jest.restoreAllMocks();
     }
+  });
+
+  /** AUTH-017: copiar el enlace es entrar como el inquilino. */
+  it('solo propietario y gestor copian el enlace; abrirlo avisa al inquilino', async () => {
+    const { owner, email, customerId } = await setup('pid-staff');
+    const employee = await scopedUser(app, owner, { role: 'staff', facilityIds: [] });
+    const manager = await scopedUser(app, owner, { role: 'manager', facilityIds: [] });
+
+    for (const path of ['', '/password-reset-link']) {
+      await http().post(`/customers/${customerId}/portal-link${path}`).set(employee).expect(403);
+    }
+    await http().post(`/customers/${customerId}/portal-link/send-email`).set(employee).expect(200);
+
+    const copied = await linkToken(manager.Authorization.slice(7), customerId);
+    await deleteAllMessages();
+    await http().post('/portal/login/consume').send({ token: copied }).expect(200);
+    const notice = await waitForEmail(email, { subjectIncludes: 'Se ha abierto' });
+    expect(notice.Text).toContain('generó');
   });
 });
