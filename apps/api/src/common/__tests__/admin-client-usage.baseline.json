@@ -1,6 +1,7 @@
 {
   "common/ai-reply-packs.ts": 0,
   "common/ai-spend.ts": 0,
+  "common/claim-conflict.ts": 0,
   "common/cron-claim.ts": 0,
   "common/custom-domain-pause.ts": 0,
   "common/domain-cleanup.ts": 0,

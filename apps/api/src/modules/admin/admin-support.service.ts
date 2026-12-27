@@ -145,7 +145,7 @@ export class AdminSupportService {
     if (input.currency !== undefined) data.currency = input.currency;
     if (input.timezone !== undefined) data.timezone = input.timezone;
     if (input.taxId !== undefined) {
-      await assertTaxIdFree(this.admin, tenantId, input.taxId);
+      await assertTaxIdFree(this.admin, tenantId, input.taxId, { revealOwner: true });
       data.taxId = input.taxId ? normalizeTaxId(input.taxId) : null;
     }
     if (input.billingLegalName !== undefined)
