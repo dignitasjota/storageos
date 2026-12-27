@@ -208,27 +208,39 @@ export class AdminWebhooksService {
     now: Date,
   ): Promise<AdminIncomingEventsDto> {
     const ago = (ms: number) => new Date(now.getTime() - ms);
-    const table =
-      provider === 'stripe' ? this.admin.processedStripeEvent : this.admin.processedGoCardlessEvent;
-    // Los dos modelos tienen las mismas columnas.
-    const events = table as typeof this.admin.processedStripeEvent;
-    const total = await events.count();
-    const last24h = await events.count({ where: { receivedAt: { gte: ago(DAY) } } });
-    const last7d = await events.count({ where: { receivedAt: { gte: ago(7 * DAY) } } });
-    const unfinished = await events.count({
-      where: { completedAt: null, receivedAt: { lt: ago(10 * 60_000) } },
-    });
-    const last = await events.findFirst({
-      orderBy: { receivedAt: 'desc' },
-      select: { receivedAt: true },
-    });
+    // GoCardless anota por negocio; la tabla anterior guarda los de antes hasta
+    // que la limpieza la vacía. Las tres tienen las mismas columnas que miramos.
+    const tables = (
+      provider === 'stripe'
+        ? [this.admin.processedStripeEvent]
+        : [this.admin.goCardlessTenantEvent, this.admin.processedGoCardlessEvent]
+    ) as (typeof this.admin.processedStripeEvent)[];
+    const stats = await Promise.all(
+      tables.map(async (events) => ({
+        total: await events.count(),
+        last24h: await events.count({ where: { receivedAt: { gte: ago(DAY) } } }),
+        last7d: await events.count({ where: { receivedAt: { gte: ago(7 * DAY) } } }),
+        unfinished: await events.count({
+          where: { completedAt: null, receivedAt: { lt: ago(10 * 60_000) } },
+        }),
+        last: await events.findFirst({
+          orderBy: { receivedAt: 'desc' },
+          select: { receivedAt: true },
+        }),
+      })),
+    );
+    const sum = (key: 'total' | 'last24h' | 'last7d' | 'unfinished') =>
+      stats.reduce((acc, s) => acc + s[key], 0);
+    const last = stats
+      .flatMap((s) => (s.last ? [s.last.receivedAt] : []))
+      .sort((a, b) => b.getTime() - a.getTime())[0];
     return {
       provider,
-      total,
-      last24h,
-      last7d,
-      unfinished,
-      lastReceivedAt: iso(last?.receivedAt ?? null),
+      total: sum('total'),
+      last24h: sum('last24h'),
+      last7d: sum('last7d'),
+      unfinished: sum('unfinished'),
+      lastReceivedAt: iso(last ?? null),
     };
   }
 }

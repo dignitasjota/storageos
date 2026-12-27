@@ -80,11 +80,16 @@ export class GoCardlessWebhookController {
       if (ev.resource_type !== 'payments') continue;
       const paymentId = ev.links?.payment;
       if (!paymentId) continue;
+      // Un cobro que no es de este negocio no se procesa ni se anota.
+      if (!(await this.events.ownsPayment(tenantId, paymentId))) {
+        this.logger.warn(`Cobro GoCardless desconocido ${paymentId} (tenant ${tenantId})`);
+        continue;
+      }
       // Dedup: GoCardless reentrega el lote completo y puede desordenar. Si el
       // evento ya se procesó, se descarta (evita el doble conteo de amountPaid).
       // Los eventos sin `id` (no debería ocurrir) se procesan sin dedup.
       if (ev.id) {
-        const fresh = await this.events.markProcessed(ev.id, ev.action ?? 'unknown');
+        const fresh = await this.events.markProcessed(tenantId, ev.id, ev.action ?? 'unknown');
         if (!fresh) {
           this.logger.log(`Evento GoCardless duplicado ${ev.id} descartado (tenant ${tenantId})`);
           continue;
@@ -134,10 +139,10 @@ export class GoCardlessWebhookController {
       } catch (err) {
         // Si el procesamiento falla, liberamos el evento para que el reintento
         // de GoCardless (mismo id) no se descarte como duplicado.
-        if (ev.id) await this.events.release(ev.id);
+        if (ev.id) await this.events.release(tenantId, ev.id);
         throw err;
       }
-      if (ev.id) await this.events.markCompleted(ev.id);
+      if (ev.id) await this.events.markCompleted(tenantId, ev.id);
     }
     return { received: true };
   }

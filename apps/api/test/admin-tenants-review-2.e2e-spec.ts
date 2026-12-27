@@ -196,6 +196,8 @@ const TREATED_ON_ANONYMIZE = [
 
 /** Tablas que se conservan a propósito al anonimizar (y por qué). */
 const KEPT_ON_ANONYMIZE = [
+  // Ids de avisos de la pasarela, sin datos personales; se borran a los 30 días.
+  'gocardless_tenant_events',
   // Documentos fiscales y contables: se guardan por obligación legal.
   'bank_statement_transactions',
   'bank_statements',

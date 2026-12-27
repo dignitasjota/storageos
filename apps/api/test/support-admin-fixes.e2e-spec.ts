@@ -150,7 +150,7 @@ describe('Soporte del panel admin: arreglos (e2e)', () => {
     const urgent = await newTicket(o.auth, 'Orden urgente', 'urgent');
     const answered = await newTicket(o.auth, 'Orden contestado');
     await reply(answered, 'Hecho');
-    await prisma.$executeRaw`UPDATE support_ticket_messages SET created_at = now() - interval '2 days' WHERE ticket_id = ${old}::uuid`;
+    await prisma.$executeRaw`UPDATE support_ticket_messages SET created_at = now() - interval '10 days' WHERE ticket_id = ${old}::uuid`;
 
     const ids: string[] = [];
     let cursor: string | null = null;
@@ -163,7 +163,8 @@ describe('Soporte del panel admin: arreglos (e2e)', () => {
       cursor = res.body.nextCursor;
       if (!cursor) break;
     }
-    // El antiguo (2 días esperando, plazo de 24 h) vence antes que el urgente recién abierto.
+    // El antiguo (10 días esperando) ya ha vencido aunque el plazo en horas laborables
+    // salte fines de semana; el urgente recién abierto vence después.
     expect(ids).toEqual([old, urgent, answered]);
 
     const list = await api()
