@@ -238,8 +238,8 @@ export class FacilityFloorsService {
     // URL era aceptada, incluida una externa ajena al bucket `plans` del
     // tenant. Se exige que apunte a la key que generó `requestPlanUploadUrl`
     // para ESTA planta + que los bytes reales sean uno de los tipos
-    // permitidos (el `Content-Type` declarado al pedir la URL no está
-    // protegido por la firma, ver `FilesService.assertObjectMimeType`).
+    // permitidos (la firma fija la cabecera, no los bytes: ver
+    // `FilesService.assertObjectMimeType`).
     const bucketBase = this.files.buildPublicUrl('plans', '');
     const expectedPrefix = `${bucketBase}${tenantId}/${existing.facilityId}/floors/${floorId}-`;
     if (!input.planImageUrl.startsWith(expectedPrefix)) {

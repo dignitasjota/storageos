@@ -11,6 +11,7 @@ export function useSuccessStoryPreview() {
   async function open(id: string) {
     // La pestaña se abre ya (en el clic) para que el navegador no la bloquee.
     const tab = window.open('', '_blank');
+    if (tab) tab.opener = null;
     try {
       const { url } = await link.mutateAsync(id);
       if (tab) tab.location.href = url;

@@ -78,8 +78,8 @@ describe('Facility images + slug (e2e)', () => {
     const { facilityId } = await createFacilityWithUnits(app, owner.accessToken, { unitsCount: 1 });
     const auth = { Authorization: `Bearer ${owner.accessToken}` };
 
-    // Pide la URL declarando image/jpeg (la firma NO protege el Content-Type,
-    // ver auditoría de seguridad) pero sube bytes de HTML/script real.
+    // Pide la URL declarando image/jpeg y manda esa cabecera, pero sube bytes
+    // de HTML/script.
     const presign = await request(app.getHttpServer())
       .post(`/facilities/${facilityId}/images/upload-url`)
       .set(auth)
@@ -92,7 +92,7 @@ describe('Facility images + slug (e2e)', () => {
       headers: { 'content-type': 'image/jpeg' }, // el cliente miente sobre el Content-Type
       body: '<script>alert(document.cookie)</script>',
     });
-    expect(putRes.status).toBe(200); // MinIO acepta el PUT (no protege el Content-Type)
+    expect(putRes.status).toBe(200); // MinIO acepta el PUT: la firma fija la cabecera, no los bytes
 
     // El registro SÍ debe rechazarlo — los bytes reales no son un JPEG.
     const set = await request(app.getHttpServer())

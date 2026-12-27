@@ -76,8 +76,13 @@ export function CustomerDocumentsTab({ customerId }: { customerId: string }) {
     const tab = window.open('', '_blank');
     try {
       const { url } = await download.mutateAsync({ customerId, id });
-      if (tab) tab.location.href = url;
-      else window.location.href = url;
+      if (tab) {
+        // La pestaña del fichero no debe poder tocar la del panel.
+        tab.opener = null;
+        tab.location.href = url;
+      } else {
+        window.location.href = url;
+      }
     } catch (err) {
       tab?.close();
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo abrir el documento.');

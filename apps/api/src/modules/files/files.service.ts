@@ -7,6 +7,7 @@ import {
   DeleteObjectCommand,
   GetObjectCommand,
   HeadBucketCommand,
+  HeadObjectCommand,
   ListObjectsV2Command,
   PutBucketPolicyCommand,
   PutObjectCommand,
@@ -16,17 +17,21 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { BadRequestException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import {
+  contentDispositionAttachment,
+  repairedContentType,
+  servedContentType,
+  UPLOAD_CONTENT_TYPES,
+} from './content-types';
+
 import type { Env } from '../../config/env.schema';
 
 /**
  * Firmas de "magic bytes" de los tipos MIME que aceptan las subidas
- * presignadas de este proyecto. Las URLs PUT firmadas NO protegen el
- * `Content-Type` (solo firman `host`; verificado empíricamente contra el SDK
- * de S3/MinIO — es una limitación conocida de `@aws-sdk/s3-request-presigner`,
- * no un descuido nuestro) — cualquiera con la URL puede subir bytes con un
- * `Content-Type` distinto al declarado al pedirla. `assertObjectMimeType`
- * comprueba los bytes REALES tras la subida, antes de que el "register"
- * correspondiente persista la key en BD.
+ * presignadas de este proyecto. La URL firmada fija la cabecera
+ * `Content-Type`, pero no los bytes: `assertObjectMimeType` comprueba los
+ * REALES tras la subida, antes de que el "register" correspondiente persista la
+ * key en BD.
  */
 function isZip(b: Buffer): boolean {
   return b.length >= 4 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04;
@@ -56,6 +61,11 @@ interface PresignArgs {
   contentLengthRange?: { min: number; max: number };
   /** TTL del uploadUrl en segundos. */
   expiresIn?: number;
+  /**
+   * `false` si quien sube es un programa que puede no mandar la cabecera. El
+   * fichero se sirve igualmente con el tipo que diga su key.
+   */
+  signContentType?: boolean;
 }
 
 /**
@@ -208,6 +218,12 @@ export class FilesService implements OnModuleInit {
   /** Genera una URL firmada PUT para subir directamente desde el navegador. */
   async getPresignedPutUrl(args: PresignArgs): Promise<{ uploadUrl: string; expiresIn: number }> {
     const expiresIn = args.expiresIn ?? 300;
+    if (!UPLOAD_CONTENT_TYPES.has(args.contentType)) {
+      throw new BadRequestException({
+        code: 'invalid_file_type',
+        message: 'Ese tipo de fichero no está admitido',
+      });
+    }
     const cmd = new PutObjectCommand({
       Bucket: this.bucketMap[args.bucket],
       Key: args.key,
@@ -216,7 +232,12 @@ export class FilesService implements OnModuleInit {
         ? { ContentLength: undefined } // se valida en el cliente; MinIO no soporta size en presign
         : {}),
     });
-    const uploadUrl = await getSignedUrl(this.presigner, cmd, { expiresIn });
+    // Sin firmar `content-type`, quien tiene la URL guardaría el fichero con el
+    // tipo que quisiera (también `text/html`, y en el bucket público).
+    const uploadUrl = await getSignedUrl(this.presigner, cmd, {
+      expiresIn,
+      ...(args.signContentType === false ? {} : { signableHeaders: new Set(['content-type']) }),
+    });
     return { uploadUrl, expiresIn };
   }
 
@@ -337,6 +358,8 @@ export class FilesService implements OnModuleInit {
   /**
    * URL firmada GET para servir un objeto de un bucket PRIVADO (evidencia:
    * fotos de check-out, documentos…). TTL corto; el cliente la usa en un <img>.
+   * El tipo lo fija la extensión de la key, no lo que haya guardado el objeto:
+   * imágenes, PDF, audio y vídeo se ven en el navegador y el resto se descarga.
    */
   async getPresignedGetUrl(
     bucket: PresignArgs['bucket'],
@@ -347,15 +370,25 @@ export class FilesService implements OnModuleInit {
     /** Fecha de firma fija: la misma URL durante un rato (el navegador reusa la imagen). */
     signingDate?: Date,
   ): Promise<string> {
+    const served = servedContentType(key);
     const cmd = new GetObjectCommand({
       Bucket: this.bucketMap[bucket],
       Key: key,
       ...(downloadFilename
         ? {
-            ResponseContentDisposition: `attachment; filename="${downloadFilename.replace(/[^\w.\- ]/g, '_')}"`,
+            ResponseContentDisposition: contentDispositionAttachment(downloadFilename),
             ResponseContentType: 'application/octet-stream',
           }
-        : {}),
+        : {
+            ResponseContentType: served.contentType,
+            ...(served.inline
+              ? {}
+              : {
+                  ResponseContentDisposition: contentDispositionAttachment(
+                    key.slice(key.lastIndexOf('/') + 1),
+                  ),
+                }),
+          }),
     });
     return getSignedUrl(this.presigner, cmd, {
       expiresIn,
@@ -499,6 +532,52 @@ export class FilesService implements OnModuleInit {
         message: 'El contenido del fichero no coincide con un tipo permitido',
       });
     }
+  }
+
+  /**
+   * Revisa el tipo con el que está guardado cada objeto y, con `apply`, lo
+   * corrige (copia sobre sí mismo). El bucket público se sirve sin firmar, así
+   * que allí manda el tipo guardado. Devuelve lo que había que cambiar.
+   */
+  async repairContentTypes(options: {
+    apply: boolean;
+    prefix?: string;
+  }): Promise<{ bucket: string; key: string; from: string; to: string }[]> {
+    const changes: { bucket: string; key: string; from: string; to: string }[] = [];
+    for (const bucket of new Set(Object.values(this.bucketMap))) {
+      let token: string | undefined;
+      do {
+        const page = await this.s3.send(
+          new ListObjectsV2Command({
+            Bucket: bucket,
+            Prefix: options.prefix,
+            ContinuationToken: token,
+            MaxKeys: 1000,
+          }),
+        );
+        for (const { Key: key } of page.Contents ?? []) {
+          if (!key) continue;
+          const head = await this.s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+          const from = head.ContentType ?? '';
+          const to = repairedContentType(key, from);
+          if (!to) continue;
+          if (options.apply) {
+            await this.s3.send(
+              new CopyObjectCommand({
+                Bucket: bucket,
+                Key: key,
+                CopySource: `${bucket}/${key.split('/').map(encodeURIComponent).join('/')}`,
+                ContentType: to,
+                MetadataDirective: 'REPLACE',
+              }),
+            );
+          }
+          changes.push({ bucket, key, from, to });
+        }
+        token = page.IsTruncated ? page.NextContinuationToken : undefined;
+      } while (token);
+    }
+    return changes;
   }
 
   /** Borra objetos (p. ej. archivos de conversaciones anonimizadas); best-effort. */
