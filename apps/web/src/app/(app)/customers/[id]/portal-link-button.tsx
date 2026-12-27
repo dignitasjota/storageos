@@ -103,16 +103,21 @@ export function PortalLinkButton({
   }
 
   async function revokeSessions() {
-    if (
-      !(await ask({
-        title: '¿Seguro?',
-        description:
-          '¿Cerrar la sesión del portal de este inquilino en todos sus dispositivos? Tendrá que volver a entrar.',
-      }))
-    )
-      return;
+    const answer = await ask({
+      title: '¿Cerrar las sesiones del portal?',
+      description:
+        'Se cierra en todos sus dispositivos y los enlaces pendientes dejan de valer. Volverá a entrar con un enlace por email.',
+      confirmLabel: 'Cerrar sesiones',
+      destructive: true,
+      checkbox: {
+        label: 'Quitar también su contraseña',
+        hint: 'Recomendado si sospechas que ha entrado otra persona. Revisa además que el email de su ficha sea el suyo.',
+        defaultChecked: true,
+      },
+    });
+    if (!answer) return;
     try {
-      await revoke.mutateAsync();
+      await revoke.mutateAsync(answer.checked);
       toast.success('Sesiones del portal cerradas.');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'Error');

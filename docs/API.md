@@ -2906,7 +2906,7 @@ El tenant conecta su propia cuenta de Stripe (Express) y elige con qué cobra la
 
 ### Portal del inquilino: revisión (2026-10-17)
 
-- `POST /portal/me/password` acepta `currentPassword`: obligatoria si el inquilino ya tiene contraseña (400 `current_password_invalid` si falta o no coincide). La primera contraseña no la pide.
+- `POST /portal/me/password` acepta `currentPassword`: obligatoria si el inquilino ya tiene contraseña (400 `current_password_invalid` si falta o no coincide). La primera contraseña pide un código al email (ver «Área de clientes: comprobaciones antes de cambiar cómo se entra»).
 - Toda llamada `/portal/me/*` responde **401 `account_unavailable`** si el negocio está suspendido, dado de baja o borrado (antes solo pagos y contrataciones daban 403). El enlace de acceso y el de restablecer contraseña no se envían a un negocio así.
 - `GET /portal/me/invoices`: `amountPending` descuenta la retención de IRPF (era el total). `GET /portal/me/payments` ya no lista la retención ni los abonos compensados.
 - `AvailableUnitDto.taxRate` y `PortalWaitlistDto.options[].unitTypes[].taxRate`: IVA del alquiler (21 % trastero, 0 % vivienda).
@@ -4533,3 +4533,11 @@ Lo ve soporte; lo cambia el superadmin. Todo bajo `/admin/tenants/:tenantId/gate
 - **Órdenes nuevas en `GET /v1/gateway/orders`** (todas con `kind`, `controllerId`, `expiresInMs`, caducan a los 5 min): `support_restart` y `support_logs` (para el gateway entero, `controllerId: null`), `support_probe` (controladora), `unlock_user` (controladora, `ref` = número de usuario) y `accept_cert` (controladora, `ref` = huella sha256). El resultado de cualquiera puede llevar `detail`.
 - **Estado (`POST /v1/gateway/status`)**: cada controladora puede traer `foundAddress` (`https://ip` donde el gateway la ha encontrado por número de serie), `certChanged` y `certFingerprint` (sha256 en hexadecimal). La nube avisa al equipo una vez por controladora y día (`access.controller_found`, `access.controller_cert_changed`) y, en el certificado, también al super admin.
 - Al trasladar un contrato de trastero (`POST /contracts/:id/change-unit`) el número de usuario principal pasa al del trastero nuevo y el inquilino recibe el correo `keypad_number_changed`.
+
+## Área de clientes: comprobaciones antes de cambiar cómo se entra (2026-12-27)
+
+- `POST /portal/me/security-code {purpose: 'password'|'email'}` (sesión de portal, 204): envía al email de la ficha un código de 6 cifras (15 min, 5 intentos, 5 códigos por hora → 429 `identity_code_too_many`). 400 `identity_email_required` sin email.
+- `POST /portal/me/password {password, currentPassword?, code?}`: con contraseña puesta exige `currentPassword`; la primera exige `code` (400 `identity_code_required` / `identity_code_invalid`). Avisa por correo, también al restablecerla.
+- `POST /portal/me/email-change {email, currentPassword?, code?}`: la misma regla, con `purpose: 'email'`. Un cambio pendiente deja de valer si cambian la contraseña o se cierran las sesiones.
+- `POST /portal/me/session/renew`: la sesión no pasa de 90 días (`PORTAL_MAX_SESSION_DAYS`) desde la última identificación (claim `auth_time`; en los tokens anteriores cuenta `iat`) → 401.
+- `POST /customers/:id/portal-link/revoke-sessions {removePassword?: boolean}` (por defecto `true`): cierra las sesiones, deja sin valor los enlaces y cambios de email pendientes y, salvo `false`, quita la contraseña.

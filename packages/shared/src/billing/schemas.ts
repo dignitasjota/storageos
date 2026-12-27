@@ -855,6 +855,8 @@ export const PortalSetPasswordSchema = z.object({
     .refine((value) => !isCommonPassword(value), COMMON_PASSWORD_MESSAGE),
   /** Obligatoria si ya tiene contraseña (cambiarla, no crearla). */
   currentPassword: z.string().max(200).optional(),
+  /** Código enviado al email de la ficha: obligatorio para la primera. */
+  code: z.string().trim().max(20).optional(),
   installedApp,
 });
 export type PortalSetPasswordInput = z.infer<typeof PortalSetPasswordSchema>;

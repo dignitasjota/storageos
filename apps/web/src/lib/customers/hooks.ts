@@ -801,9 +801,14 @@ export function useDisablePortalPassword(customerId: string) {
 
 /** Cierra todas las sesiones vivas del portal del inquilino (todos sus dispositivos). */
 export function useRevokePortalSessions(customerId: string) {
+  const qc = useQueryClient();
   return useMutation({
-    mutationFn: () =>
-      apiFetch<void>(`/customers/${customerId}/portal-link/revoke-sessions`, { method: 'POST' }),
+    mutationFn: (removePassword: boolean) =>
+      apiFetch<void>(`/customers/${customerId}/portal-link/revoke-sessions`, {
+        method: 'POST',
+        json: { removePassword },
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: customerKey(customerId) }),
   });
 }
 

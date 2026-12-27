@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -10,7 +11,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { BulkPortalAccessSchema } from '@storageos/shared';
+import { BulkPortalAccessSchema, RevokePortalSessionsSchema } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
 
 import { CustomerScopeGuard } from '../../common/customer-scope';
@@ -132,8 +133,20 @@ export class PortalLinkController {
   async revokeSessions(
     @CurrentUser() user: AuthenticatedUser,
     @Param('customerId', new ParseUUIDPipe()) customerId: string,
+    @Body() body: unknown,
     @Req() req: Request,
   ): Promise<void> {
-    await this.portal.revokePortalSessions(user.tenantId, customerId, user.sub, meta(req));
+    // Sin cuerpo también vale: por defecto se quita la contraseña.
+    const parsed = RevokePortalSessionsSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({ code: 'validation_error', message: 'Petición no válida' });
+    }
+    await this.portal.revokePortalSessions(
+      user.tenantId,
+      customerId,
+      user.sub,
+      meta(req),
+      parsed.data.removePassword,
+    );
   }
 }

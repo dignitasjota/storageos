@@ -15,6 +15,8 @@ import { toast } from 'sonner';
 import { intlLocaleForPortal, isPortalLocale, type PortalLocale } from '../i18n/messages';
 import { usePortalLocale } from '../i18n/provider';
 
+import { SecurityCodeField } from './security-code-field';
+
 import { EmailTypoHint } from '@/components/email-typo-hint';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -85,6 +87,8 @@ export function ProfileCard({
   const [closingAll, setClosingAll] = useState(false);
   const [changingEmail, setChangingEmail] = useState(false);
   const [newEmail, setNewEmail] = useState('');
+  // Para cambiarlo: la contraseña actual o, si no tiene, el código.
+  const [emailProof, setEmailProof] = useState('');
   const [sendingEmail, setSendingEmail] = useState(false);
   const [downloading, setDownloading] = useState(false);
 
@@ -93,15 +97,28 @@ export function ProfileCard({
     try {
       await portalApiFetch('/portal/me/email-change', {
         method: 'POST',
-        json: { email: newEmail.trim() },
+        json: {
+          email: newEmail.trim(),
+          ...(profile?.hasPortalPassword ? { currentPassword: emailProof } : { code: emailProof }),
+        },
         headers: { Authorization: `Bearer ${session.accessToken}` },
         requiresAuth: false,
       });
       toast.success(t('emailChangeSent', { email: newEmail.trim() }));
       setChangingEmail(false);
       setNewEmail('');
+      setEmailProof('');
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.body.message : t('saveError'));
+      const code = err instanceof ApiError ? err.body.code : null;
+      toast.error(
+        code === 'identity_code_invalid'
+          ? t('code.invalid')
+          : code === 'current_password_invalid'
+            ? t('password.currentInvalid')
+            : err instanceof ApiError
+              ? err.body.message
+              : t('saveError'),
+      );
     } finally {
       setSendingEmail(false);
     }
@@ -290,7 +307,7 @@ export function ProfileCard({
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={sendingEmail || !newEmail.includes('@')}
+                    disabled={sendingEmail || !newEmail.includes('@') || !emailProof}
                     onClick={() => void requestEmailChange()}
                   >
                     {sendingEmail && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
@@ -298,13 +315,34 @@ export function ProfileCard({
                   </Button>
                 </div>
                 <EmailTypoHint value={newEmail} locale={locale} onAccept={setNewEmail} />
+                {profile.hasPortalPassword ? (
+                  <Input
+                    type="password"
+                    value={emailProof}
+                    autoComplete="current-password"
+                    aria-label={t('password.currentPasswordLabel')}
+                    placeholder={t('password.currentPasswordLabel')}
+                    onChange={(e) => setEmailProof(e.target.value)}
+                    className="text-base sm:text-sm"
+                  />
+                ) : (
+                  <SecurityCodeField
+                    session={session}
+                    purpose="email"
+                    email={profile.email ?? ''}
+                    value={emailProof}
+                    onChange={setEmailProof}
+                  />
+                )}
               </div>
             ) : (
               <div className="flex gap-2">
                 <Input id="profile-email" value={profile.email ?? ''} disabled />
-                <Button size="sm" variant="ghost" onClick={() => setChangingEmail(true)}>
-                  {t('changeEmail')}
-                </Button>
+                {profile.email && (
+                  <Button size="sm" variant="ghost" onClick={() => setChangingEmail(true)}>
+                    {t('changeEmail')}
+                  </Button>
+                )}
               </div>
             )}
           </Field>
@@ -400,14 +438,19 @@ export function ProfileCard({
           {t('save')}
         </Button>
 
-        <PasswordSection
-          session={session}
-          hasPassword={profile.hasPortalPassword}
-          onChanged={(renewed) => {
-            setProfile((p) => (p ? { ...p, hasPortalPassword: true } : p));
-            onSessionRenewed(renewed);
-          }}
-        />
+        {!profile.email && <p className="text-xs text-muted-foreground">{t('noEmail')}</p>}
+
+        {profile.email && (
+          <PasswordSection
+            email={profile.email}
+            session={session}
+            hasPassword={profile.hasPortalPassword}
+            onChanged={(renewed) => {
+              setProfile((p) => (p ? { ...p, hasPortalPassword: true } : p));
+              onSessionRenewed(renewed);
+            }}
+          />
+        )}
 
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3">
           <div className="text-sm">
@@ -442,16 +485,20 @@ export function ProfileCard({
 
 /** Fijar/cambiar la contraseña de acceso al portal (opt-in). */
 function PasswordSection({
+  email,
   session,
   hasPassword,
   onChanged,
 }: {
+  email: string;
   session: PortalSessionDto;
   hasPassword: boolean;
   onChanged: (renewed: PortalSessionDto) => void;
 }) {
   const t = useTranslations('portal.consume.profile.password');
+  const tCode = useTranslations('portal.consume.profile.code');
   const [current, setCurrent] = useState('');
+  const [code, setCode] = useState('');
   const [pwd, setPwd] = useState('');
   const [confirm, setConfirm] = useState('');
   const [saving, setSaving] = useState(false);
@@ -476,7 +523,7 @@ function PasswordSection({
         json: {
           password: pwd,
           installedApp: isInstalledApp(),
-          ...(hasPassword ? { currentPassword: current } : {}),
+          ...(hasPassword ? { currentPassword: current } : { code }),
         },
         headers: { Authorization: `Bearer ${session.accessToken}` },
         requiresAuth: false,
@@ -484,10 +531,20 @@ function PasswordSection({
       setCurrent('');
       setPwd('');
       setConfirm('');
+      setCode('');
       onChanged(renewed);
       toast.success(t('saved'));
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.body.message : t('saveError'));
+      const errorCode = err instanceof ApiError ? err.body.code : null;
+      toast.error(
+        errorCode === 'identity_code_invalid'
+          ? tCode('invalid')
+          : errorCode === 'current_password_invalid'
+            ? t('currentInvalid')
+            : err instanceof ApiError
+              ? err.body.message
+              : t('saveError'),
+      );
     } finally {
       setSaving(false);
     }
@@ -533,11 +590,20 @@ function PasswordSection({
           />
         </Field>
       </div>
+      {!hasPassword && (
+        <SecurityCodeField
+          session={session}
+          purpose="password"
+          email={email}
+          value={code}
+          onChange={setCode}
+        />
+      )}
       <Button
         variant="outline"
         size="sm"
         onClick={save}
-        disabled={saving || !pwd || !confirm || (hasPassword && !current)}
+        disabled={saving || !pwd || !confirm || (hasPassword ? !current : code.length !== 6)}
       >
         {saving && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
         {hasPassword ? t('updateButton') : t('saveButton')}

@@ -121,7 +121,10 @@ function buildService(opts: { portalSecret?: string | undefined } = {}) {
 
   const service = new PortalService(
     admin as unknown as PrismaAdminService,
-    { send: emailSend } as unknown as EmailService,
+    {
+      send: emailSend,
+      sendRendered: jest.fn().mockResolvedValue(undefined),
+    } as unknown as EmailService,
     jwt,
     config,
     {} as PaymentMethodsService,
@@ -201,7 +204,7 @@ describe('PortalService', () => {
     expect(session.tenantSlug).toBe('trasteros');
     // El accessToken de la sesión es verificable por el propio service.
     const verified = await service.verifyPortalToken(session.accessToken);
-    expect(verified).toEqual({ customerId: CUSTOMER, tenantId: TENANT });
+    expect(verified).toMatchObject({ customerId: CUSTOMER, tenantId: TENANT });
 
     // Replay: el GETDEL ya se llevó la entrada → caducado.
     await expect(service.consumeMagicLink(token)).rejects.toMatchObject({
@@ -249,7 +252,7 @@ describe('PortalService', () => {
       { customerId: CUSTOMER, tenantId: TENANT, purpose: 'portal' },
       { secret: PENDING_2FA_SECRET, expiresIn: 3600 },
     );
-    await expect(service.verifyPortalToken(legacy)).resolves.toEqual({
+    await expect(service.verifyPortalToken(legacy)).resolves.toMatchObject({
       customerId: CUSTOMER,
       tenantId: TENANT,
     });

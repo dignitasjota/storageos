@@ -5,6 +5,7 @@ import { registerVerifiedUser } from './helpers/auth-flow';
 import { ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { passwordCode } from './helpers/portal-code';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -125,14 +126,16 @@ describe('Portal del inquilino: revisión (e2e)', () => {
 
   it('cambiar la contraseña exige la actual y la sesión cae si el negocio se suspende', async () => {
     const owner = await registerVerifiedUser(app, 'prv-session');
-    const customerId = await createCustomer(app, owner.accessToken);
-    const pAuth = { Authorization: `Bearer ${await portalSession(owner.accessToken, customerId)}` };
+    const email = `prv-session-${Date.now()}@e2e.local`;
+    const customerId = await createCustomer(app, owner.accessToken, { email });
+    const portalToken = await portalSession(owner.accessToken, customerId);
+    const pAuth = { Authorization: `Bearer ${portalToken}` };
 
-    // Primera contraseña: no hay actual que pedir.
+    // Primera contraseña: no hay actual; vale un código al email de la ficha.
     const first = await http()
       .post('/portal/me/password')
       .set(pAuth)
-      .send({ password: 'Primera123' })
+      .send({ password: 'Primera123', code: await passwordCode(app, portalToken, email) })
       .expect(200);
     const renewed = { Authorization: `Bearer ${first.body.accessToken as string}` };
     // Cambiarla sin la actual, o con una incorrecta → 400.
