@@ -2138,7 +2138,15 @@ export class PortalService {
   /** Revierte una venta ya creada: repone stock + anula su factura. */
   private async revertSale(tenantId: string, saleId: string, reason: string): Promise<void> {
     try {
-      await this.productSales.cancel({ tenantId, userId: null, id: saleId, reason, meta: {} });
+      // Reversión automática de un cobro que no salió: no depende de permisos.
+      await this.productSales.cancel({
+        tenantId,
+        userId: null,
+        id: saleId,
+        reason,
+        meta: {},
+        canRefund: true,
+      });
     } catch (err) {
       // No enmascarar el error de cobro original si la reversión falla; queda
       // en logs y la venta se puede cancelar a mano desde el panel.

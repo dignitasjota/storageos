@@ -213,6 +213,22 @@ export const PERMISSION_ACTION_LABELS: Record<string, string> = {
   configure: 'Configurar',
 };
 
+/**
+ * Lo que un permiso incluye y su nombre no dice; se muestra bajo la casilla en
+ * la pantalla de roles.
+ */
+export const PERMISSION_HINTS: Partial<Record<Permission, string>> = {
+  'contracts:manage':
+    'Incluye devolver dinero al registrar un desistimiento o al cancelar una reserva anticipada (lo exige la ley).',
+  'invoices:refund': 'También hace falta para cancelar una venta de la tienda ya cobrada.',
+};
+
+/**
+ * Permisos que se conservan en el catálogo (puede haber roles guardados que los
+ * tengan) pero que no abren nada: la pantalla de roles no los ofrece.
+ */
+export const UNUSED_PERMISSIONS: readonly Permission[] = ['payments:refund'];
+
 /** «Facturas · Ver» para un permiso como `invoices:read`. */
 export function permissionLabel(p: string): string {
   const [resource = p, action = ''] = p.split(':');

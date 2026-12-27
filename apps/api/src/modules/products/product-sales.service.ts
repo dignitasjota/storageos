@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -50,7 +51,11 @@ type SaleWithRelations = ProductSale & {
     companyName: string | null;
     customerType: 'individual' | 'business';
   } | null;
-  invoice: { invoiceNumber: string } | null;
+  invoice: {
+    invoiceNumber: string;
+    amountPaid: Prisma.Decimal;
+    amountRefunded: Prisma.Decimal;
+  } | null;
   soldBy: { fullName: string } | null;
   items: (ProductSaleItem & { product: { name: string } })[];
 };
@@ -341,6 +346,7 @@ export class ProductSalesService {
   /**
    * Cancela una venta. Restaura stock y, si tiene factura, cancela tambien
    * la factura. Solo permitido si la venta esta en `pending` o `paid`.
+   * Si ya está cobrada, cancelarla devuelve el dinero: exige `canRefund`.
    */
   async cancel(args: {
     tenantId: string;
@@ -350,6 +356,11 @@ export class ProductSalesService {
     reason?: string | undefined;
     meta: RequestMeta;
     facilityScope?: string[] | null;
+    /**
+     * Si quien cancela puede devolver dinero (`invoices:refund`). Las
+     * reversiones automáticas (cobro fallido en el portal) pasan `true`.
+     */
+    canRefund: boolean;
   }): Promise<ProductSaleDto> {
     const existing = await this.findOrThrow(args.tenantId, args.id);
     assertFacilityAllowed(args.facilityScope, existing.facilityId);
@@ -357,6 +368,14 @@ export class ProductSalesService {
       throw new BadRequestException({
         code: 'product_sale_not_cancellable',
         message: 'La venta no se puede cancelar en su estado actual',
+      });
+    }
+    if (!args.canRefund && refundableAmount(existing.invoice) > 0) {
+      throw new ForbiddenException({
+        code: 'refund_permission_required',
+        message:
+          'Esta venta ya está cobrada y cancelarla devuelve el dinero. Pídeselo al propietario.',
+        details: { requiredPermissions: ['invoices:refund'] },
       });
     }
     // Cobrada en efectivo: devolver el dinero sale del cajón de hoy. Con la caja
@@ -421,8 +440,10 @@ export class ProductSalesService {
             }),
           args.tenantId,
         );
-        const refundable = round2(Number(inv?.amountPaid ?? 0) - Number(inv?.amountRefunded ?? 0));
-        if (refundable > 0) {
+        const refundable = refundableAmount(inv);
+        // Sin permiso no se devuelve aunque el cobro haya entrado mientras
+        // tanto: la anulación falla por el cobro y queda anotada abajo.
+        if (refundable > 0 && args.canRefund) {
           await this.invoices.refund({
             tenantId: args.tenantId,
             userId: args.userId,
@@ -516,7 +537,7 @@ export class ProductSalesService {
           customerType: true,
         },
       },
-      invoice: { select: { invoiceNumber: true } },
+      invoice: { select: { invoiceNumber: true, amountPaid: true, amountRefunded: true } },
       soldBy: { select: { fullName: true } },
       items: {
         include: { product: { select: { name: true } } },
@@ -542,6 +563,7 @@ export class ProductSalesService {
       invoiceNumber: row.invoice?.invoiceNumber ?? null,
       status: row.status as ProductSaleStatusValue,
       total: Number(row.total),
+      refundableAmount: row.status === 'cancelled' ? 0 : refundableAmount(row.invoice),
       notes: row.notes,
       soldByUserId: row.soldByUserId,
       soldByName: row.soldBy?.fullName ?? null,
@@ -563,6 +585,13 @@ export class ProductSalesService {
       lineTotal: Number(it.lineTotal),
     };
   }
+}
+
+/** Lo cobrado de la factura de la venta que aún no se ha devuelto. */
+function refundableAmount(
+  invoice: { amountPaid: Prisma.Decimal; amountRefunded: Prisma.Decimal } | null,
+): number {
+  return invoice ? round2(Number(invoice.amountPaid) - Number(invoice.amountRefunded)) : 0;
 }
 
 function round2(n: number): number {
