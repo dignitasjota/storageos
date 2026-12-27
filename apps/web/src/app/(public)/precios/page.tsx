@@ -1,7 +1,7 @@
 import {
   BASIC_USER_ADDON_SLUG,
   FEATURE_LABELS,
-  TenantFeatures,
+  offerableFeatures,
   commercialExtras,
   expandIncludedFeatures,
   localsLimitSentence,
@@ -224,7 +224,7 @@ function Complements({
 function PlanComparison({ plans }: { plans: SubscriptionPlanDto[] }) {
   // Las de cada plan con las que traen otras («SEO Avanzado» incluye «SEO local»).
   const byPlan = plans.map((p) => new Set(expandIncludedFeatures(p.tenantFeatures)));
-  const features = TenantFeatures.filter((f) => byPlan.some((set) => set.has(f)));
+  const features = offerableFeatures().filter((f) => byPlan.some((set) => set.has(f)));
   const rows: { label: string; values: (string | boolean)[] }[] = [
     { label: 'Precio', values: plans.map((p) => planPrice(p)) },
     { label: 'Trasteros', values: plans.map((p) => limit(p.maxUnits, '')) },

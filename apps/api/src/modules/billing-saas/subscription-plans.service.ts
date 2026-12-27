@@ -10,6 +10,7 @@ import {
   EXTRA_UNITS_ADDON_SLUG,
   PLAN_FEATURES,
   expandIncludedFeatures,
+  isRetiredFeature,
   isSeededPlanSlug,
   normalizePlanFeatures,
   resolvePlanFeatures,
@@ -275,6 +276,7 @@ export class SubscriptionPlansService {
   ): Promise<SubscriptionPlanDto> {
     const clash = await this.admin.subscriptionPlan.findUnique({ where: { slug: input.slug } });
     if (clash) throw this.slugTaken();
+    this.assertNoNewRetiredFeature(input.tenantFeatures ?? [], []);
     await this.assertCoherent({
       slug: input.slug,
       priceMonthly: input.priceMonthly,
@@ -353,6 +355,12 @@ export class SubscriptionPlansService {
       if (clash) throw this.slugTaken();
     }
     if (input.isActive === false && existing.isActive) await this.assertCanDeactivate(existing);
+    if (input.tenantFeatures !== undefined) {
+      this.assertNoNewRetiredFeature(
+        input.tenantFeatures,
+        normalizePlanFeatures(existing.tenantFeatures),
+      );
+    }
     const next = {
       slug: input.slug ?? existing.slug,
       priceMonthly: input.priceMonthly ?? Number(existing.priceMonthly),
@@ -712,6 +720,16 @@ export class SubscriptionPlansService {
           message: `El Price ${p.label} de Stripe (${p.id}) ${problem}. Crea en Stripe un Price de ${eur(p.amount)} al ${p.interval === 'month' ? 'mes' : 'año'} en euros y pégalo.`,
         });
       }
+    }
+  }
+
+  /** Una función retirada no se añade a un plan (el que ya la tuviera la conserva). */
+  private assertNoNewRetiredFeature(next: readonly string[], current: readonly string[]): void {
+    if (next.some((f) => isRetiredFeature(f) && !current.includes(f))) {
+      throw new BadRequestException({
+        code: 'feature_retired',
+        message: 'Esa función está retirada: no se puede añadir a un plan.',
+      });
     }
   }
 

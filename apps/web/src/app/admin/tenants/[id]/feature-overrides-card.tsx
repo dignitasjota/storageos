@@ -1,6 +1,6 @@
 'use client';
 
-import { FEATURE_LABELS, TenantFeatures } from '@storageos/shared';
+import { FEATURE_LABELS, TenantFeatures, offerableFeatures } from '@storageos/shared';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -93,7 +93,7 @@ export function FeatureOverridesCard({ tenantId }: { tenantId: string }) {
       </CardHeader>
       <CardContent className="space-y-3">
         <ul className="space-y-2">
-          {TenantFeatures.map((f) => {
+          {offerableFeatures(data.effective).map((f) => {
             const inPlan = planSet.has(f);
             const checked = state[f] ?? false;
             const m = managed.get(f as TenantFeature);

@@ -7,7 +7,7 @@ import {
   PRODUCT_UPDATE_IMAGE_MIME_TYPES,
   PRODUCT_UPDATE_ROLE_LABELS,
   ProductUpdateCategoryEnum,
-  TenantFeatures,
+  offerableFeatures,
   UserRoles,
   formatSpainDateTime,
   productUpdateHref,
@@ -487,7 +487,7 @@ function ProductUpdateDialog({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value={NO_FEATURE}>Ninguna (para todos)</SelectItem>
-                  {TenantFeatures.map((f) => (
+                  {offerableFeatures([form.feature]).map((f) => (
                     <SelectItem key={f} value={f}>
                       {FEATURE_LABELS[f]}
                     </SelectItem>

@@ -5,7 +5,7 @@ import {
   FEATURE_LABELS,
   SEPA_MANDATES_ADDON_SLUG,
   sepaTiersNote,
-  TenantFeatures,
+  offerableFeatures,
   type SaasAddonDto,
 } from '@storageos/shared';
 import { CalendarClock, History, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
@@ -437,7 +437,7 @@ function AddonDialog({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value={NO_FEATURE}>Ninguna (solo cobra)</SelectItem>
-                  {TenantFeatures.map((f) => (
+                  {offerableFeatures([addon?.feature]).map((f) => (
                     <SelectItem key={f} value={f}>
                       {FEATURE_LABELS[f]}
                     </SelectItem>

@@ -13,6 +13,8 @@ import {
   extraUnitsFor,
   FEATURE_LABELS,
   TenantFeatures,
+  isRetiredFeature,
+  offerableFeatures,
   effectiveFeaturesFromList,
   missingFiscalData,
   resolvePlanFeatures,
@@ -1088,7 +1090,7 @@ export class AdminTenantsService {
 
       const paidAddons = paidFeatureAddons.get(t.id) ?? [];
       const tenantIntensity = intensity.get(t.id) ?? {};
-      const features = TenantFeatures.map((ft) => {
+      const features = offerableFeatures(effective).map((ft) => {
         const unit = INTENSITY_UNITS[ft];
         const i = tenantIntensity[ft];
         return {
@@ -1170,7 +1172,7 @@ export class AdminTenantsService {
     });
 
     // Resumen de adopción por función.
-    const featureAdoption: AdminFeatureAdoptionDto[] = TenantFeatures.map((ft) => ({
+    const featureAdoption: AdminFeatureAdoptionDto[] = offerableFeatures().map((ft) => ({
       feature: ft,
       label: FEATURE_LABELS[ft],
       signal: ADOPTION_SIGNALS[ft],
@@ -2280,6 +2282,18 @@ export class AdminTenantsService {
       }),
     ]);
     const planFeatures = new Set(subscription ? resolvePlanFeatures(subscription.plan) : []);
+    // Una función retirada no se concede de nuevo (quien ya la tenga la conserva).
+    const current = await this.getFeatures(tenantId);
+    if (
+      args.overrides.some(
+        (o) => o.enabled && isRetiredFeature(o.feature) && !current.effective.includes(o.feature),
+      )
+    ) {
+      throw new BadRequestException({
+        code: 'feature_retired',
+        message: 'Esa función está retirada: no se puede activar.',
+      });
+    }
     const managedSet = new Set(managed.map((m) => m.feature));
     // Solo guardamos los overrides que cambian algo respecto al plan.
     const effectiveOverrides = args.overrides.filter(

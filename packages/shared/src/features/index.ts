@@ -18,7 +18,7 @@ export const TenantFeatures = [
   'custom_domain', // dominio propio en la landing/portal (white-label)
   'collections', // expedientes de impago (overlock → disposición)
   'cameras', // /cameras (videovigilancia + alarma; hardware Dahua/NVR)
-  'facial_access', // reconocimiento facial ("tu cara es la llave") — SOLO add-on
+  'facial_access', // reconocimiento facial — RETIRADA (`RETIRED_FEATURES`)
   'web_premium', // web pública personalizable (plantillas + secciones) — SOLO add-on
   'housing', // alquiler de viviendas (exento de IVA, contrato LAU, fianza depositada) — SOLO add-on
   'multi_owner', // varios propietarios por cuenta (plan Administrador)
@@ -35,10 +35,8 @@ export type TenantFeature = (typeof TenantFeatures)[number];
 
 /**
  * Features incluidas en cada plan (por slug). `cameras` (videovigilancia +
- * alarma) es tier alto → solo en `pro`. `facial_access` (reconocimiento facial)
- * NO va en ningún plan: es un **add-on facturable aparte** que el super admin
- * activa (add-on `addon-facial-access` u override). Por eso `pro` es una lista
- * explícita en vez del spread `[...TenantFeatures]` (que la incluiría).
+ * alarma) es tier alto → solo en `pro`. `pro` es una lista explícita (no el
+ * spread `[...TenantFeatures]`) porque hay funciones que no van en ningún plan.
  */
 export const PLAN_FEATURES: Record<string, TenantFeature[]> = {
   free: [],
@@ -151,6 +149,24 @@ export const ADDON_ONLY_FEATURES: readonly TenantFeature[] = [
   'local_seo',
   'seo_advanced',
 ];
+
+/**
+ * Funciones retiradas: ya no hacen nada y no se ofrecen ni se conceden de nuevo.
+ * Se conservan en el catálogo para quien las tuviera contratadas (sus filas,
+ * cargos y nombres siguen siendo válidos).
+ */
+export const RETIRED_FEATURES: readonly TenantFeature[] = ['facial_access'];
+
+export function isRetiredFeature(feature: string | null | undefined): boolean {
+  return (RETIRED_FEATURES as readonly string[]).includes(feature ?? '');
+}
+
+/** Las funciones que se pueden elegir: las vigentes y las retiradas que ya estén en `current`. */
+export function offerableFeatures(
+  current: readonly (string | null | undefined)[] = [],
+): TenantFeature[] {
+  return TenantFeatures.filter((f) => !isRetiredFeature(f) || current.includes(f));
+}
 
 /** Funciones que solo activa el super admin cuenta a cuenta (ni plan ni extra). */
 export const OVERRIDE_ONLY_FEATURES: readonly TenantFeature[] = ['unit_cession'];

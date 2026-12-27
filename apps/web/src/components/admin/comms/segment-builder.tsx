@@ -7,7 +7,7 @@ import {
   SEGMENT_BILLING_MODES,
   SEGMENT_BILLING_STATE_LABELS,
   SEGMENT_BILLING_STATES,
-  TenantFeatures,
+  offerableFeatures,
   type AnnouncementPreviewDto,
   type AnnouncementSegment,
 } from '@storageos/shared';
@@ -348,7 +348,7 @@ export function SegmentBuilder({
                     Por su plan, un extra, una prueba o una cortesía.
                   </p>
                   <div className="flex flex-wrap gap-1.5">
-                    {TenantFeatures.map((f) => (
+                    {offerableFeatures().map((f) => (
                       <Chip
                         key={f}
                         active={!!value.features?.includes(f)}
@@ -365,7 +365,7 @@ export function SegmentBuilder({
                     No la tienen de ninguna forma (ni por el plan).
                   </p>
                   <div className="flex flex-wrap gap-1.5">
-                    {TenantFeatures.map((f) => (
+                    {offerableFeatures().map((f) => (
                       <Chip
                         key={f}
                         active={!!value.missingFeatures?.includes(f)}

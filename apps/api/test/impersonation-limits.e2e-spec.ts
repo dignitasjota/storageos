@@ -99,7 +99,6 @@ describe('Impersonación: límites y cierre (e2e)', () => {
       '/settings/saas-billing/coupon',
       '/access/credentials',
       '/Access/Credentials/',
-      '/access/credentials/face',
       `/access/credentials/${ID}/rotate`,
       '/access/temporary',
       '/access/door/visitor-pin',
