@@ -1059,7 +1059,7 @@ export class FacilitiesService {
       });
     }
     // Bytes reales, no solo el Content-Type declarado al pedir la URL (que la
-    // firma no protege, ver `FilesService.assertObjectMimeType`). Solo las
+    // firma no comprueba, ver `FilesService.assertObjectMimeType`). Solo las
     // nuevas: reordenar no vuelve a comprobar las que ya están guardadas.
     const added = args.images.filter((k) => !(before.images ?? []).includes(k));
     for (const key of added) {

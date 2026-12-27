@@ -250,6 +250,8 @@ export class GatewayReleasesService {
             bucket: 'uploads',
             key: this.storageKey(input.version, f.arch),
             contentType: 'application/octet-stream',
+            // Lo sube un script de publicación; los bytes se comprueban con su huella.
+            signContentType: false,
             expiresIn: UPLOAD_URL_SECONDS,
           })
         ).uploadUrl,

@@ -592,13 +592,21 @@ describe('Revisión de Locales (e2e)', () => {
     expect(missing.status).toBe(400);
     expect(missing.body.code).toBe('file_not_uploaded');
 
-    await fetch(first.uploadUrl, { method: 'PUT', body: PNG });
+    await fetch(first.uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'image/png' },
+      body: PNG,
+    });
     await setPlan(first.publicUrl).then((r) => expect(r.status).toBe(200));
     const firstKey = files.keyFromPublicUrl('plans', first.publicUrl)!;
 
     // Cambiarlo borra el anterior.
     const second = await upload();
-    await fetch(second.uploadUrl, { method: 'PUT', body: PNG });
+    await fetch(second.uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'image/png' },
+      body: PNG,
+    });
     await setPlan(second.publicUrl).then((r) => expect(r.status).toBe(200));
     await expect(files.getObject({ bucket: 'plans', key: firstKey })).rejects.toBeTruthy();
 
@@ -635,7 +643,11 @@ describe('Revisión de Locales (e2e)', () => {
     const big = await presign();
     const bytes = Buffer.alloc(2 * 1024 * 1024 + 1);
     JPEG.copy(bytes);
-    await fetch(big.uploadUrl, { method: 'PUT', body: bytes });
+    await fetch(big.uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'image/jpeg' },
+      body: bytes,
+    });
     const tooBig = await http()
       .put(`/facilities/${s.facilityId}/images`)
       .set(s.auth)
@@ -644,9 +656,17 @@ describe('Revisión de Locales (e2e)', () => {
     expect(tooBig.body.code).toBe('file_too_large');
 
     const one = await presign();
-    await fetch(one.uploadUrl, { method: 'PUT', body: JPEG });
+    await fetch(one.uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'image/jpeg' },
+      body: JPEG,
+    });
     const two = await presign();
-    await fetch(two.uploadUrl, { method: 'PUT', body: JPEG });
+    await fetch(two.uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'image/jpeg' },
+      body: JPEG,
+    });
     await http()
       .put(`/facilities/${s.facilityId}/images`)
       .set(s.auth)
