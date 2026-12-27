@@ -342,14 +342,14 @@ describe('Chat de la web: revisión (e2e)', () => {
 
     const signatures = app.get(SignaturesService);
     const first = await signatures.generateSigningToken(contractId);
-    const again = await signatures.currentOrNewSigningToken(contractId);
+    const again = await signatures.currentOrNewSigningToken(owner.tenantId, contractId);
     expect(again.token).toBe(first.token);
     // A punto de caducar: uno nuevo.
     await db.contract.update({
       where: { id: contractId },
       data: { signingTokenExpiresAt: new Date(Date.now() + 60_000) },
     });
-    const renewed = await signatures.currentOrNewSigningToken(contractId);
+    const renewed = await signatures.currentOrNewSigningToken(owner.tenantId, contractId);
     expect(renewed.token).not.toBe(first.token);
 
     // Exportar y anonimizar al inquilino incluye su conversación del chat.

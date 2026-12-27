@@ -166,13 +166,13 @@ export class BookingRecoveryService {
 
     if (mode === 'reminder') {
       // Se marca ANTES de enviar: con varias réplicas, solo una lo envía.
-      const { count } = await this.admin.contract.updateMany({
+      const { count } = await this.admin.forTenant(tenantId).contract.updateMany({
         where: { id: contractId, bookingReminderSentAt: null },
         data: { bookingReminderSentAt: new Date() },
       });
       if (count === 0) return false;
     } else {
-      await this.admin.contract.update({
+      await this.admin.forTenant(tenantId).contract.update({
         where: { id: contractId },
         data: { bookingReminderSentAt: new Date() },
       });
@@ -200,7 +200,7 @@ export class BookingRecoveryService {
     let cta: string;
     if (!signed) {
       // El enlace vigente (el que dio el chat o el correo de la reserva) sigue valiendo.
-      const { token } = await this.signatures.currentOrNewSigningToken(contractId);
+      const { token } = await this.signatures.currentOrNewSigningToken(tenantId, contractId);
       const base =
         tenant.customDomain && tenant.customDomainVerifiedAt
           ? `https://${tenant.customDomain}`

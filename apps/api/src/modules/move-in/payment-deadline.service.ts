@@ -118,12 +118,13 @@ export class PaymentDeadlineService {
     }
 
     const reason = args.input.reason?.trim() || null;
-    await this.admin.$transaction([
-      this.admin.contract.update({
+    const db = this.admin.forTenant(args.tenantId);
+    await db.$transaction([
+      db.contract.update({
         where: { id: contract.id },
         data: { firstPaymentDeadline: next },
       }),
-      this.admin.contractEvent.create({
+      db.contractEvent.create({
         data: {
           tenantId: args.tenantId,
           contractId: contract.id,
@@ -152,7 +153,7 @@ export class PaymentDeadlineService {
     }
     // El enlace de la firma (para firmar o, ya firmado, para completar el pago)
     // tiene que valer hasta el plazo nuevo.
-    const link = await this.admin.contract.findUnique({
+    const link = await this.admin.forTenant(args.tenantId).contract.findUnique({
       where: { id: contract.id },
       select: { signingTokenHash: true, signingTokenExpiresAt: true },
     });
@@ -162,7 +163,7 @@ export class PaymentDeadlineService {
         next.getTime(),
         notified ? now + SIGNING_LINK_MIN_MS : 0,
       );
-      await this.admin.contract.update({
+      await this.admin.forTenant(args.tenantId).contract.update({
         where: { id: contract.id },
         data: { signingTokenExpiresAt: new Date(until) },
       });
