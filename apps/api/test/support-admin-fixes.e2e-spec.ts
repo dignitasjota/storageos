@@ -3,6 +3,7 @@ import request from 'supertest';
 import { SupportTicketsService } from '../src/modules/admin/support-tickets.service';
 import { PrismaAdminService } from '../src/modules/database/prisma-admin.service';
 
+import { anonymizeNow } from './helpers/anonymize';
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { waitForEmail } from './helpers/mailpit';
 import { cleanupSuperAdmins, seedSuperAdmin } from './helpers/super-admin';
@@ -255,7 +256,7 @@ describe('Soporte del panel admin: arreglos (e2e)', () => {
     await api()
       .post(`/admin/tenants/${tenant.id}/anonymize`)
       .set(adminAuth)
-      .send({ reason: 'Derecho al olvido (e2e)', exported: true })
+      .send({ reason: 'Derecho al olvido (e2e)', ...(await anonymizeNow(prisma, tenant.id)) })
       .expect(200);
     const row = await prisma.supportTicket.findUniqueOrThrow({
       where: { id },

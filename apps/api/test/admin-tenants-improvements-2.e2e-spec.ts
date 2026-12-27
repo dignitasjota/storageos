@@ -4,6 +4,7 @@ import request from 'supertest';
 
 import { AdminTenantLifecycleService } from '../src/modules/admin/admin-tenant-lifecycle.service';
 
+import { anonymizeNow } from './helpers/anonymize';
 import { registerVerifiedUser, type VerifiedUser } from './helpers/auth-flow';
 import { createDraftInvoice } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
@@ -318,7 +319,12 @@ describe('Admin: mejoras del apartado Tenants (e2e)', () => {
     const res = await http()
       .post(`/admin/tenants/${t.tenantId}/anonymize`)
       .set(admin())
-      .send({ reason: 'Baja RGPD', exported: true, graceDays: 30, churnReason: 'business_closure' })
+      .send({
+        reason: 'Baja RGPD',
+        churnReason: 'business_closure',
+        ...(await anonymizeNow(db, t.tenantId)),
+        graceDays: 30,
+      })
       .expect(200);
     expect(res.body.scheduledFor).not.toBeNull();
     const scheduled = await db.tenant.findUniqueOrThrow({ where: { id: t.tenantId } });
@@ -339,7 +345,7 @@ describe('Admin: mejoras del apartado Tenants (e2e)', () => {
     await http()
       .post(`/admin/tenants/${t.tenantId}/anonymize`)
       .set(admin())
-      .send({ reason: 'Baja RGPD', exported: true, graceDays: 5 })
+      .send({ reason: 'Baja RGPD', ...(await anonymizeNow(db, t.tenantId)), graceDays: 5 })
       .expect(200);
     await db.tenant.update({
       where: { id: t.tenantId },

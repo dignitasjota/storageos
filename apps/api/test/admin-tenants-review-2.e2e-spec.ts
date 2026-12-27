@@ -2,6 +2,7 @@ import { hash as argonHash } from '@node-rs/argon2';
 import { PrismaClient } from '@storageos/database';
 import request from 'supertest';
 
+import { anonymizeNow } from './helpers/anonymize';
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createCustomer } from './helpers/customer-fixtures';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
@@ -588,7 +589,7 @@ describe('Admin: arreglos del apartado Tenants (e2e)', () => {
     await http()
       .post(`/admin/tenants/${t.tenantId}/anonymize`)
       .set(admin())
-      .send({ reason: 'baja RGPD', exported: true })
+      .send({ reason: 'baja RGPD', ...(await anonymizeNow(db, t.tenantId)) })
       .expect(200);
     const [mandate, tenant, sub] = await Promise.all([
       db.platformSepaMandate.findFirstOrThrow({ where: { tenantId: t.tenantId } }),

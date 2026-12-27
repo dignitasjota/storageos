@@ -3579,6 +3579,10 @@ export interface AdminAnonymizePreviewDto {
   /** Facturas que se conservan por obligación fiscal. */
   invoicesKept: number;
   warnings: { code: string; message: string }[];
+  /** Este tenant no se puede anonimizar, y por qué; null si se puede. */
+  blocked: { code: 'own_tenant' | 'demo_tenant'; message: string } | null;
+  /** Última exportación que sirve para anonimizar sin `force`; null si no hay. */
+  recentExportAt: string | null;
 }
 
 /** Resultado del alta manual de un tenant. */

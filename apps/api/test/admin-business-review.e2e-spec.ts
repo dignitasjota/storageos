@@ -4,6 +4,7 @@ import { hash as argonHash } from '@node-rs/argon2';
 import { PrismaClient } from '@storageos/database';
 import request from 'supertest';
 
+import { anonymizeNow } from './helpers/anonymize';
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -102,7 +103,7 @@ describe('Negocio del super admin: revisión (e2e)', () => {
     await http()
       .post(`/admin/tenants/${tenantId}/anonymize`)
       .set(auth)
-      .send({ reason: 'RGPD de prueba', exported: true })
+      .send({ reason: 'RGPD de prueba', ...(await anonymizeNow(db, tenantId)) })
       .expect(200);
     const anonymized = await metrics();
     expect(anonymized.cancellationsThisMonth).toBe(before.cancellationsThisMonth + 1);

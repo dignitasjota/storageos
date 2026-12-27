@@ -16,6 +16,7 @@ import { GoCardlessEventsService } from '../src/modules/payments/gocardless/goca
 import { StripeEventsService } from '../src/modules/payments/stripe-events.service';
 import { JOB_WEBHOOK_DELIVER, QUEUE_WEBHOOKS } from '../src/modules/queues/queues.module';
 
+import { anonymizeNow } from './helpers/anonymize';
 import { registerVerifiedUser, type VerifiedUser } from './helpers/auth-flow';
 import { cleanupSuperAdmins, seedSuperAdmin } from './helpers/super-admin';
 import { cleanupTenantsById } from './helpers/tenant-fixtures';
@@ -313,7 +314,7 @@ describe('Webhooks: revisión (e2e)', () => {
     const res = await http()
       .post(`/v1/admin/tenants/${owner.tenantId}/anonymize`)
       .set(asAdmin())
-      .send({ reason: 'Prueba de borrado', exported: true });
+      .send({ reason: 'Prueba de borrado', ...(await anonymizeNow(prisma, owner.tenantId)) });
     expect([200, 201, 204]).toContain(res.status);
     const saved = await prisma.webhook.findUniqueOrThrow({ where: { id: hook.id } });
     expect(saved.url).toBe('');
