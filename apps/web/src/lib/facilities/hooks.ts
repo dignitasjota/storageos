@@ -37,6 +37,8 @@ import type {
   UpdateUnitsLayoutInput,
 } from '@storageos/shared';
 
+import { uploadToStorage } from '@/lib/upload';
+
 export const facilitiesKey = ['facilities'] as const;
 export const facilityKey = (id: string) => ['facilities', id] as const;
 export const unitTypesKey = ['unit-types'] as const;
@@ -143,11 +145,7 @@ export async function uploadFacilityImage(facilityId: string, file: File): Promi
     `/facilities/${facilityId}/images/upload-url`,
     { method: 'POST', json: { mimeType: compressed.type, sizeBytes: compressed.size } },
   );
-  const put = await fetch(presign.uploadUrl, {
-    method: 'PUT',
-    headers: presign.requiredHeaders,
-    body: compressed,
-  });
+  const put = await uploadToStorage(presign, compressed);
   if (!put.ok) throw new Error('No se pudo subir la imagen');
   return presign.key;
 }

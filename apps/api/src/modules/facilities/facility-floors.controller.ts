@@ -162,15 +162,15 @@ export class FacilityFloorsController {
       floorId,
       input.mimeType,
     );
-    const { uploadUrl, expiresIn } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, expiresIn, formFields } = await this.files.getPresignedUpload({
       bucket: 'plans',
       key,
       contentType: input.mimeType,
-      contentLengthRange: { min: 1, max: input.sizeBytes },
     });
     const publicUrl = this.files.buildPublicUrl('plans', key);
     return {
       uploadUrl,
+      formFields,
       publicUrl,
       expiresIn,
       requiredHeaders: { 'Content-Type': input.mimeType },

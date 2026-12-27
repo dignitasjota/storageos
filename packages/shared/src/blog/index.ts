@@ -91,6 +91,8 @@ export interface BlogCoverUploadResponseDto {
   key: string;
   expiresIn: number;
   requiredHeaders: Record<string, string>;
+  /** Campos del formulario firmado; null = subida con PUT. */
+  formFields: Record<string, string> | null;
 }
 
 /** Imagen dentro del texto de un post (p. ej. en una comparativa): mismos límites que la portada. */

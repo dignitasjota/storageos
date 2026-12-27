@@ -583,14 +583,19 @@ export class PlatformLeadToolsService {
   async capturePhotoUrl(
     adminId: string,
     mimeType: keyof typeof PHOTO_EXT,
-  ): Promise<{ uploadUrl: string; key: string; requiredHeaders: Record<string, string> }> {
+  ): Promise<{
+    uploadUrl: string;
+    formFields: Record<string, string> | null;
+    key: string;
+    requiredHeaders: Record<string, string>;
+  }> {
     const key = `${CAPTURE_PREFIX}${adminId}/${randomUUID()}.${PHOTO_EXT[mimeType]}`;
-    const { uploadUrl } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, formFields } = await this.files.getPresignedUpload({
       bucket: 'uploads',
       key,
       contentType: mimeType,
     });
-    return { uploadUrl, key, requiredHeaders: { 'Content-Type': mimeType } };
+    return { uploadUrl, formFields, key, requiredHeaders: { 'Content-Type': mimeType } };
   }
 
   /** Deja la foto de la tarjeta en la ficha, como nota. */

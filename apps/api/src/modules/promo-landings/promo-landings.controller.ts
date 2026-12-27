@@ -155,13 +155,19 @@ export class PromoLandingsController {
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() input: RequestPromoImageUploadDto,
   ): Promise<BlogCoverUploadResponseDto> {
-    const { uploadUrl, key, expiresIn } = await this.promos.requestImageUploadUrl({
+    const { uploadUrl, key, expiresIn, formFields } = await this.promos.requestImageUploadUrl({
       tenantId: user.tenantId,
       id,
       mimeType: input.mimeType,
       sizeBytes: input.sizeBytes,
     });
-    return { uploadUrl, key, expiresIn, requiredHeaders: { 'Content-Type': input.mimeType } };
+    return {
+      uploadUrl,
+      formFields,
+      key,
+      expiresIn,
+      requiredHeaders: { 'Content-Type': input.mimeType },
+    };
   }
 
   @RequirePermission('settings:manage')

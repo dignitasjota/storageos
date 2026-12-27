@@ -24,6 +24,8 @@ import type {
   UpdateFacilityDocumentInput,
 } from '@storageos/shared';
 
+import { uploadToStorage } from '@/lib/upload';
+
 /** Refresca todo lo que depende de los trasteros. */
 function invalidateUnits(qc: ReturnType<typeof useQueryClient>) {
   void qc.invalidateQueries({ queryKey: ['units'] });
@@ -83,11 +85,7 @@ export async function uploadUnitImage(unitId: string, file: File): Promise<strin
     `/units/${unitId}/images/upload-url`,
     { method: 'POST', json: { mimeType: compressed.type, sizeBytes: compressed.size } },
   );
-  const put = await fetch(presign.uploadUrl, {
-    method: 'PUT',
-    headers: presign.requiredHeaders,
-    body: compressed,
-  });
+  const put = await uploadToStorage(presign, compressed);
   if (!put.ok) throw new Error('No se pudo subir la foto');
   return presign.key;
 }
@@ -171,11 +169,7 @@ export function useUploadFacilityDocument(facilityId: string) {
         `/facilities/${facilityId}/documents/upload-url`,
         { method: 'POST', json: { mimeType, sizeBytes: args.file.size } },
       );
-      const put = await fetch(presign.uploadUrl, {
-        method: 'PUT',
-        headers: presign.requiredHeaders,
-        body: args.file,
-      });
+      const put = await uploadToStorage(presign, args.file);
       if (!put.ok) throw new Error('No se pudo subir el fichero');
       return apiFetch<FacilityDocumentDto>(`/facilities/${facilityId}/documents`, {
         method: 'POST',

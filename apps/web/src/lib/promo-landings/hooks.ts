@@ -14,6 +14,7 @@ import type {
 } from '@storageos/shared';
 
 import { apiFetch } from '@/lib/auth/api';
+import { uploadToStorage } from '@/lib/upload';
 
 const key = ['promo-landings'] as const;
 
@@ -73,11 +74,7 @@ export async function uploadPromoLandingImage(id: string, file: File): Promise<P
     `/promo-landings/${id}/image/upload-url`,
     { method: 'POST', json: { mimeType: file.type, sizeBytes: file.size } },
   );
-  const put = await fetch(presign.uploadUrl, {
-    method: 'PUT',
-    headers: presign.requiredHeaders,
-    body: file,
-  });
+  const put = await uploadToStorage(presign, file);
   if (!put.ok) throw new Error('No se pudo subir la imagen');
   return apiFetch<PromoLandingDto>(`/promo-landings/${id}/image`, {
     method: 'PUT',

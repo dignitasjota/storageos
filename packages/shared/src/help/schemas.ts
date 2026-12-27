@@ -158,6 +158,8 @@ export interface HelpImageUploadDto {
   uploadUrl: string;
   key: string;
   requiredHeaders: Record<string, string>;
+  /** Campos del formulario firmado; null = subida con PUT. */
+  formFields: Record<string, string> | null;
 }
 
 /** Contenido guardado de una guía (lo que el panel cambia del código). */

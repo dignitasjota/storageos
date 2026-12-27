@@ -222,6 +222,8 @@ export const RequestExpenseReceiptUploadSchema = z.object({
 });
 export interface ExpenseReceiptUploadDto {
   uploadUrl: string;
+  /** Campos del formulario firmado; null = subida con PUT. */
+  formFields: Record<string, string> | null;
   key: string;
   expiresIn: number;
 }

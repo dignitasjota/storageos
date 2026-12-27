@@ -362,6 +362,16 @@ const envSchemaBase = z.object({
     .union([z.literal('true'), z.literal('false')])
     .default('false')
     .transform((v) => v === 'true'),
+  // --- Almacenamiento de ficheros ---
+  /** `post`: formulario firmado con tope de tamaño. `put`: vuelta atrás, sin tope. */
+  UPLOAD_METHOD: z.enum(['post', 'put']).default('post'),
+  /** `true` para que la limpieza diaria BORRE lo subido sin usar; si no, solo lo lista. */
+  ORPHAN_CLEANUP_DELETE: z
+    .union([z.literal('true'), z.literal('false')])
+    .default('false')
+    .transform((v) => v === 'true'),
+  /** Aviso al super admin cuando un negocio pasa de estos GB (0 = sin aviso). */
+  STORAGE_ALERT_GB: z.coerce.number().nonnegative().default(5),
   OPENAPI_ENABLED: z
     .union([z.literal('true'), z.literal('false')])
     .default('false')

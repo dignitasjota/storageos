@@ -30,6 +30,8 @@ import { apiFetch } from '../auth/api';
 import { useHeaderFacilityId } from '../facilities/store';
 import { toAcceptedImage } from '../images/compress';
 
+import { uploadToStorage, type PresignedUpload } from '@/lib/upload';
+
 const key = ['collections'] as const;
 
 export function useCollectionsCases(status?: DelinquencyCaseStatus) {
@@ -163,17 +165,17 @@ export function useUploadCaseFile(caseId: string) {
       if (!contentType) {
         throw new Error('unsupported_file_type');
       }
-      const { uploadUrl, objectKey } = await apiFetch<{ uploadUrl: string; objectKey: string }>(
+      const presign = await apiFetch<PresignedUpload & { objectKey: string }>(
         `/collections/${caseId}/files/upload-url`,
         { method: 'POST', json: { kind, contentType } },
       );
-      const put = await fetch(uploadUrl, {
-        method: 'PUT',
-        body: file,
-        headers: { 'Content-Type': contentType },
-      });
+      const put = await uploadToStorage(presign, file);
       if (!put.ok) throw new Error('upload_failed');
-      const body: RegisterCaseFileInput = { kind, objectKey, contentType };
+      const body: RegisterCaseFileInput = {
+        kind,
+        objectKey: presign.objectKey,
+        contentType,
+      };
       await apiFetch(`/collections/${caseId}/files`, { method: 'POST', json: body });
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: [...key, 'detail', caseId] }),

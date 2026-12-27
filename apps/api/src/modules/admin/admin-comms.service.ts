@@ -281,7 +281,12 @@ export class AdminCommsService {
   async requestDirectFileUpload(
     tenantId: string,
     input: { fileName: string; mimeType: string; size: number },
-  ): Promise<{ uploadUrl: string; key: string; requiredHeaders: Record<string, string> }> {
+  ): Promise<{
+    uploadUrl: string;
+    formFields: Record<string, string> | null;
+    key: string;
+    requiredHeaders: Record<string, string>;
+  }> {
     const tenant = await this.admin.tenant.findUnique({
       where: { id: tenantId },
       select: { deletedAt: true },
@@ -291,12 +296,12 @@ export class AdminCommsService {
     }
     const safe = input.fileName.replace(/[^\w.\- ]/g, '_').slice(0, 120) || 'adjunto';
     const key = `${tenantId}/platform-messages/${randomUUID()}/${safe}`;
-    const { uploadUrl } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, formFields } = await this.files.getPresignedUpload({
       bucket: 'uploads',
       key,
       contentType: input.mimeType,
     });
-    return { uploadUrl, key, requiredHeaders: { 'Content-Type': input.mimeType } };
+    return { uploadUrl, formFields, key, requiredHeaders: { 'Content-Type': input.mimeType } };
   }
 
   private async checkFiles(tenantId: string, files: StoredFile[]): Promise<StoredFile[]> {

@@ -17,6 +17,8 @@ import type {
   UpdateBusinessReminderInput,
 } from '@storageos/shared';
 
+import { uploadToStorage } from '@/lib/upload';
+
 const key = ['business-reminders'] as const;
 
 function useInvalidate() {
@@ -120,11 +122,7 @@ export function useCompleteReminder() {
           `/business-reminders/${id}/receipt-upload-url`,
           { method: 'POST', json: { mimeType: mime } },
         );
-        const res = await fetch(up.uploadUrl, {
-          method: 'PUT',
-          headers: { 'Content-Type': mime },
-          body: file,
-        });
+        const res = await uploadToStorage(up, file);
         if (!res.ok) throw new Error('No se pudo subir el justificante');
         receipt = { receiptKey: up.key, receiptName: file.name.slice(0, 200), receiptMime: mime };
       }

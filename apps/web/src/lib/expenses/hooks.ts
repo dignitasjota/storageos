@@ -28,6 +28,7 @@ import type {
 } from '@storageos/shared';
 
 import { apiFetch } from '@/lib/auth/api';
+import { uploadToStorage } from '@/lib/upload';
 
 const key = ['expenses'] as const;
 
@@ -159,11 +160,7 @@ export async function uploadExpenseReceipt(file: File): Promise<string> {
     method: 'POST',
     json: { mimeType: file.type },
   });
-  const res = await fetch(presign.uploadUrl, {
-    method: 'PUT',
-    headers: { 'content-type': file.type },
-    body: file,
-  });
+  const res = await uploadToStorage(presign, file);
   if (!res.ok) throw new Error('No se ha podido subir el justificante');
   return presign.key;
 }

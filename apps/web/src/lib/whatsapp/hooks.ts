@@ -21,6 +21,8 @@ import type {
   WhatsappTestResultDto,
 } from '@storageos/shared';
 
+import { uploadToStorage } from '@/lib/upload';
+
 const settingsKey = ['settings', 'whatsapp'] as const;
 const conversationsKey = ['whatsapp', 'conversations'] as const;
 
@@ -158,11 +160,7 @@ export function useSendWhatsappMedia(conversationId: string) {
         `/whatsapp/conversations/${conversationId}/media/upload-url`,
         { method: 'POST', json: { mimeType, filename: args.file.name, size: args.file.size } },
       );
-      const put = await fetch(up.uploadUrl, {
-        method: 'PUT',
-        headers: { 'Content-Type': mimeType },
-        body: args.file,
-      });
+      const put = await uploadToStorage(up, args.file);
       if (!put.ok) throw new Error('No se pudo subir el archivo');
       return apiFetch<WhatsappMessageDto>(`/whatsapp/conversations/${conversationId}/media`, {
         method: 'POST',

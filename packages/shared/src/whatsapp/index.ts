@@ -253,6 +253,8 @@ export type RequestWhatsappMediaUploadInput = z.infer<typeof RequestWhatsappMedi
 export interface WhatsappMediaUploadDto {
   key: string;
   uploadUrl: string;
+  /** Campos del formulario firmado; null = subida con PUT. */
+  formFields: Record<string, string> | null;
 }
 
 export const SendWhatsappMediaSchema = z.object({

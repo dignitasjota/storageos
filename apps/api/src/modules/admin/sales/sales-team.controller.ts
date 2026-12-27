@@ -662,9 +662,12 @@ export class SalesTeamController {
   }
 
   @Post('materials/upload-url')
-  materialUploadUrl(
-    @Body() body: MaterialUploadDto,
-  ): Promise<{ uploadUrl: string; key: string; expiresIn: number }> {
+  materialUploadUrl(@Body() body: MaterialUploadDto): Promise<{
+    uploadUrl: string;
+    formFields: Record<string, string> | null;
+    key: string;
+    expiresIn: number;
+  }> {
     return this.content.materialUploadUrl(body);
   }
 

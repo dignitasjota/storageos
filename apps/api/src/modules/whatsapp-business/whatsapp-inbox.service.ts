@@ -586,12 +586,12 @@ export class WhatsappInboxService {
     }
     const ext = extensionForMime(args.input.mimeType, null);
     const key = `${this.mediaPrefix(args.tenantId, args.conversationId)}out-${randomUUID()}.${ext}`;
-    const { uploadUrl } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, formFields } = await this.files.getPresignedUpload({
       bucket: 'uploads',
       key,
       contentType: args.input.mimeType,
     });
-    return { key, uploadUrl };
+    return { key, uploadUrl, formFields };
   }
 
   /** Envía un archivo ya subido (foto o PDF) desde la bandeja. */

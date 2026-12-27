@@ -66,6 +66,7 @@ import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
 import { formatCount, formatDate, formatPct } from '@/lib/format';
 import { compressImage } from '@/lib/images/compress';
+import { uploadToStorage } from '@/lib/upload';
 
 const NO_FEATURE = '__none__';
 
@@ -387,15 +388,12 @@ function ProductUpdateDialog({
         uploadUrl: string;
         key: string;
         requiredHeaders: Record<string, string>;
+        formFields: Record<string, string> | null;
       }>('/admin/product-updates/image-upload-url', {
         method: 'POST',
         json: { mimeType: file.type, sizeBytes: file.size },
       });
-      const put = await fetch(up.uploadUrl, {
-        method: 'PUT',
-        headers: up.requiredHeaders,
-        body: file,
-      });
+      const put = await uploadToStorage(up, file);
       if (!put.ok) throw new Error('upload');
       setImageKey(up.key);
       setForm((f) => ({ ...f, imageUrl: URL.createObjectURL(file) }));

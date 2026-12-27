@@ -11,6 +11,7 @@ import { madridToday } from './helpers/madrid-date';
 import { setTenantFeatureOverride } from './helpers/tenant-fixtures';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
+import { uploadFile } from './helpers/upload';
 
 import type { INestApplication } from '@nestjs/common';
 
@@ -190,11 +191,7 @@ describe('Funcionalidades de Inventario (e2e)', () => {
       .set(auth)
       .send({ mimeType: 'application/pdf', sizeBytes: 20 })
       .expect(200);
-    const put = await fetch(up.body.uploadUrl, {
-      method: 'PUT',
-      headers: up.body.requiredHeaders,
-      body: Buffer.from('%PDF-1.4\n%%EOF\n'),
-    });
+    const put = await uploadFile(up.body, Buffer.from('%PDF-1.4\n%%EOF\n'));
     expect(put.ok).toBe(true);
     const inTen = new Date(Date.now() + 10 * DAY).toISOString().slice(0, 10);
     const doc = await http()

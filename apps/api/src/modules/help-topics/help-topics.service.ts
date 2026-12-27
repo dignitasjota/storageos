@@ -230,12 +230,12 @@ export class HelpTopicsService {
   async requestImageUpload(mimeType: string): Promise<HelpImageUploadDto> {
     const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
     const key = `${HELP_IMAGE_PREFIX}${randomUUID()}.${ext}`;
-    const { uploadUrl } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, formFields } = await this.files.getPresignedUpload({
       bucket: 'public',
       key,
       contentType: mimeType,
     });
-    return { uploadUrl, key, requiredHeaders: { 'Content-Type': mimeType } };
+    return { uploadUrl, formFields, key, requiredHeaders: { 'Content-Type': mimeType } };
   }
 
   private async merged(): Promise<AdminHelpTopicDto[]> {
