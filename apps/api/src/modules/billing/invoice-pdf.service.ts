@@ -225,7 +225,8 @@ export class InvoicePdfService implements OnModuleDestroy {
       });
       const issued = frozenIssuer(frozen.issuerSnapshot);
       const data = issued ?? (await loadIssuer(tx, tenantId, invoice.ownerId));
-      const issuer = { ...data, managedBy: data.managedBy ?? undefined };
+      const { managedBy, ...rest } = data;
+      const issuer = managedBy ? { ...rest, managedBy } : rest;
       // En una simplificada puede no haber destinatario (cliente no identificado).
       const row = invoice.customerId
         ? await tx.customer.findUniqueOrThrow({
