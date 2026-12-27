@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../database/prisma.service';
 import { SecurityEventsService } from '../security-events/security-events.service';
 
+import { familyWhere, sessionFamily } from './session-family';
 import { TokensService } from './tokens.service';
 
 import type { Env } from '../../config/env.schema';
@@ -71,7 +72,7 @@ const REUSE_SENSITIVE_REASONS = new Set<string>(['rotated', 'lost_response']);
  *     **todas** las sesiones del usuario -- politica paranoid contra robo
  *     de token. Excepción: token rotado hace ≤ REFRESH_REUSE_GRACE_MS desde
  *     el mismo user-agent (carrera benigna del navegador) → sesión hermana.
- *   - `revoke`: logout simple, revoca la sesion actual.
+ *   - `revoke`: logout simple, revoca la sesion actual (y su familia).
  *   - `revokeAllForUser`: logout global.
  */
 /**
@@ -201,6 +202,8 @@ export class SessionsService {
           expiresAt: newExpiresAt,
           installedApp,
           rotatedFromId: session.id,
+          familyId: sessionFamily(session),
+          appActiveAt: await this.inheritedActivity(tx, session),
         },
       });
     }, tenantId);
@@ -270,6 +273,8 @@ export class SessionsService {
           expiresAt: this.computeExpiresAt(session.installedApp || args.installedApp === true),
           installedApp: session.installedApp || args.installedApp === true,
           rotatedFromId: session.id,
+          familyId: sessionFamily(session),
+          appActiveAt: await this.inheritedActivity(tx, session),
         },
       });
     }, tenantId);
@@ -337,22 +342,27 @@ export class SessionsService {
     });
   }
 
+  /**
+   * Cierra la sesión indicada con todas las de su mismo inicio de sesión (su
+   * token de acceso deja de valer al momento). Con `userId`, solo si es suya.
+   */
   async revoke(args: {
     tenantId: string;
     sessionId: string;
+    userId?: string;
     reason?: RevocationReason;
   }): Promise<void> {
-    await this.prisma.withTenant(
-      (tx) =>
-        tx.session.updateMany({
-          where: { id: args.sessionId, revokedAt: null },
-          data: {
-            revokedAt: new Date(),
-            revokedReason: args.reason ?? 'logout',
-          },
-        }),
-      args.tenantId,
-    );
+    await this.prisma.withTenant(async (tx) => {
+      const target = await tx.session.findFirst({
+        where: { id: args.sessionId, ...(args.userId ? { userId: args.userId } : {}) },
+        select: { id: true, userId: true, familyId: true },
+      });
+      if (!target) return;
+      await tx.session.updateMany({
+        where: { userId: target.userId, revokedAt: null, ...familyWhere(sessionFamily(target)) },
+        data: { revokedAt: new Date(), revokedReason: args.reason ?? 'logout' },
+      });
+    }, args.tenantId);
   }
 
   /** Sesiones abiertas del usuario (las que aún se pueden renovar). */
@@ -369,37 +379,64 @@ export class SessionsService {
   }
 
   /** Cierra una sesión del propio usuario; false si no era suya o ya estaba cerrada. */
-  async revokeOwn(args: { tenantId: string; userId: string; sessionId: string }): Promise<boolean> {
-    const res = await this.prisma.withTenant(
-      (tx) =>
-        tx.session.updateMany({
-          where: { id: args.sessionId, userId: args.userId, revokedAt: null },
-          data: { revokedAt: new Date(), revokedReason: 'logout' },
-        }),
-      args.tenantId,
-    );
-    return res.count > 0;
+  async revokeOwn(args: {
+    tenantId: string;
+    userId: string;
+    sessionId: string;
+    /** La sesión desde la que se pide: no se cierra al quitar una copia suya. */
+    keepSessionId?: string | null;
+    keepFamilyId?: string | null;
+  }): Promise<boolean> {
+    return this.prisma.withTenant(async (tx) => {
+      const target = await tx.session.findFirst({
+        where: { id: args.sessionId, userId: args.userId, revokedAt: null },
+        select: { id: true, familyId: true },
+      });
+      if (!target) return false;
+      const family = sessionFamily(target);
+      // Otra fila de la familia propia (dos pestañas renovando a la vez): solo esa.
+      const onlyThatRow = family === args.keepFamilyId && target.id !== args.keepSessionId;
+      const res = await tx.session.updateMany({
+        where: {
+          userId: args.userId,
+          revokedAt: null,
+          ...(onlyThatRow ? { id: target.id } : familyWhere(family)),
+        },
+        data: { revokedAt: new Date(), revokedReason: 'logout' },
+      });
+      return res.count > 0;
+    }, args.tenantId);
   }
 
   /** Cierra todas las sesiones del usuario menos la actual. */
   async revokeOthers(args: {
     tenantId: string;
     userId: string;
+    /** La de la cookie. */
     keepSessionId: string | null;
+    /** La del token de acceso: vale cuando la petición no trae cookie. */
+    keepFamilyId?: string | null;
   }): Promise<number> {
-    const res = await this.prisma.withTenant(async (tx) => {
+    return this.prisma.withTenant(async (tx) => {
+      const live = await tx.session.findMany({
+        where: { userId: args.userId, revokedAt: null },
+        select: { id: true, familyId: true },
+      });
+      const cookieIsLive = live.some((s) => s.id === args.keepSessionId);
+      const ids = live
+        .filter((s) =>
+          cookieIsLive || !args.keepFamilyId
+            ? s.id !== args.keepSessionId
+            : sessionFamily(s) !== args.keepFamilyId,
+        )
+        .map((s) => s.id);
       const revoked = await tx.session.updateMany({
-        where: {
-          userId: args.userId,
-          revokedAt: null,
-          ...(args.keepSessionId ? { id: { not: args.keepSessionId } } : {}),
-        },
+        where: { id: { in: ids }, userId: args.userId, revokedAt: null },
         data: { revokedAt: new Date(), revokedReason: 'logout_all' },
       });
       await disconnectNoticeDevices(tx, args.userId);
-      return revoked;
+      return revoked.count;
     }, args.tenantId);
-    return res.count;
   }
 
   async revokeAllForUser(args: {
@@ -472,6 +509,8 @@ export class SessionsService {
           expiresAt: this.computeExpiresAt(session.installedApp || args.installedApp === true),
           installedApp: session.installedApp || args.installedApp === true,
           rotatedFromId: session.id,
+          familyId: sessionFamily(session),
+          appActiveAt: await this.inheritedActivity(tx, session),
         },
       });
     }, tenantId);
@@ -485,6 +524,26 @@ export class SessionsService {
       tenantId,
       userId: session.userId,
     };
+  }
+
+  /**
+   * La última actividad de la app pasa a la sesión nueva: renovar no la pone a
+   * cero, o el bloqueo por inactividad no serviría de nada.
+   */
+  private async inheritedActivity(
+    tx: Prisma.TransactionClient,
+    session: Session,
+  ): Promise<Date | null> {
+    const latest = await tx.session.findFirst({
+      where: {
+        userId: session.userId,
+        appActiveAt: { not: null },
+        ...familyWhere(sessionFamily(session)),
+      },
+      orderBy: { appActiveAt: 'desc' },
+      select: { appActiveAt: true },
+    });
+    return latest?.appActiveAt ?? null;
   }
 
   /** 7 días en el navegador; 90 en la app instalada en el móvil (por defecto). */
