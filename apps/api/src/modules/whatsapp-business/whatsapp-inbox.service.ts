@@ -38,8 +38,11 @@ import { NotificationsService } from '../notifications/notifications.service';
 
 import { WhatsappAssistantService } from './whatsapp-assistant.service';
 import { WhatsappCloudClient, WhatsappCloudError } from './whatsapp-cloud.client';
+import { whatsappScopeWhere } from './whatsapp-conversation-scope';
 import { extensionForMime, type ParsedInboundMessage } from './whatsapp-message-parse';
 import { WhatsappSettingsService } from './whatsapp-settings.service';
+
+import type { FacilityScope } from '../../common/facility-scope';
 
 const WINDOW_MS = WHATSAPP_SERVICE_WINDOW_HOURS * 60 * 60 * 1000;
 const PREVIEW_LENGTH = 120;
@@ -252,12 +255,16 @@ export class WhatsappInboxService {
 
   async list(
     tenantId: string,
-    filter: { customerId?: string } = {},
+    filter: { customerId?: string; facilityScope?: FacilityScope | undefined } = {},
   ): Promise<WhatsappConversationDto[]> {
     const rows = await this.prisma.withTenant(
       (tx) =>
         tx.whatsappConversation.findMany({
-          where: { tenantId, ...(filter.customerId ? { customerId: filter.customerId } : {}) },
+          where: {
+            tenantId,
+            ...(filter.customerId ? { customerId: filter.customerId } : {}),
+            ...whatsappScopeWhere(filter.facilityScope),
+          },
           include: {
             customer: { select: { firstName: true, lastName: true, companyName: true } },
           },
@@ -269,10 +276,13 @@ export class WhatsappInboxService {
     return rows.map((r) => this.toDto(r));
   }
 
-  async unreadCount(tenantId: string): Promise<number> {
+  async unreadCount(tenantId: string, facilityScope?: FacilityScope): Promise<number> {
     const agg = await this.prisma.withTenant(
       (tx) =>
-        tx.whatsappConversation.aggregate({ where: { tenantId }, _sum: { unreadCount: true } }),
+        tx.whatsappConversation.aggregate({
+          where: { tenantId, ...whatsappScopeWhere(facilityScope) },
+          _sum: { unreadCount: true },
+        }),
       tenantId,
     );
     return agg._sum.unreadCount ?? 0;

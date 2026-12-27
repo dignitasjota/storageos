@@ -13,6 +13,7 @@ import {
   Put,
   Query,
   Req,
+  UseGuards,
 } from '@nestjs/common';
 import {
   SendWhatsappMessageSchema,
@@ -50,6 +51,7 @@ import { RequirePermission } from '../../common/decorators/require-permission.de
 import { userCan } from '../../common/guards/permissions.guard';
 
 import { WhatsappAssistantService } from './whatsapp-assistant.service';
+import { WhatsappConversationScopeGuard } from './whatsapp-conversation-scope';
 import { WhatsappInboxService } from './whatsapp-inbox.service';
 import { WhatsappSettingsService } from './whatsapp-settings.service';
 
@@ -175,6 +177,7 @@ export class WhatsappSettingsController {
 
 @RequireFeature('whatsapp_business')
 @Controller('whatsapp/conversations')
+@UseGuards(WhatsappConversationScopeGuard)
 export class WhatsappConversationsController {
   constructor(
     private readonly inbox: WhatsappInboxService,
@@ -188,7 +191,10 @@ export class WhatsappConversationsController {
     @Query('customerId') customerId?: string,
   ): Promise<WhatsappConversationDto[]> {
     const id = customerId && /^[0-9a-f-]{36}$/i.test(customerId) ? customerId : undefined;
-    return this.inbox.list(user.tenantId, id ? { customerId: id } : {});
+    return this.inbox.list(user.tenantId, {
+      ...(id ? { customerId: id } : {}),
+      facilityScope: user.facilityScope,
+    });
   }
 
   /** Resumen del WhatsApp (conversaciones, asistente frente a equipo, reservas…). */
@@ -214,7 +220,7 @@ export class WhatsappConversationsController {
 
   @Get('unread-count')
   async unreadCount(@CurrentUser() user: AuthenticatedUser): Promise<{ count: number }> {
-    return { count: await this.inbox.unreadCount(user.tenantId) };
+    return { count: await this.inbox.unreadCount(user.tenantId, user.facilityScope) };
   }
 
   @RequirePermission('communications:read')

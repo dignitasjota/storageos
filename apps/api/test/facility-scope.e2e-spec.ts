@@ -7,7 +7,7 @@ import { ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
 import { extractToken, waitForEmail } from './helpers/mailpit';
-import { cleanupTestTenants } from './helpers/tenant-fixtures';
+import { cleanupTestTenants, setTenantFeatureOverride } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
 import type { INestApplication } from '@nestjs/common';
@@ -332,6 +332,33 @@ describe('Permisos por local (facility scope) (e2e)', () => {
       .set(mgrAuth)
       .send({ customerId: custB });
     expect(setupB.status).toBe(404);
+
+    // WhatsApp: las conversaciones de inquilinos de otro local no existen para él.
+    await setTenantFeatureOverride(owner.slug, 'whatsapp_business', true);
+    await setTenantFeatureOverride(owner.slug, 'multi_owner', true);
+    const me = await request(app.getHttpServer()).get('/auth/me').set(ownerAuth);
+    const admin = app.get(PrismaAdminService);
+    const talk = (customerId: string | null, waId: string) =>
+      admin.whatsappConversation.create({
+        data: { tenantId: me.body.tenant.id as string, waId, customerId, unreadCount: 1 },
+      });
+    const talkA = await talk(custA, '34600000001');
+    const talkB = await talk(custB, '34600000002');
+    const unknown = await talk(null, '34600000003');
+    const wa = (path: string, headers: { Authorization: string }) =>
+      request(app.getHttpServer()).get(`/whatsapp/conversations${path}`).set(headers);
+    const seen = (await wa('', mgrAuth)).body as { id: string }[];
+    expect(seen.map((c) => c.id).sort()).toEqual([talkA.id, unknown.id].sort());
+    expect((await wa('/unread-count', mgrAuth)).body.count).toBe(2);
+    expect((await wa(`/${talkB.id}`, mgrAuth)).status).toBe(404);
+    expect((await wa(`/${talkA.id}`, mgrAuth)).status).toBe(200);
+    expect((await wa(`/${talkB.id}`, ownerAuth)).status).toBe(200);
+    // Las liquidaciones mezclan todos los locales.
+    const statement = await request(app.getHttpServer())
+      .get('/owners/00000000-0000-4000-8000-000000000000/statements')
+      .set(mgrAuth);
+    expect(statement.status).toBe(403);
+    expect(statement.body.code).toBe('company_wide_only');
 
     // list() filtra por el scope: solo ve la credencial de A.
     const list = await request(app.getHttpServer()).get('/access/credentials').set(mgrAuth);
