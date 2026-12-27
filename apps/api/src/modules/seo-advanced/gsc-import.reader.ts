@@ -3,6 +3,7 @@ import JSZip from 'jszip';
 import Papa from 'papaparse';
 
 import { xlsxSheets } from '../imports/import-engine';
+import { uncompressedTooLarge } from '../imports/zip-guard';
 
 /** CSV como mucho dentro del zip y tamaño total descomprimido (contra los zip «bomba»). */
 const MAX_ZIP_ENTRIES = 20;
@@ -21,38 +22,6 @@ export async function zipTooLarge(buffer: Buffer): Promise<boolean> {
       0,
     );
   return total > MAX_UNCOMPRESSED_BYTES;
-}
-
-/**
- * Bytes reales una vez descomprimido, sin fiarse del tamaño que declara el
- * propio zip (un fichero preparado puede declarar menos): se descomprime a
- * trozos, contando y tirando cada trozo, y se para al pasar del tope.
- */
-async function realUncompressedTooLarge(entries: JSZip.JSZipObject[]): Promise<boolean> {
-  let total = 0;
-  for (const entry of entries) {
-    const over = await new Promise<boolean>((resolve, reject) => {
-      const stream = entry.nodeStream('nodebuffer');
-      let done = false;
-      stream.on('data', (chunk: Buffer) => {
-        if (done) return;
-        total += chunk.length;
-        if (total > MAX_UNCOMPRESSED_BYTES) {
-          done = true;
-          stream.pause();
-          resolve(true);
-        }
-      });
-      stream.on('error', (err: Error) => {
-        if (!done) reject(err);
-      });
-      stream.on('end', () => {
-        if (!done) resolve(false);
-      });
-    });
-    if (over) return true;
-  }
-  return false;
 }
 
 /** BOM del UTF-8 (con el código: el lint no admite el carácter suelto). */
@@ -89,13 +58,13 @@ export async function readGscExport(
   );
   if (
     uncompressed > MAX_UNCOMPRESSED_BYTES ||
-    (await realUncompressedTooLarge(entries).catch(() => true))
+    (await uncompressedTooLarge(entries, MAX_UNCOMPRESSED_BYTES).catch(() => true))
   ) {
     throw new GscImportError('El fichero ocupa demasiado descomprimido.');
   }
   if (zip.file('xl/workbook.xml')) {
     try {
-      return { format: 'xlsx', sheets: await xlsxSheets(buffer) };
+      return { format: 'xlsx', sheets: await xlsxSheets(buffer, MAX_UNCOMPRESSED_BYTES) };
     } catch {
       throw new GscImportError(
         'No se ha podido leer el Excel. Vuelve a exportarlo de Search Console.',

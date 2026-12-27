@@ -17,6 +17,7 @@ import ExcelJS from 'exceljs';
 import Papa from 'papaparse';
 
 import { normalizeOpenXmlPackage } from './openxml-normalize';
+import { assertXlsxSize, MAX_XLSX_UNCOMPRESSED_BYTES } from './zip-guard';
 
 /** Resultado de evaluar una fila: estado + errores + (si procede) la acción de creación. */
 export interface RowEval {
@@ -52,7 +53,11 @@ const toArrayBuffer = (buffer: Buffer) =>
  * Abre un XLSX con exceljs. Si no puede (los Excel del OpenXML SDK, con el
  * prefijo `x:` y destinos absolutos), lo normaliza y lo vuelve a intentar.
  */
-export async function loadWorkbook(buffer: Buffer): Promise<ExcelJS.Workbook> {
+export async function loadWorkbook(
+  buffer: Buffer,
+  maxBytes = MAX_XLSX_UNCOMPRESSED_BYTES,
+): Promise<ExcelJS.Workbook> {
+  await assertXlsxSize(buffer, maxBytes);
   const wb = new ExcelJS.Workbook();
   let failure: unknown = null;
   try {
@@ -100,8 +105,11 @@ export async function xlsxBase64ToCsv(base64: string): Promise<string> {
  * Todas las hojas de un XLSX como filas de texto (las filas vacías fuera). Lo
  * usa la importación de los Excel de Search Console, que trae varias pestañas.
  */
-export async function xlsxSheets(buffer: Buffer): Promise<{ name: string; rows: string[][] }[]> {
-  const wb = await loadWorkbook(buffer);
+export async function xlsxSheets(
+  buffer: Buffer,
+  maxBytes?: number,
+): Promise<{ name: string; rows: string[][] }[]> {
+  const wb = await loadWorkbook(buffer, maxBytes);
   return wb.worksheets.map((ws) => {
     const rows: string[][] = [];
     ws.eachRow({ includeEmpty: false }, (row) => {
