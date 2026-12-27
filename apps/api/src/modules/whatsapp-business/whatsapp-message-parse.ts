@@ -96,6 +96,7 @@ export function extensionForMime(mime: string | null, filename: string | null): 
     'image/jpeg': 'jpg',
     'image/png': 'png',
     'image/webp': 'webp',
+    'image/gif': 'gif',
     'audio/ogg': 'ogg',
     'audio/mpeg': 'mp3',
     'audio/mp4': 'm4a',
@@ -103,6 +104,8 @@ export function extensionForMime(mime: string | null, filename: string | null): 
     'audio/amr': 'amr',
     'video/mp4': 'mp4',
     'video/3gpp': '3gp',
+    'video/webm': 'webm',
+    'audio/webm': 'webm',
     'application/pdf': 'pdf',
   };
   const base = (mime ?? '').split(';')[0]?.trim() ?? '';

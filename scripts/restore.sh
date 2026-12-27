@@ -67,7 +67,7 @@ fi
 TMP_DUMP="$(mktemp --suffix=.dump)"
 trap 'rm -f "${TMP_DUMP}"' EXIT
 
-log "[1/2] gpg --decrypt..."
+log "[1/3] gpg --decrypt..."
 gpg --batch --yes --quiet \
   --passphrase "${BACKUP_GPG_PASSPHRASE}" \
   --decrypt --output "${TMP_DUMP}" \
@@ -80,7 +80,7 @@ log "descifrado OK ($(du -h "${TMP_DUMP}" | cut -f1))"
 #    El dump fue creado con --no-owner --no-privileges, así que el rol
 #    receptor (POSTGRES_USER) será el dueño de todo.
 # -----------------------------------------------------------------------------
-log "[2/2] pg_restore..."
+log "[2/3] pg_restore..."
 docker compose -f "${COMPOSE_FILE}" exec -T \
   -e PGPASSWORD="${POSTGRES_PASSWORD}" \
   "${PG_SERVICE}" \
@@ -93,6 +93,21 @@ docker compose -f "${COMPOSE_FILE}" exec -T \
     --verbose \
   < "${TMP_DUMP}"
 
+# -----------------------------------------------------------------------------
+# 3. Privilegios del rol de la aplicación. La copia no los lleva y los
+#    privilegios por defecto conceden acceso a todas las tablas recreadas.
+# -----------------------------------------------------------------------------
+log "[3/3] privilegios del rol de la aplicación..."
+docker compose -f "${COMPOSE_FILE}" exec -T \
+  -e PGPASSWORD="${POSTGRES_PASSWORD}" \
+  "${PG_SERVICE}" \
+  psql \
+    --username="${POSTGRES_USER}" \
+    --dbname="${POSTGRES_DB}" \
+    --set ON_ERROR_STOP=1 \
+    --quiet \
+  < "${SCRIPT_DIR}/app-role-privileges.sql"
+
 log "Restauración completada."
-log "Recuerda revisar permisos del rol app y reiniciar el API:"
+log "Reinicia el API:"
 log "  docker compose -f ${COMPOSE_FILE} restart api"

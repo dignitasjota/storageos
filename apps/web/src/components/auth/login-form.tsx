@@ -131,7 +131,12 @@ export function LoginForm() {
           return;
         }
         if (err.statusCode === 429) {
-          toast.error(tCommon('errors.tooManyRequests'));
+          // El freno por cuenta dura minutos y lo explica el servidor.
+          toast.error(
+            err.body.code === 'account_temporarily_locked'
+              ? err.body.message
+              : tCommon('errors.tooManyRequests'),
+          );
           return;
         }
         toast.error(err.body.message || tCommon('errors.generic'));

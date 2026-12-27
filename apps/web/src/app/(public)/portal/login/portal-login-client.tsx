@@ -110,7 +110,11 @@ export function PortalLoginClient({
       // La página de consumo recupera la sesión de localStorage al montar.
       window.location.href = '/portal/consume';
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.body.message : t('wrongCredentials'));
+      if (err instanceof ApiError && err.body.code === 'account_temporarily_locked') {
+        toast.error(t('accountLocked'));
+      } else {
+        toast.error(err instanceof ApiError ? err.body.message : t('wrongCredentials'));
+      }
       setLoading(false);
     }
   }

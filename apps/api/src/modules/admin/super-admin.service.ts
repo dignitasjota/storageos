@@ -16,8 +16,16 @@ import { Prisma, type SuperAdmin } from '@storageos/database';
 import { renderAdminEmail, SUPER_ADMIN_ROLE_LABELS } from '@storageos/shared';
 
 import { verifyAgainstDummyHash } from '../../common/security/dummy-password';
+import { respondThenRun } from '../../common/security/respond-then-run';
+import { escapeHtml } from '../../common/tenant-email-layout';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { EmailService } from '../email/email.service';
+import {
+  ACCOUNT_LOCK_MINUTES,
+  ACCOUNT_MAX_ATTEMPTS,
+  AccountThrottleService,
+  type AccountRef,
+} from '../security-events/account-throttle.service';
 import { SecurityBlocksService } from '../security-events/security-blocks.service';
 import { SecurityEventsService } from '../security-events/security-events.service';
 
@@ -108,6 +116,7 @@ export class SuperAdminService {
     private readonly securityEvents: SecurityEventsService,
     private readonly email: EmailService,
     private readonly blocks: SecurityBlocksService,
+    private readonly accountThrottle: AccountThrottleService,
   ) {}
 
   // =============================== login ===================================
@@ -137,6 +146,8 @@ export class SuperAdminService {
         message: 'Credenciales invalidas',
       }),
     });
+    const account: AccountRef = { surface: 'admin', email: input.email, ...meta };
+    const { locking } = await this.accountThrottle.attempt(account);
     const record = await this.admin.superAdmin.findUnique({ where: { email: input.email } });
     if (!record) {
       // No autenticado: superAdminId queda null pero registramos el intento
@@ -164,11 +175,13 @@ export class SuperAdminService {
         changes: { email: input.email, reason: 'wrong_password' },
       });
       await this.recordFailedLogin(input.email, 'wrong_password', meta);
+      if (locking && record.isActive) await this.noticeAccountLocked(account, record.email);
       throw new UnauthorizedException({
         code: 'invalid_credentials',
         message: 'Credenciales invalidas',
       });
     }
+    await this.accountThrottle.clear(account);
     // El estado de la cuenta se comprueba DESPUÉS de la contraseña: si no,
     // un 403 `account_disabled` revelaba que el email existe sin conocer la clave.
     if (!record.isActive) {
@@ -491,12 +504,33 @@ export class SuperAdminService {
     });
     if (claimed.count !== 1) throw invalid;
     await this.storePassword(adminId, input.newPassword);
+    // Recuperar la contraseña quita el freno de la cuenta.
+    await this.accountThrottle.clear({ surface: 'admin', email: record.email, ...meta });
     await this.audit.record({
       superAdminId: adminId,
       action: invited ? 'admin.super_admin.invitation_accepted' : 'admin.password.reset',
       ipAddress: meta.ipAddress ?? null,
       userAgent: meta.userAgent ?? null,
     });
+  }
+
+  /** Correo al titular cuando se frena su cuenta (como mucho uno al día). */
+  private async noticeAccountLocked(account: AccountRef, email: string): Promise<void> {
+    if (!(await this.accountThrottle.claimNotice(account))) return;
+    const url = `${this.config.get('WEB_BASE_URL', { infer: true })}/admin/login`;
+    const text =
+      `Hemos frenado durante ${ACCOUNT_LOCK_MINUTES} minutos los intentos de entrar en tu cuenta del panel admin ` +
+      `después de ${ACCOUNT_MAX_ATTEMPTS} contraseñas incorrectas seguidas.\n\n` +
+      `Si has sido tú, espera o restablece la contraseña (con eso puedes entrar ya).\n\n${url}`;
+    respondThenRun(this.logger, 'account-locked-email', () =>
+      this.email.sendRendered({
+        to: email,
+        kind: 'password_reset',
+        subject: 'Intentos de entrada en tu cuenta del panel admin',
+        text,
+        html: `<p>${escapeHtml(text).replace(/\n\n/g, '</p><p>')}</p>`,
+      }),
+    );
   }
 
   private async storePassword(adminId: string, password: string): Promise<void> {

@@ -719,9 +719,11 @@ export class WhatsappInboxService {
       // riesgo; el resto (HTML, SVG…) como descarga, para que nadie pueda
       // servir una página desde nuestro dominio de archivos.
       const contentType = isInlineMedia(declared) ? declared : 'application/octet-stream';
+      // La extensión decide cómo se sirve: en lo que se ve en línea manda el
+      // tipo, no el nombre que traiga el fichero.
       const key = `${this.mediaPrefix(args.tenantId, args.conversationId)}${args.messageId}.${extensionForMime(
         contentType,
-        args.filename,
+        isInlineMedia(contentType) ? null : args.filename,
       )}`;
       await this.files.putObject({ bucket: 'uploads', key, body: bytes, contentType });
       await this.admin.whatsappMessage.update({

@@ -9235,7 +9235,7 @@ model PlatformSecuritySettings {
   adminTwoFactorRequiredSince DateTime? @map("admin_two_factor_required_since") @db.Timestamptz(6)
   alertCooldownMinutes        Int       @default(60) @map("alert_cooldown_minutes")
   /// Bloqueo temporal automático de IP reincidentes. Apagado por defecto.
-  autoBlockEnabled            Boolean   @default(false) @map("auto_block_enabled")
+  autoBlockEnabled            Boolean   @default(true) @map("auto_block_enabled")
   /// Fallos en una hora desde la misma IP.
   autoBlockThreshold          Int       @default(30) @map("auto_block_threshold")
   autoBlockHours              Int       @default(24) @map("auto_block_hours")

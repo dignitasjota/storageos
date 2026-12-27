@@ -1,5 +1,6 @@
 'use client';
 
+import { isCommonPassword } from '@storageos/shared';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -46,6 +47,10 @@ function ResetForm() {
     e.preventDefault();
     if (password.length < 8) {
       toast.error(t('passwordTooShort'));
+      return;
+    }
+    if (isCommonPassword(password)) {
+      toast.error(t('passwordCommon'));
       return;
     }
     if (password !== confirm) {

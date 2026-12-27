@@ -1,0 +1,979 @@
+check | access_devices | access_devices_door_state_check | CHECK ((door_state = ANY (ARRAY['open'::text, 'closed'::text, 'forced'::text])))
+check | access_keypad_numbers | access_keypad_numbers_number_check | CHECK ((number > 0))
+check | access_orders | access_orders_controller_check | CHECK (((kind = ANY (ARRAY['support_restart'::text, 'support_logs'::text])) = (controller_id IS NULL)))
+check | access_orders | access_orders_gateway_check | CHECK (((kind = ANY (ARRAY['support_restart'::text, 'support_logs'::text, 'support_probe'::text, 'unlock_user'::text, 'accept_cert'::text])) = (gateway_id IS NOT NULL)))
+check | access_orders | access_orders_kind_check | CHECK ((kind = ANY (ARRAY['put'::text, 'remove'::text, 'open'::text, 'set_clock'::text, 'support_restart'::text, 'support_logs'::text, 'support_probe'::text, 'unlock_user'::text, 'accept_cert'::text])))
+check | access_orders | access_orders_ref_check | CHECK (((kind = ANY (ARRAY['open'::text, 'set_clock'::text, 'support_restart'::text, 'support_logs'::text, 'support_probe'::text])) = (ref IS NULL)))
+check | access_orders | access_orders_status_check | CHECK ((status = ANY (ARRAY['pending'::text, 'delivered'::text, 'applied'::text, 'failed'::text, 'unconfirmed'::text, 'expired'::text, 'superseded'::text])))
+check | cash_movements | cash_movements_amount_check | CHECK ((amount > (0)::numeric))
+check | contract_insurance_periods | contract_insurance_periods_dates_check | CHECK (((ends_on IS NULL) OR (ends_on >= starts_on)))
+check | customers | customers_bill_to_complete | CHECK (((bill_to_name IS NULL) = (bill_to_tax_id IS NULL)))
+check | expense_budgets | expense_budgets_monthly_amount_check | CHECK ((monthly_amount >= (0)::numeric))
+check | fiscal_period_closures | fiscal_period_closures_quarter_check | CHECK (((quarter >= 1) AND (quarter <= 4)))
+check | ga4_measurement_events | ga4_measurement_events_destination_check | CHECK ((destination = ANY (ARRAY['tenant'::text, 'platform'::text])))
+check | ga4_measurement_events | ga4_measurement_events_status_check | CHECK ((status = ANY (ARRAY['pending'::text, 'sending'::text, 'sent'::text, 'failed'::text, 'skipped'::text])))
+check | gateway_maintenance_sessions | gateway_maintenance_sessions_closed_reason_check | CHECK ((closed_reason = ANY (ARRAY['expired'::text, 'closed_by_admin'::text, 'closed_by_cloud'::text, 'gateway_error'::text, 'gateway_removed'::text])))
+check | gateway_maintenance_sessions | gateway_maintenance_sessions_slot_check | CHECK (((slot >= 0) AND (slot < 32000)))
+check | gateway_release_files | gateway_release_files_arch_check | CHECK ((arch = ANY (ARRAY['arm64'::text, 'armv7'::text, 'amd64'::text])))
+check | gateway_release_files | gateway_release_files_size_check | CHECK ((size > 0))
+check | gateway_releases | gateway_releases_channel_check | CHECK ((channel = ANY (ARRAY['testing'::text, 'stable'::text])))
+check | gateway_releases | gateway_releases_rollout_percent_check | CHECK (((rollout_percent >= 1) AND (rollout_percent <= 100)))
+check | gateways | gateways_connection_mode_check | CHECK ((connection_mode = ANY (ARRAY['raspberry'::text, 'vpn'::text, 'public_ip'::text])))
+check | gateways | gateways_update_channel_check | CHECK ((update_channel = ANY (ARRAY['stable'::text, 'testing'::text, 'paused'::text])))
+check | legacy_invoices | legacy_invoices_status_check | CHECK ((status = ANY (ARRAY['paid'::text, 'pending'::text, 'cancelled'::text])))
+check | platform_email_settings | platform_email_settings_health_pct_check | CHECK (((health_bounce_pct > (0)::double precision) AND (health_bounce_pct <= (100)::double precision) AND (health_complaint_pct > (0)::double precision) AND (health_complaint_pct <= (100)::double precision) AND (health_failure_pct > (0)::double precision) AND (health_failure_pct <= (100)::double precision) AND (health_min_volume >= 1)))
+check | platform_email_settings | platform_email_settings_provider_check | CHECK (((provider IS NULL) OR (provider = ANY (ARRAY['brevo'::text, 'resend'::text]))))
+check | platform_help_misses | platform_help_misses_kind_check | CHECK ((kind = ANY (ARRAY['search'::text, 'route'::text, 'assistant'::text])))
+check | platform_maintenances | platform_maintenances_window_check | CHECK (((ends_at > starts_at) AND (announce_from <= starts_at)))
+check | platform_news_opt_outs | platform_news_opt_outs_email_lower | CHECK ((email = lower(btrim(email))))
+check | platform_nps_responses | platform_nps_responses_score_check | CHECK (((score IS NULL) OR ((score >= 0) AND (score <= 10))))
+check | platform_nps_surveys | platform_nps_surveys_reminder_days_check | CHECK (((reminder_days IS NULL) OR ((reminder_days >= 1) AND (reminder_days <= 60))))
+check | platform_price_changes | platform_price_changes_kind_check | CHECK ((kind = ANY (ARRAY['plan'::text, 'addon'::text, 'sepa_tiers'::text])))
+check | platform_price_changes | platform_price_changes_status_check | CHECK ((status = ANY (ARRAY['scheduled'::text, 'applied'::text, 'cancelled'::text])))
+check | platform_renewal_notice_settings | platform_renewal_notice_settings_days_check | CHECK (((days_before >= 1) AND (days_before <= 30)))
+check | platform_sepa_settings | platform_sepa_settings_singleton_check | CHECK (singleton)
+check | platform_service_incident_updates | platform_service_incident_updates_status_check | CHECK ((status = ANY (ARRAY['ok'::text, 'degraded'::text, 'incident'::text])))
+check | platform_service_incidents | platform_service_incidents_status_check | CHECK ((status = ANY (ARRAY['degraded'::text, 'incident'::text])))
+check | platform_service_status | platform_service_status_status_check | CHECK ((status = ANY (ARRAY['ok'::text, 'degraded'::text, 'incident'::text])))
+check | platform_webhook_settings | platform_webhook_settings_retention_range | CHECK (((retention_days IS NULL) OR ((retention_days >= 7) AND (retention_days <= 3650))))
+check | platform_webhook_settings | platform_webhook_settings_single_row | CHECK ((id = 1))
+check | product_update_reactions | product_update_reactions_value_check | CHECK ((value = ANY (ARRAY['up'::text, 'down'::text])))
+check | push_subscriptions | push_subscriptions_owner_check | CHECK (((customer_id IS NULL) <> (user_id IS NULL)))
+check | reviews | reviews_nps_score_range | CHECK (((nps_score IS NULL) OR ((nps_score >= 0) AND (nps_score <= 10))))
+check | reviews | reviews_rating_range | CHECK (((rating IS NULL) OR ((rating >= 1) AND (rating <= 5))))
+check | sales_assignments | sales_assignments_target_check | CHECK (((tenant_id IS NOT NULL) OR (lead_id IS NOT NULL)))
+check | seo_ai_conversations | seo_ai_conversations_owner_check | CHECK (((user_id IS NULL) <> (super_admin_id IS NULL)))
+check | super_admin_known_devices | super_admin_known_devices_kind_check | CHECK ((kind = ANY (ARRAY['ip'::text, 'device'::text])))
+check | support_tickets | support_tickets_closed_reason_check | CHECK (((closed_reason IS NULL) OR (closed_reason = ANY (ARRAY['tenant'::text, 'admin'::text, 'inactivity'::text, 'resolved'::text, 'merged'::text]))))
+check | system_maintenance | system_maintenance_single_row | CHECK ((id = 1))
+check | tenant_addon_trials | tenant_addon_trials_source_check | CHECK ((source = ANY (ARRAY['admin'::text, 'self'::text])))
+check | tenant_email_domains | tenant_email_domains_status_check | CHECK ((status = ANY (ARRAY['pending'::text, 'verified'::text, 'failed'::text])))
+check | tenant_subscriptions | tenant_subscriptions_billing_cycle_check | CHECK ((billing_cycle = ANY (ARRAY['monthly'::text, 'yearly'::text])))
+check | tenant_subscriptions | tenant_subscriptions_scheduled_billing_cycle_check | CHECK (((scheduled_billing_cycle IS NULL) OR (scheduled_billing_cycle = ANY (ARRAY['monthly'::text, 'yearly'::text]))))
+check | tenants | tenants_invoicing_mode_check | CHECK ((invoicing_mode = ANY (ARRAY['app'::text, 'holded'::text])))
+check | tenants | tenants_invoicing_mode_pending_check | CHECK (((invoicing_mode_pending IS NULL) OR (invoicing_mode_pending = ANY (ARRAY['app'::text, 'holded'::text]))))
+check | tenants | tenants_portal_unit_payment_hours_check | CHECK (((portal_unit_payment_hours >= 24) AND (portal_unit_payment_hours <= 168)))
+check | tenants | tenants_two_factor_scope_check | CHECK ((two_factor_scope = ANY (ARRAY['none'::text, 'managers'::text, 'all'::text])))
+check | tenants | tenants_web_indexing_check | CHECK ((web_indexing = ANY (ARRAY['auto'::text, 'on'::text, 'off'::text])))
+check | unit_cessions | unit_cessions_dates_check | CHECK ((ends_on >= starts_on))
+check | unit_cessions | unit_cessions_deposit_check | CHECK ((((deposit_amount IS NULL) OR (deposit_amount >= (0)::numeric)) AND ((deposit_returned_amount IS NULL) OR (deposit_returned_amount >= (0)::numeric)) AND ((deposit_returned_on IS NULL) OR (deposit_received_on IS NOT NULL)) AND ((deposit_returned_amount IS NULL) OR (deposit_returned_amount <= deposit_amount))))
+check | unit_cessions | unit_cessions_holder_check | CHECK (((holder_name IS NOT NULL) OR (customer_id IS NOT NULL)))
+check | unit_cessions | unit_cessions_notice_days_check | CHECK ((notice_days = ANY (ARRAY[0, 3, 7, 15, 30])))
+check | unit_cessions | unit_cessions_open_ended_review_check | CHECK (((ends_on IS NULL) = (review_every_months IS NOT NULL)))
+check | unit_cessions | unit_cessions_review_every_check | CHECK (((review_every_months IS NULL) OR (review_every_months = ANY (ARRAY[1, 3, 6, 12]))))
+check | web_slug_redirects | web_slug_redirects_kind_check | CHECK ((kind = ANY (ARRAY['blog'::text, 'promo'::text])))
+exclude | reservations | reservations_no_overlap_exclude | EXCLUDE USING gist (unit_id WITH =, time_range WITH &&) WHERE ((status = ANY (ARRAY['pending'::reservation_status, 'confirmed'::reservation_status])))
+foreign_key | ad_metrics_daily | ad_metrics_daily_channel_fkey | FOREIGN KEY (marketing_channel_id) REFERENCES marketing_channels(id) ON DELETE CASCADE
+foreign_key | campaign_segments | campaign_segments_created_by_user_id_fkey | FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+foreign_key | competitor_promotions | competitor_promotions_facility_fkey | FOREIGN KEY (competitor_facility_id) REFERENCES competitor_facilities(id) ON DELETE CASCADE
+foreign_key | competitor_unit_observations | competitor_unit_observations_unit_fkey | FOREIGN KEY (competitor_unit_id) REFERENCES competitor_units(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | competitor_units | competitor_units_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | contract_inspection_photos | contract_checkout_photos_contract_id_fkey | FOREIGN KEY (contract_id) REFERENCES contracts(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | contract_inspection_photos | contract_checkout_photos_created_by_user_id_fkey | FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | contract_inspection_photos | contract_checkout_photos_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | facility_documents | facility_documents_user_id_fkey | FOREIGN KEY (uploaded_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+foreign_key | gateway_maintenance_sessions | gateway_maintenance_sessions_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+foreign_key | gateway_support_logs | gateway_support_logs_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+foreign_key | legacy_invoice_batches | legacy_invoice_batches_created_by_user_id_fkey | FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | legacy_invoices | legacy_invoices_balance_invoice_id_fkey | FOREIGN KEY (balance_invoice_id) REFERENCES invoices(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | platform_addon_offers | platform_addon_offers_addon_id_fkey | FOREIGN KEY (addon_id) REFERENCES subscription_addons(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | platform_addon_offers | platform_addon_offers_super_admin_id_fkey | FOREIGN KEY (super_admin_id) REFERENCES super_admins(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | platform_addon_offers | platform_addon_offers_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | platform_ai_usage_events | platform_ai_usage_events_super_admin_id_fkey | FOREIGN KEY (super_admin_id) REFERENCES super_admins(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | platform_banner_dismissals | platform_banner_dismissals_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | platform_banner_dismissals | platform_banner_dismissals_user_id_fkey | FOREIGN KEY (user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | platform_banner_views | platform_banner_views_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | platform_banner_views | platform_banner_views_user_id_fkey | FOREIGN KEY (user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | platform_coupon_redemptions | platform_coupon_redemptions_coupon_fkey | FOREIGN KEY (coupon_id) REFERENCES platform_coupons(id) ON DELETE CASCADE
+foreign_key | platform_coupon_redemptions | platform_coupon_redemptions_tenant_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+foreign_key | platform_invoice_lines | platform_invoice_lines_invoice_id_fkey | FOREIGN KEY (platform_invoice_id) REFERENCES platform_invoices(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | platform_lead_followups | platform_lead_followups_completed_by_id_fkey | FOREIGN KEY (completed_by_id) REFERENCES super_admins(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | platform_nps_responses | platform_nps_responses_followup_fkey | FOREIGN KEY (followup_id) REFERENCES tenant_followups(id) ON DELETE SET NULL
+foreign_key | platform_opportunity_dismissals | platform_opportunity_dismissals_addon_id_fkey | FOREIGN KEY (addon_id) REFERENCES subscription_addons(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | platform_opportunity_dismissals | platform_opportunity_dismissals_created_by_id_fkey | FOREIGN KEY (created_by_id) REFERENCES super_admins(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | platform_opportunity_dismissals | platform_opportunity_dismissals_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | platform_price_change_targets | platform_price_change_targets_change_fkey | FOREIGN KEY (price_change_id) REFERENCES platform_price_changes(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | platform_price_change_targets | platform_price_change_targets_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | platform_quote_offers | platform_quote_offers_plan_fkey | FOREIGN KEY (plan_id) REFERENCES subscription_plans(id) ON DELETE CASCADE
+foreign_key | platform_quote_offers | platform_quote_offers_tenant_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+foreign_key | platform_success_stories | platform_success_stories_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | product_update_digest_runs | product_update_digest_runs_super_admin_id_fkey | FOREIGN KEY (super_admin_id) REFERENCES super_admins(id) ON DELETE SET NULL
+foreign_key | product_update_events | product_update_events_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+foreign_key | product_update_events | product_update_events_user_id_fkey | FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+foreign_key | product_update_highlight_views | product_update_highlight_views_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+foreign_key | product_update_highlight_views | product_update_highlight_views_user_id_fkey | FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+foreign_key | product_update_reactions | product_update_reactions_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+foreign_key | product_update_reactions | product_update_reactions_user_id_fkey | FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+foreign_key | seo_ai_actions | seo_ai_actions_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_ai_conversations | seo_ai_conversations_super_admin_id_fkey | FOREIGN KEY (super_admin_id) REFERENCES super_admins(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_ai_conversations | seo_ai_conversations_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_ai_conversations | seo_ai_conversations_user_id_fkey | FOREIGN KEY (user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_ai_messages | seo_ai_messages_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_ai_prompts | seo_ai_prompts_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_ai_sources | seo_ai_sources_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_ai_visibility | seo_ai_visibility_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_alerts | seo_alerts_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_annotation_dismissals | seo_annotation_dismissals_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_api_cache | seo_api_cache_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_api_requests | seo_api_requests_project_id_fkey | FOREIGN KEY (project_id) REFERENCES seo_projects(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_api_requests | seo_api_requests_run_id_fkey | FOREIGN KEY (run_id) REFERENCES seo_sync_runs(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_api_requests | seo_api_requests_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_backlink_targets | seo_backlink_targets_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_cannibalizations | seo_cannibalizations_domain_id_fkey | FOREIGN KEY (domain_id) REFERENCES seo_project_domains(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_cannibalizations | seo_cannibalizations_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_changes | seo_changes_cannibalization_id_fkey | FOREIGN KEY (cannibalization_id) REFERENCES seo_cannibalizations(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_changes | seo_changes_created_by_super_admin_id_fkey | FOREIGN KEY (created_by_super_admin_id) REFERENCES super_admins(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_changes | seo_changes_created_by_user_id_fkey | FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_changes | seo_changes_domain_id_fkey | FOREIGN KEY (domain_id) REFERENCES seo_project_domains(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_changes | seo_changes_index_finding_id_fkey | FOREIGN KEY (index_finding_id) REFERENCES seo_index_findings(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_changes | seo_changes_opportunity_id_fkey | FOREIGN KEY (opportunity_id) REFERENCES seo_opportunities(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_changes | seo_changes_task_id_fkey | FOREIGN KEY (task_id) REFERENCES seo_tasks(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_changes | seo_changes_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_competitors | seo_competitors_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_content_briefs | seo_content_briefs_blog_post_id_fkey | FOREIGN KEY (blog_post_id) REFERENCES blog_posts(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_content_briefs | seo_content_briefs_change_id_fkey | FOREIGN KEY (change_id) REFERENCES seo_changes(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_content_briefs | seo_content_briefs_created_by_super_admin_id_fkey | FOREIGN KEY (created_by_super_admin_id) REFERENCES super_admins(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_content_briefs | seo_content_briefs_created_by_user_id_fkey | FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_content_briefs | seo_content_briefs_domain_id_fkey | FOREIGN KEY (domain_id) REFERENCES seo_project_domains(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_content_briefs | seo_content_briefs_platform_blog_post_id_fkey | FOREIGN KEY (platform_blog_post_id) REFERENCES platform_blog_posts(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_content_briefs | seo_content_briefs_task_id_fkey | FOREIGN KEY (task_id) REFERENCES seo_tasks(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_content_briefs | seo_content_briefs_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_conversions_daily | seo_conversions_daily_domain_id_fkey | FOREIGN KEY (domain_id) REFERENCES seo_project_domains(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_conversions_daily | seo_conversions_daily_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_crawl_issues | seo_crawl_issues_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_crawl_pages | seo_crawl_pages_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_crawls | seo_crawls_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_deploy_checks | seo_deploy_checks_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_domain_keywords | seo_domain_keywords_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_domain_metrics | seo_domain_metrics_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_domain_opportunities | seo_domain_opportunities_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_ga4_landing_daily | seo_ga4_landing_daily_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_gsc_import_rows | seo_gsc_import_rows_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_gsc_imports | seo_gsc_imports_created_by_super_admin_id_fkey | FOREIGN KEY (created_by_super_admin_id) REFERENCES super_admins(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_gsc_imports | seo_gsc_imports_created_by_user_id_fkey | FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_gsc_imports | seo_gsc_imports_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_gsc_metrics | seo_gsc_metrics_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_index_findings | seo_index_findings_domain_id_fkey | FOREIGN KEY (domain_id) REFERENCES seo_project_domains(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_index_findings | seo_index_findings_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_keyword_groups | seo_keyword_groups_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_keyword_metrics | seo_keyword_metrics_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_master_import_items | seo_master_import_items_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_master_imports | seo_master_imports_created_by_super_admin_id_fkey | FOREIGN KEY (created_by_super_admin_id) REFERENCES super_admins(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_master_imports | seo_master_imports_created_by_user_id_fkey | FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_master_imports | seo_master_imports_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_oauth_states | seo_oauth_states_super_admin_id_fkey | FOREIGN KEY (super_admin_id) REFERENCES super_admins(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_opportunities | seo_opportunities_assigned_to_super_admin_id_fkey | FOREIGN KEY (assigned_to_super_admin_id) REFERENCES super_admins(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_opportunities | seo_opportunities_assigned_to_user_id_fkey | FOREIGN KEY (assigned_to_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_opportunities | seo_opportunities_domain_id_fkey | FOREIGN KEY (domain_id) REFERENCES seo_project_domains(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_opportunities | seo_opportunities_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_pagespeed_runs | seo_pagespeed_runs_domain_id_fkey | FOREIGN KEY (domain_id) REFERENCES seo_project_domains(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_pagespeed_runs | seo_pagespeed_runs_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_project_domains | seo_project_domains_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_project_keywords | seo_project_keywords_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_projects | seo_projects_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_provider_connections | seo_provider_connections_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_reports | seo_reports_requested_by_super_admin_id_fkey | FOREIGN KEY (requested_by_super_admin_id) REFERENCES super_admins(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_reports | seo_reports_requested_by_user_id_fkey | FOREIGN KEY (requested_by_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_reports | seo_reports_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_serp_results | seo_serp_results_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_sistrix_imports | seo_sistrix_imports_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_sync_runs | seo_sync_runs_created_by_super_admin_id_fkey | FOREIGN KEY (created_by_super_admin_id) REFERENCES super_admins(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_sync_runs | seo_sync_runs_created_by_user_id_fkey | FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_sync_runs | seo_sync_runs_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_sync_settings | seo_sync_settings_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_tasks | seo_tasks_assigned_to_super_admin_id_fkey | FOREIGN KEY (assigned_to_super_admin_id) REFERENCES super_admins(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_tasks | seo_tasks_assigned_to_user_id_fkey | FOREIGN KEY (assigned_to_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_tasks | seo_tasks_cannibalization_id_fkey | FOREIGN KEY (cannibalization_id) REFERENCES seo_cannibalizations(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_tasks | seo_tasks_change_id_fkey | FOREIGN KEY (change_id) REFERENCES seo_changes(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_tasks | seo_tasks_created_by_super_admin_id_fkey | FOREIGN KEY (created_by_super_admin_id) REFERENCES super_admins(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_tasks | seo_tasks_created_by_user_id_fkey | FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_tasks | seo_tasks_domain_id_fkey | FOREIGN KEY (domain_id) REFERENCES seo_project_domains(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_tasks | seo_tasks_index_finding_id_fkey | FOREIGN KEY (index_finding_id) REFERENCES seo_index_findings(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_tasks | seo_tasks_opportunity_id_fkey | FOREIGN KEY (opportunity_id) REFERENCES seo_opportunities(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_tasks | seo_tasks_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | seo_url_inspections | seo_url_inspections_domain_id_fkey | FOREIGN KEY (domain_id) REFERENCES seo_project_domains(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | seo_url_inspections | seo_url_inspections_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | support_tickets | support_tickets_incident_id_fkey | FOREIGN KEY (incident_id) REFERENCES platform_service_incidents(id) ON DELETE SET NULL
+foreign_key | support_tickets | support_tickets_merged_into_id_fkey | FOREIGN KEY (merged_into_id) REFERENCES support_tickets(id) ON DELETE SET NULL
+foreign_key | tenant_addon_trials | tenant_addon_trials_addon_id_fkey | FOREIGN KEY (addon_id) REFERENCES subscription_addons(id) ON DELETE CASCADE
+foreign_key | tenant_addon_trials | tenant_addon_trials_started_by_user_id_fkey | FOREIGN KEY (started_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+foreign_key | tenant_addon_trials | tenant_addon_trials_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+foreign_key | tenant_followups | tenant_followups_completed_by_id_fkey | FOREIGN KEY (completed_by_id) REFERENCES super_admins(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | tenant_subscriptions | tenant_subscriptions_scheduled_plan_id_fkey | FOREIGN KEY (scheduled_plan_id) REFERENCES subscription_plans(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | unit_price_history | unit_price_history_user_fkey | FOREIGN KEY (changed_by_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | unit_requests | unit_requests_handled_by_user_id_fkey | FOREIGN KEY (handled_by_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
+function |  | contracts_sync_unit_tenancy() | md5:3c7f1c36922c98eabe655885e1f22336
+function |  | seo_migrate_search_console() | md5:677a766134596be2eb2c1658276797ef
+function |  | tenant_subscriptions_clear_scheduled_plan() | md5:5d1366ac32ef6144da3f523adb6f44c0
+function |  | tenant_subscriptions_freeze_plan_price() | md5:42494b08eac9d6e8853b77a0c096cdfb
+function |  | tenant_subscriptions_sepa_tiers_on_plan_change() | md5:8801f993d30de5345c7ccf22436793b1
+function |  | tenants_set_trial_ended_at() | md5:38215e86a7c12af6247566d606634764
+function |  | uuid_generate_v7() | md5:3e30749016f3408f4cea42e308a1a7c2
+generated_column | reservations | time_range | tstzrange GENERATED tstzrange(valid_from, valid_until, '[)'::text)
+generated_column | units | area_m2 | numeric(10,4) GENERATED (width_m * depth_m)
+generated_column | units | volume_m3 | numeric(12,4) GENERATED ((width_m * depth_m) * height_m)
+index | access_credential_sync | access_credential_sync_cred_device_key | CREATE UNIQUE INDEX access_credential_sync_cred_device_key ON public.access_credential_sync USING btree (credential_id, device_id)
+index | access_credential_sync | access_credential_sync_tenant_idx | CREATE INDEX access_credential_sync_tenant_idx ON public.access_credential_sync USING btree (tenant_id)
+index | access_keypad_numbers | access_keypad_numbers_credential_facility_key | CREATE UNIQUE INDEX access_keypad_numbers_credential_facility_key ON public.access_keypad_numbers USING btree (credential_id, facility_id)
+index | access_keypad_numbers | access_keypad_numbers_facility_number_key | CREATE UNIQUE INDEX access_keypad_numbers_facility_number_key ON public.access_keypad_numbers USING btree (facility_id, number)
+index | access_orders | access_orders_gateway_id_idx | CREATE INDEX access_orders_gateway_id_idx ON public.access_orders USING btree (gateway_id) WHERE (gateway_id IS NOT NULL)
+index | access_orders | access_orders_live_ref_idx | CREATE INDEX access_orders_live_ref_idx ON public.access_orders USING btree (controller_id, ref, created_at DESC, id DESC) WHERE ((kind <> 'open'::text) AND (status <> 'superseded'::text))
+index | access_orders | access_orders_one_live_per_code | CREATE UNIQUE INDEX access_orders_one_live_per_code ON public.access_orders USING btree (controller_id, ref) WHERE ((status = ANY (ARRAY['pending'::text, 'delivered'::text])) AND (kind = ANY (ARRAY['put'::text, 'remove'::text])))
+index | access_orders | access_orders_sent_ref_idx | CREATE INDEX access_orders_sent_ref_idx ON public.access_orders USING btree (controller_id, ref, created_at DESC, id DESC) WHERE ((kind <> 'open'::text) AND (sent_at IS NOT NULL))
+index | ai_scheduled_questions | ai_scheduled_questions_due_idx | CREATE INDEX ai_scheduled_questions_due_idx ON public.ai_scheduled_questions USING btree (next_run_at) WHERE is_active
+index | ai_scheduled_questions | ai_scheduled_questions_user_idx | CREATE INDEX ai_scheduled_questions_user_idx ON public.ai_scheduled_questions USING btree (tenant_id, user_id)
+index | ai_usage_events | ai_usage_events_customer_idx | CREATE INDEX ai_usage_events_customer_idx ON public.ai_usage_events USING btree (tenant_id, customer_id, created_at) WHERE (customer_id IS NOT NULL)
+index | ai_usage_events | ai_usage_events_queries_idx | CREATE INDEX ai_usage_events_queries_idx ON public.ai_usage_events USING btree (tenant_id, created_at) WHERE counts_as_query
+index | audit_logs | audit_logs_impersonation_idx | CREATE INDEX audit_logs_impersonation_idx ON public.audit_logs USING btree (impersonation_id) WHERE (impersonation_id IS NOT NULL)
+index | bank_statement_transactions | bank_statement_transactions_tenant_fingerprint_key | CREATE UNIQUE INDEX bank_statement_transactions_tenant_fingerprint_key ON public.bank_statement_transactions USING btree (tenant_id, fingerprint) WHERE (fingerprint IS NOT NULL)
+index | bank_statements | bank_statements_tenant_file_hash_key | CREATE UNIQUE INDEX bank_statements_tenant_file_hash_key ON public.bank_statements USING btree (tenant_id, file_hash) WHERE (file_hash IS NOT NULL)
+index | blog_posts | blog_posts_publish_at_idx | CREATE INDEX blog_posts_publish_at_idx ON public.blog_posts USING btree (publish_at) WHERE (publish_at IS NOT NULL)
+index | camera_devices | camera_devices_tenant_facility_idx | CREATE INDEX camera_devices_tenant_facility_idx ON public.camera_devices USING btree (tenant_id, facility_id)
+index | camera_events | camera_events_device_occurred_idx | CREATE INDEX camera_events_device_occurred_idx ON public.camera_events USING btree (tenant_id, camera_device_id, occurred_at DESC)
+index | camera_events | camera_events_incident_id_idx | CREATE INDEX camera_events_incident_id_idx ON public.camera_events USING btree (incident_id) WHERE (incident_id IS NOT NULL)
+index | camera_events | camera_events_tenant_occurred_idx | CREATE INDEX camera_events_tenant_occurred_idx ON public.camera_events USING btree (tenant_id, occurred_at DESC)
+index | campaign_clicks | campaign_clicks_campaign_idx | CREATE INDEX campaign_clicks_campaign_idx ON public.campaign_clicks USING btree (campaign_id)
+index | campaign_clicks | campaign_clicks_link_recipient_key | CREATE UNIQUE INDEX campaign_clicks_link_recipient_key ON public.campaign_clicks USING btree (link_id, recipient_key)
+index | campaign_links | campaign_links_campaign_position_key | CREATE UNIQUE INDEX campaign_links_campaign_position_key ON public.campaign_links USING btree (campaign_id, "position")
+index | campaign_segments | campaign_segments_tenant_idx | CREATE INDEX campaign_segments_tenant_idx ON public.campaign_segments USING btree (tenant_id, name)
+index | campaign_templates | campaign_templates_tenant_idx | CREATE INDEX campaign_templates_tenant_idx ON public.campaign_templates USING btree (tenant_id)
+index | cash_closures | cash_closures_tenant_facility_date_key | CREATE UNIQUE INDEX cash_closures_tenant_facility_date_key ON public.cash_closures USING btree (tenant_id, facility_id, closure_date) WHERE ((facility_id IS NOT NULL) AND (reopened_at IS NULL))
+index | cash_closures | cash_closures_tenant_global_date_key | CREATE UNIQUE INDEX cash_closures_tenant_global_date_key ON public.cash_closures USING btree (tenant_id, closure_date) WHERE ((facility_id IS NULL) AND (reopened_at IS NULL))
+index | cash_movements | cash_movements_tenant_date_idx | CREATE INDEX cash_movements_tenant_date_idx ON public.cash_movements USING btree (tenant_id, movement_date)
+index | communications | communications_held_at_idx | CREATE INDEX communications_held_at_idx ON public.communications USING btree (held_at) WHERE (held_at IS NOT NULL)
+index | competitor_facilities | competitor_facilities_tenant_idx | CREATE INDEX competitor_facilities_tenant_idx ON public.competitor_facilities USING btree (tenant_id)
+index | competitor_units | competitor_units_facility_idx | CREATE INDEX competitor_units_facility_idx ON public.competitor_units USING btree (competitor_facility_id)
+index | competitor_units | competitor_units_tenant_status_idx | CREATE INDEX competitor_units_tenant_status_idx ON public.competitor_units USING btree (tenant_id, status)
+index | contract_insurance_periods | contract_insurance_periods_open_key | CREATE UNIQUE INDEX contract_insurance_periods_open_key ON public.contract_insurance_periods USING btree (contract_id) WHERE (ends_on IS NULL)
+index | contracts | contracts_one_active_per_unit | CREATE UNIQUE INDEX contracts_one_active_per_unit ON public.contracts USING btree (unit_id) WHERE ((status = ANY (ARRAY['active'::contract_status, 'ending'::contract_status])) AND (deleted_at IS NULL))
+index | contracts | contracts_owner_id_idx | CREATE INDEX contracts_owner_id_idx ON public.contracts USING btree (owner_id) WHERE (owner_id IS NOT NULL)
+index | contracts | contracts_pre_opening_pending_idx | CREATE INDEX contracts_pre_opening_pending_idx ON public.contracts USING btree (tenant_id, unit_id) WHERE ((pre_opening = true) AND (pre_opening_started_at IS NULL))
+index | contracts | contracts_scheduled_price_date_idx | CREATE INDEX contracts_scheduled_price_date_idx ON public.contracts USING btree (scheduled_price_date) WHERE (scheduled_price_date IS NOT NULL)
+index | contracts | contracts_scheduled_unit_date_idx | CREATE INDEX contracts_scheduled_unit_date_idx ON public.contracts USING btree (scheduled_unit_date) WHERE (scheduled_unit_date IS NOT NULL)
+index | coupon_redemptions | coupon_redemptions_contract_key | CREATE UNIQUE INDEX coupon_redemptions_contract_key ON public.coupon_redemptions USING btree (contract_id) WHERE (contract_id IS NOT NULL)
+index | customer_followups | customer_followups_pending_idx | CREATE INDEX customer_followups_pending_idx ON public.customer_followups USING btree (tenant_id, due_date) WHERE (status = 'pending'::text)
+index | customer_followups | customer_followups_tenant_status_due_idx | CREATE INDEX customer_followups_tenant_status_due_idx ON public.customer_followups USING btree (tenant_id, status, due_date)
+index | customer_interactions | customer_interactions_customer_idx | CREATE INDEX customer_interactions_customer_idx ON public.customer_interactions USING btree (tenant_id, customer_id)
+index | customer_interest_events | customer_interest_events_tenant_customer_idx | CREATE INDEX customer_interest_events_tenant_customer_idx ON public.customer_interest_events USING btree (tenant_id, customer_id, created_at DESC)
+index | customer_messages | customer_messages_tenant_created_idx | CREATE INDEX customer_messages_tenant_created_idx ON public.customer_messages USING btree (tenant_id, created_at DESC)
+index | customer_messages | customer_messages_thread_idx | CREATE INDEX customer_messages_thread_idx ON public.customer_messages USING btree (tenant_id, customer_id, created_at)
+index | customer_offers | customer_offers_tenant_customer_idx | CREATE INDEX customer_offers_tenant_customer_idx ON public.customer_offers USING btree (tenant_id, customer_id, created_at DESC)
+index | customers | customers_owner_id_key | CREATE UNIQUE INDEX customers_owner_id_key ON public.customers USING btree (owner_id) WHERE (owner_id IS NOT NULL)
+index | customers | customers_tenant_id_referral_code_key | CREATE UNIQUE INDEX customers_tenant_id_referral_code_key ON public.customers USING btree (tenant_id, referral_code) WHERE (referral_code IS NOT NULL)
+index | customers | customers_tenant_platform_tenant_key | CREATE UNIQUE INDEX customers_tenant_platform_tenant_key ON public.customers USING btree (tenant_id, platform_tenant_id) WHERE (platform_tenant_id IS NOT NULL)
+index | delinquency_case_events | delinquency_case_events_case_idx | CREATE INDEX delinquency_case_events_case_idx ON public.delinquency_case_events USING btree (case_id, occurred_at)
+index | delinquency_case_files | delinquency_case_files_case_idx | CREATE INDEX delinquency_case_files_case_idx ON public.delinquency_case_files USING btree (case_id, created_at)
+index | delinquency_cases | delinquency_cases_contract_idx | CREATE INDEX delinquency_cases_contract_idx ON public.delinquency_cases USING btree (contract_id)
+index | delinquency_cases | delinquency_cases_open_per_contract_unique | CREATE UNIQUE INDEX delinquency_cases_open_per_contract_unique ON public.delinquency_cases USING btree (contract_id) WHERE (status <> ALL (ARRAY['closed_paid'::delinquency_case_status, 'closed_disposed'::delinquency_case_status, 'closed_cancelled'::delinquency_case_status]))
+index | delinquency_cases | delinquency_cases_tenant_status_idx | CREATE INDEX delinquency_cases_tenant_status_idx ON public.delinquency_cases USING btree (tenant_id, status)
+index | delinquency_pickup_requests | delinquency_pickup_requests_case_idx | CREATE INDEX delinquency_pickup_requests_case_idx ON public.delinquency_pickup_requests USING btree (case_id)
+index | delinquency_pickup_requests | delinquency_pickup_requests_one_pending | CREATE UNIQUE INDEX delinquency_pickup_requests_one_pending ON public.delinquency_pickup_requests USING btree (case_id) WHERE (status = 'pending'::text)
+index | dunning_actions | dunning_actions_active_unique | CREATE UNIQUE INDEX dunning_actions_active_unique ON public.dunning_actions USING btree (tenant_id, invoice_id, action_type) WHERE ((status = ANY (ARRAY['scheduled'::dunning_action_status, 'executed'::dunning_action_status])) AND (superseded_at IS NULL))
+index | email_suppressions | email_suppressions_email_tenant_key | CREATE UNIQUE INDEX email_suppressions_email_tenant_key ON public.email_suppressions USING btree (email, tenant_id) NULLS NOT DISTINCT
+index | expense_budgets | expense_budgets_tenant_category_key | CREATE UNIQUE INDEX expense_budgets_tenant_category_key ON public.expense_budgets USING btree (tenant_id, category)
+index | expense_categories | expense_categories_tenant_name_key | CREATE UNIQUE INDEX expense_categories_tenant_name_key ON public.expense_categories USING btree (tenant_id, lower(name))
+index | expense_suppliers | expense_suppliers_tenant_name_idx | CREATE INDEX expense_suppliers_tenant_name_idx ON public.expense_suppliers USING btree (tenant_id, name)
+index | expense_suppliers | expense_suppliers_tenant_tax_id_key | CREATE UNIQUE INDEX expense_suppliers_tenant_tax_id_key ON public.expense_suppliers USING btree (tenant_id, upper(tax_id)) WHERE (tax_id IS NOT NULL)
+index | expenses | expenses_marketing_channel_id_idx | CREATE INDEX expenses_marketing_channel_id_idx ON public.expenses USING btree (marketing_channel_id)
+index | expenses | expenses_tenant_date_idx | CREATE INDEX expenses_tenant_date_idx ON public.expenses USING btree (tenant_id, expense_date DESC)
+index | expenses | expenses_tenant_facility_idx | CREATE INDEX expenses_tenant_facility_idx ON public.expenses USING btree (tenant_id, facility_id)
+index | expenses | expenses_tenant_payment_idx | CREATE INDEX expenses_tenant_payment_idx ON public.expenses USING btree (tenant_id, payment_status, due_date)
+index | expenses | expenses_tenant_supplier_idx | CREATE INDEX expenses_tenant_supplier_idx ON public.expenses USING btree (tenant_id, supplier_id)
+index | feature_interest_events | feature_interest_events_created_idx | CREATE INDEX feature_interest_events_created_idx ON public.feature_interest_events USING btree (created_at)
+index | feature_interest_events | feature_interest_events_tenant_feature_idx | CREATE INDEX feature_interest_events_tenant_feature_idx ON public.feature_interest_events USING btree (tenant_id, feature, created_at)
+index | fiscal_period_closures | fiscal_period_closures_open_key | CREATE UNIQUE INDEX fiscal_period_closures_open_key ON public.fiscal_period_closures USING btree (tenant_id, year, quarter) WHERE (reopened_at IS NULL)
+index | gateway_maintenance_sessions | gateway_maintenance_gateway_created | CREATE INDEX gateway_maintenance_gateway_created ON public.gateway_maintenance_sessions USING btree (gateway_id, created_at DESC)
+index | gateway_maintenance_sessions | gateway_maintenance_open_gateway | CREATE UNIQUE INDEX gateway_maintenance_open_gateway ON public.gateway_maintenance_sessions USING btree (gateway_id) WHERE (closed_at IS NULL)
+index | gateway_maintenance_sessions | gateway_maintenance_open_slot | CREATE UNIQUE INDEX gateway_maintenance_open_slot ON public.gateway_maintenance_sessions USING btree (slot) WHERE (closed_at IS NULL)
+index | gateway_support_logs | gateway_support_logs_gateway_created | CREATE INDEX gateway_support_logs_gateway_created ON public.gateway_support_logs USING btree (gateway_id, created_at DESC)
+index | incidents | incidents_tenant_response_idx | CREATE INDEX incidents_tenant_response_idx ON public.incidents USING btree (tenant_id, response_due_at) WHERE ((first_response_at IS NULL) AND (deleted_at IS NULL))
+index | invitations | invitations_tenant_email_pending_uq | CREATE UNIQUE INDEX invitations_tenant_email_pending_uq ON public.invitations USING btree (tenant_id, email) WHERE ((accepted_at IS NULL) AND (revoked_at IS NULL))
+index | invoice_refunds | invoice_refunds_invoice_idx | CREATE INDEX invoice_refunds_invoice_idx ON public.invoice_refunds USING btree (invoice_id, created_at DESC)
+index | invoice_refunds | invoice_refunds_tenant_idx | CREATE INDEX invoice_refunds_tenant_idx ON public.invoice_refunds USING btree (tenant_id)
+index | invoice_series | invoice_series_single_default | CREATE UNIQUE INDEX invoice_series_single_default ON public.invoice_series USING btree (tenant_id, COALESCE(owner_id, '00000000-0000-0000-0000-000000000000'::uuid)) WHERE is_default
+index | invoices | invoices_advance_expires_at_idx | CREATE INDEX invoices_advance_expires_at_idx ON public.invoices USING btree (advance_expires_at) WHERE (advance_expires_at IS NOT NULL)
+index | invoices | invoices_bundled_with_invoice_id_idx | CREATE INDEX invoices_bundled_with_invoice_id_idx ON public.invoices USING btree (bundled_with_invoice_id) WHERE (bundled_with_invoice_id IS NOT NULL)
+index | invoices | invoices_charge_held_at_idx | CREATE INDEX invoices_charge_held_at_idx ON public.invoices USING btree (charge_held_at) WHERE (charge_held_at IS NOT NULL)
+index | invoices | invoices_issue_on_payment_idx | CREATE INDEX invoices_issue_on_payment_idx ON public.invoices USING btree (tenant_id, contract_id) WHERE ((issue_on_payment = true) AND (status = 'draft'::invoice_status))
+index | invoices | invoices_late_fee_for_invoice_id_key | CREATE UNIQUE INDEX invoices_late_fee_for_invoice_id_key ON public.invoices USING btree (late_fee_for_invoice_id) WHERE (late_fee_for_invoice_id IS NOT NULL)
+index | invoices | invoices_legacy_import_idx | CREATE INDEX invoices_legacy_import_idx ON public.invoices USING btree (legacy_import_id) WHERE (legacy_import_id IS NOT NULL)
+index | invoices | invoices_legacy_number_unique | CREATE UNIQUE INDEX invoices_legacy_number_unique ON public.invoices USING btree (tenant_id, legacy_number) WHERE ((kind = 'legacy_balance'::text) AND (legacy_number IS NOT NULL) AND (status <> 'cancelled'::invoice_status) AND (deleted_at IS NULL))
+index | invoices | invoices_owner_id_idx | CREATE INDEX invoices_owner_id_idx ON public.invoices USING btree (tenant_id, owner_id) WHERE (owner_id IS NOT NULL)
+index | invoices | invoices_recurring_period_unique | CREATE UNIQUE INDEX invoices_recurring_period_unique ON public.invoices USING btree (tenant_id, contract_id, period_start) WHERE ((contract_id IS NOT NULL) AND (period_start IS NOT NULL) AND (invoice_type = 'F1'::invoice_type) AND (status <> 'cancelled'::invoice_status) AND (deleted_at IS NULL))
+index | invoices | invoices_return_fee_source_unique | CREATE UNIQUE INDEX invoices_return_fee_source_unique ON public.invoices USING btree (tenant_id, return_fee_source_id) WHERE (return_fee_source_id IS NOT NULL)
+index | invoices | invoices_series_sequence_unique | CREATE UNIQUE INDEX invoices_series_sequence_unique ON public.invoices USING btree (tenant_id, series_id, EXTRACT(year FROM issue_date), sequence_number) WHERE (sequence_number > 0)
+index | invoices | invoices_tenant_chain_seq | CREATE UNIQUE INDEX invoices_tenant_chain_seq ON public.invoices USING btree (tenant_id, COALESCE(owner_id, '00000000-0000-0000-0000-000000000000'::uuid), chain_seq) WHERE (chain_seq IS NOT NULL)
+index | lead_activities | lead_activities_lead_idx | CREATE INDEX lead_activities_lead_idx ON public.lead_activities USING btree (lead_id, occurred_at)
+index | lead_followups | lead_followups_lead_idx | CREATE INDEX lead_followups_lead_idx ON public.lead_followups USING btree (lead_id)
+index | lead_followups | lead_followups_pending_idx | CREATE INDEX lead_followups_pending_idx ON public.lead_followups USING btree (tenant_id, due_date) WHERE (status = 'pending'::text)
+index | lead_followups | lead_followups_tenant_status_due_idx | CREATE INDEX lead_followups_tenant_status_due_idx ON public.lead_followups USING btree (tenant_id, status, due_date)
+index | lead_quotes | lead_quotes_reminder_idx | CREATE INDEX lead_quotes_reminder_idx ON public.lead_quotes USING btree (tenant_id, sent_at) WHERE ((reminder_sent_at IS NULL) AND (booked_at IS NULL))
+index | lead_visits | lead_visits_upcoming_idx | CREATE INDEX lead_visits_upcoming_idx ON public.lead_visits USING btree (tenant_id, scheduled_at) WHERE (status = 'scheduled'::text)
+index | leads | leads_lost_reason_code_idx | CREATE INDEX leads_lost_reason_code_idx ON public.leads USING btree (tenant_id, lost_reason_code, lost_at)
+index | legacy_balance_imports | legacy_balance_imports_tenant_idx | CREATE INDEX legacy_balance_imports_tenant_idx ON public.legacy_balance_imports USING btree (tenant_id, created_at DESC)
+index | maintenance_plans | maintenance_plans_active_next_run_idx | CREATE INDEX maintenance_plans_active_next_run_idx ON public.maintenance_plans USING btree (is_active, next_run_date)
+index | marketing_channels | marketing_channels_tenant_status_idx | CREATE INDEX marketing_channels_tenant_status_idx ON public.marketing_channels USING btree (tenant_id, status)
+index | owner_statements | owner_statements_fee_invoice_key | CREATE UNIQUE INDEX owner_statements_fee_invoice_key ON public.owner_statements USING btree (fee_invoice_id) WHERE (fee_invoice_id IS NOT NULL)
+index | payment_plans | payment_plans_customer_idx | CREATE INDEX payment_plans_customer_idx ON public.payment_plans USING btree (customer_id)
+index | payment_plans | payment_plans_invoice_ids_idx | CREATE INDEX payment_plans_invoice_ids_idx ON public.payment_plans USING gin (invoice_ids)
+index | payment_plans | payment_plans_tenant_status_idx | CREATE INDEX payment_plans_tenant_status_idx ON public.payment_plans USING btree (tenant_id, status)
+index | payments | payments_one_live_gateway_charge | CREATE UNIQUE INDEX payments_one_live_gateway_charge ON public.payments USING btree (invoice_id) WHERE ((invoice_id IS NOT NULL) AND (gateway = ANY (ARRAY['stripe'::payment_gateway_provider, 'gocardless'::payment_gateway_provider])) AND (status = ANY (ARRAY['pending'::payment_status, 'processing'::payment_status, 'succeeded'::payment_status])))
+index | payments | payments_stripe_account_idx | CREATE INDEX payments_stripe_account_idx ON public.payments USING btree (stripe_account_id) WHERE (stripe_account_id IS NOT NULL)
+index | payments | payments_tenant_id_returned_at_idx | CREATE INDEX payments_tenant_id_returned_at_idx ON public.payments USING btree (tenant_id, returned_at) WHERE (returned_at IS NOT NULL)
+index | platform_alert_settings | platform_alert_settings_singleton | CREATE UNIQUE INDEX platform_alert_settings_singleton ON public.platform_alert_settings USING btree ((true))
+index | platform_announcements | platform_announcements_status_idx | CREATE INDEX platform_announcements_status_idx ON public.platform_announcements USING btree (status, scheduled_for)
+index | platform_blog_posts | platform_blog_posts_publish_at_idx | CREATE INDEX platform_blog_posts_publish_at_idx ON public.platform_blog_posts USING btree (publish_at) WHERE ((publish_at IS NOT NULL) AND (is_published = false))
+index | platform_blog_slug_redirects | platform_blog_slug_redirects_target_idx | CREATE INDEX platform_blog_slug_redirects_target_idx ON public.platform_blog_slug_redirects USING btree (target_id)
+index | platform_coupon_redemptions | platform_coupon_redemptions_coupon_idx | CREATE INDEX platform_coupon_redemptions_coupon_idx ON public.platform_coupon_redemptions USING btree (coupon_id, created_at)
+index | platform_coupon_redemptions | platform_coupon_redemptions_tenant_idx | CREATE INDEX platform_coupon_redemptions_tenant_idx ON public.platform_coupon_redemptions USING btree (tenant_id, coupon_id)
+index | platform_dunning_events | platform_dunning_events_tenant_idx | CREATE INDEX platform_dunning_events_tenant_idx ON public.platform_dunning_events USING btree (tenant_id)
+index | platform_dunning_events | platform_dunning_events_unique | CREATE UNIQUE INDEX platform_dunning_events_unique ON public.platform_dunning_events USING btree (tenant_id, step, period_end)
+index | platform_dunning_settings | platform_dunning_settings_singleton | CREATE UNIQUE INDEX platform_dunning_settings_singleton ON public.platform_dunning_settings USING btree ((true))
+index | platform_email_logs | platform_email_logs_created_at_idx | CREATE INDEX platform_email_logs_created_at_idx ON public.platform_email_logs USING btree (created_at DESC, id DESC)
+index | platform_email_logs | platform_email_logs_customer_id_idx | CREATE INDEX platform_email_logs_customer_id_idx ON public.platform_email_logs USING btree (customer_id) WHERE (customer_id IS NOT NULL)
+index | platform_email_logs | platform_email_logs_job_key_key | CREATE UNIQUE INDEX platform_email_logs_job_key_key ON public.platform_email_logs USING btree (job_key) WHERE (job_key IS NOT NULL)
+index | platform_email_logs | platform_email_logs_lead_id_idx | CREATE INDEX platform_email_logs_lead_id_idx ON public.platform_email_logs USING btree (lead_id) WHERE (lead_id IS NOT NULL)
+index | platform_email_logs | platform_email_logs_tenant_id_idx | CREATE INDEX platform_email_logs_tenant_id_idx ON public.platform_email_logs USING btree (tenant_id, created_at DESC)
+index | platform_email_settings | platform_email_settings_singleton | CREATE UNIQUE INDEX platform_email_settings_singleton ON public.platform_email_settings USING btree ((true))
+index | platform_help_misses | platform_help_misses_last_seen_idx | CREATE INDEX platform_help_misses_last_seen_idx ON public.platform_help_misses USING btree (last_seen_at)
+index | platform_invoice_lines | platform_invoice_lines_invoice_idx | CREATE INDEX platform_invoice_lines_invoice_idx ON public.platform_invoice_lines USING btree (platform_invoice_id)
+index | platform_invoices | platform_invoices_credit_pending_idx | CREATE INDEX platform_invoices_credit_pending_idx ON public.platform_invoices USING btree (credit_failed_at) WHERE (credit_pending_amount > (0)::numeric)
+index | platform_invoices | platform_invoices_payment_id_key | CREATE UNIQUE INDEX platform_invoices_payment_id_key ON public.platform_invoices USING btree (payment_id) WHERE (payment_id IS NOT NULL)
+index | platform_invoices | platform_invoices_series_number_key | CREATE UNIQUE INDEX platform_invoices_series_number_key ON public.platform_invoices USING btree (series, number) WHERE (series <> 'own'::text)
+index | platform_invoices | platform_invoices_tenant_idx | CREATE INDEX platform_invoices_tenant_idx ON public.platform_invoices USING btree (tenant_id, issued_at DESC)
+index | platform_lead_followups | platform_lead_followups_completed_idx | CREATE INDEX platform_lead_followups_completed_idx ON public.platform_lead_followups USING btree (completed_at) WHERE (status = 'done'::text)
+index | platform_lead_sequence_enrollments | platform_lead_sequence_enrollments_active | CREATE UNIQUE INDEX platform_lead_sequence_enrollments_active ON public.platform_lead_sequence_enrollments USING btree (lead_id) WHERE (status = 'active'::text)
+index | platform_lead_sequences | platform_lead_sequences_one_default | CREATE UNIQUE INDEX platform_lead_sequences_one_default ON public.platform_lead_sequences USING btree (is_default) WHERE is_default
+index | platform_leads | platform_leads_email_idx | CREATE INDEX platform_leads_email_idx ON public.platform_leads USING btree (lower(email)) WHERE (discarded_at IS NULL)
+index | platform_leads | platform_leads_response_due_idx | CREATE INDEX platform_leads_response_due_idx ON public.platform_leads USING btree (response_due_at) WHERE ((response_due_at IS NOT NULL) AND (reassigned_at IS NULL))
+index | platform_leads | platform_leads_sales_batch_idx | CREATE INDEX platform_leads_sales_batch_idx ON public.platform_leads USING btree (sales_batch) WHERE (sales_batch IS NOT NULL)
+index | platform_leads | platform_leads_sales_new_idx | CREATE INDEX platform_leads_sales_new_idx ON public.platform_leads USING btree (sales_rep_id) WHERE ((sales_rep_id IS NOT NULL) AND (sales_seen_at IS NULL))
+index | platform_leads | platform_leads_sales_recover_idx | CREATE INDEX platform_leads_sales_recover_idx ON public.platform_leads USING btree (sales_recover_on) WHERE ((sales_archived_at IS NOT NULL) AND (sales_recover_on IS NOT NULL))
+index | platform_leads | platform_leads_sales_rep_idx | CREATE INDEX platform_leads_sales_rep_idx ON public.platform_leads USING btree (sales_rep_id) WHERE (sales_rep_id IS NOT NULL)
+index | platform_leads | platform_leads_status_idx | CREATE INDEX platform_leads_status_idx ON public.platform_leads USING btree (status, created_at DESC) WHERE (discarded_at IS NULL)
+index | platform_payment_promises | platform_payment_promises_one_active | CREATE UNIQUE INDEX platform_payment_promises_one_active ON public.platform_payment_promises USING btree (tenant_id) WHERE (ended_at IS NULL)
+index | platform_price_change_targets | platform_price_change_targets_change_tenant_key | CREATE UNIQUE INDEX platform_price_change_targets_change_tenant_key ON public.platform_price_change_targets USING btree (price_change_id, tenant_id, tenant_addon_id) NULLS NOT DISTINCT
+index | platform_price_changes | platform_price_changes_one_scheduled | CREATE UNIQUE INDEX platform_price_changes_one_scheduled ON public.platform_price_changes USING btree (kind, item_id) WHERE (status = 'scheduled'::text)
+index | platform_redsys_orders | platform_redsys_orders_created_idx | CREATE INDEX platform_redsys_orders_created_idx ON public.platform_redsys_orders USING btree (created_at DESC, "order")
+index | platform_redsys_orders | platform_redsys_orders_tenant_addon_idx | CREATE INDEX platform_redsys_orders_tenant_addon_idx ON public.platform_redsys_orders USING btree (tenant_addon_id) WHERE (tenant_addon_id IS NOT NULL)
+index | platform_renewal_notice_settings | platform_renewal_notice_settings_singleton | CREATE UNIQUE INDEX platform_renewal_notice_settings_singleton ON public.platform_renewal_notice_settings USING btree ((true))
+index | platform_sepa_mandates | platform_sepa_mandates_evidence_purge_idx | CREATE INDEX platform_sepa_mandates_evidence_purge_idx ON public.platform_sepa_mandates USING btree (evidence_purge_after) WHERE ((evidence_purge_after IS NOT NULL) AND (evidence_purged_at IS NULL))
+index | platform_sepa_mandates | platform_sepa_mandates_one_active | CREATE UNIQUE INDEX platform_sepa_mandates_one_active ON public.platform_sepa_mandates USING btree (tenant_id) WHERE (status = 'active'::text)
+index | platform_sepa_remittance_items | platform_sepa_remittance_items_live_period | CREATE UNIQUE INDEX platform_sepa_remittance_items_live_period ON public.platform_sepa_remittance_items USING btree (tenant_id, period_covered) WHERE (item_status = 'pending'::text)
+index | platform_service_incidents | platform_service_incidents_one_open | CREATE UNIQUE INDEX platform_service_incidents_one_open ON public.platform_service_incidents USING btree ((true)) WHERE (resolved_at IS NULL)
+index | platform_service_status | platform_service_status_single_row | CREATE UNIQUE INDEX platform_service_status_single_row ON public.platform_service_status USING btree ((true))
+index | platform_success_stories | platform_success_stories_one_featured | CREATE UNIQUE INDEX platform_success_stories_one_featured ON public.platform_success_stories USING btree ((true)) WHERE featured_on_home
+index | platform_whatsapp_ai_settings | platform_whatsapp_ai_settings_singleton | CREATE UNIQUE INDEX platform_whatsapp_ai_settings_singleton ON public.platform_whatsapp_ai_settings USING btree ((true))
+index | recurring_expenses | recurring_expenses_marketing_channel_id_idx | CREATE INDEX recurring_expenses_marketing_channel_id_idx ON public.recurring_expenses USING btree (marketing_channel_id)
+index | recurring_expenses | recurring_expenses_tenant_idx | CREATE INDEX recurring_expenses_tenant_idx ON public.recurring_expenses USING btree (tenant_id, active)
+index | redsys_orders | redsys_orders_one_pending_per_invoice | CREATE UNIQUE INDEX redsys_orders_one_pending_per_invoice ON public.redsys_orders USING btree (invoice_id) WHERE (status = 'pending'::text)
+index | rent_increase_items | rent_increase_items_contract_idx | CREATE INDEX rent_increase_items_contract_idx ON public.rent_increase_items USING btree (contract_id)
+index | rent_increase_items | rent_increase_items_increase_contract_key | CREATE UNIQUE INDEX rent_increase_items_increase_contract_key ON public.rent_increase_items USING btree (rent_increase_id, contract_id)
+index | rent_increase_items | rent_increase_items_pending_idx | CREATE INDEX rent_increase_items_pending_idx ON public.rent_increase_items USING btree (tenant_id, effective_date) WHERE (status = 'pending'::text)
+index | report_schedules | report_schedules_due_idx | CREATE INDEX report_schedules_due_idx ON public.report_schedules USING btree (next_run_at) WHERE is_active
+index | report_schedules | report_schedules_tenant_idx | CREATE INDEX report_schedules_tenant_idx ON public.report_schedules USING btree (tenant_id)
+index | reservations | reservations_no_overlap_exclude | CREATE INDEX reservations_no_overlap_exclude ON public.reservations USING gist (unit_id, time_range) WHERE (status = ANY (ARRAY['pending'::reservation_status, 'confirmed'::reservation_status]))
+index | reservations | reservations_time_range_idx | CREATE INDEX reservations_time_range_idx ON public.reservations USING gist (time_range)
+index | retention_offers | retention_offers_contract_idx | CREATE INDEX retention_offers_contract_idx ON public.retention_offers USING btree (tenant_id, contract_id)
+index | retention_offers | retention_offers_customer_idx | CREATE INDEX retention_offers_customer_idx ON public.retention_offers USING btree (tenant_id, customer_id)
+index | retention_offers | retention_offers_tenant_status_idx | CREATE INDEX retention_offers_tenant_status_idx ON public.retention_offers USING btree (tenant_id, status)
+index | sales_cadence_enrollments | sales_cadence_enrollments_active_key | CREATE UNIQUE INDEX sales_cadence_enrollments_active_key ON public.sales_cadence_enrollments USING btree (lead_id) WHERE (status = 'active'::text)
+index | sales_commission_items | sales_commission_items_addon_sale_key | CREATE UNIQUE INDEX sales_commission_items_addon_sale_key ON public.sales_commission_items USING btree (claim_id) WHERE (kind = 'addon_sale'::text)
+index | sales_commission_items | sales_commission_items_bonus_key | CREATE UNIQUE INDEX sales_commission_items_bonus_key ON public.sales_commission_items USING btree (rep_id, month) WHERE (kind = 'bonus'::text)
+index | sales_commission_items | sales_commission_items_recovery_key | CREATE UNIQUE INDEX sales_commission_items_recovery_key ON public.sales_commission_items USING btree (recovery_id) WHERE (kind = 'recovery'::text)
+index | sales_commission_items | sales_commission_items_sale_key | CREATE UNIQUE INDEX sales_commission_items_sale_key ON public.sales_commission_items USING btree (tenant_id) WHERE (kind = 'sale'::text)
+index | sales_commission_items | sales_commission_items_tier_key | CREATE UNIQUE INDEX sales_commission_items_tier_key ON public.sales_commission_items USING btree (rep_id, month) WHERE (kind = 'tier'::text)
+index | sales_recoveries | sales_recoveries_tenant_idx | CREATE INDEX sales_recoveries_tenant_idx ON public.sales_recoveries USING btree (tenant_id) WHERE (tenant_id IS NOT NULL)
+index | seo_ai_prompts | seo_ai_prompts_key | CREATE UNIQUE INDEX seo_ai_prompts_key ON public.seo_ai_prompts USING btree (COALESCE(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid), subject_type, subject, country, provider, sample_date, prompt_key, model)
+index | seo_ai_sources | seo_ai_sources_key | CREATE UNIQUE INDEX seo_ai_sources_key ON public.seo_ai_sources USING btree (COALESCE(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid), subject_type, subject, country, provider, sample_date, source_type, source)
+index | seo_ai_visibility | seo_ai_visibility_key | CREATE UNIQUE INDEX seo_ai_visibility_key ON public.seo_ai_visibility USING btree (COALESCE(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid), subject_type, domain, country, provider, sample_date)
+index | seo_alerts | seo_alerts_live_key | CREATE UNIQUE INDEX seo_alerts_live_key ON public.seo_alerts USING btree (project_id, dedup_key) WHERE (status <> 'resolved'::text)
+index | seo_api_cache | seo_api_cache_key | CREATE UNIQUE INDEX seo_api_cache_key ON public.seo_api_cache USING btree (COALESCE(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid), query_hash)
+index | seo_backlink_targets | seo_backlink_targets_key | CREATE UNIQUE INDEX seo_backlink_targets_key ON public.seo_backlink_targets USING btree (COALESCE(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid), domain, provider, sample_date, md5(url))
+index | seo_changes | seo_changes_source_ref_key | CREATE UNIQUE INDEX seo_changes_source_ref_key ON public.seo_changes USING btree (project_id, source_ref) WHERE (source_ref IS NOT NULL)
+index | seo_crawl_pages | seo_crawl_pages_link_keys_idx | CREATE INDEX seo_crawl_pages_link_keys_idx ON public.seo_crawl_pages USING gin (link_keys)
+index | seo_crawls | seo_crawls_live_key | CREATE UNIQUE INDEX seo_crawls_live_key ON public.seo_crawls USING btree (project_id) WHERE (status = ANY (ARRAY['queued'::text, 'running'::text]))
+index | seo_domain_keywords | seo_domain_keywords_key | CREATE UNIQUE INDEX seo_domain_keywords_key ON public.seo_domain_keywords USING btree (COALESCE(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid), domain, country, provider, sample_date, md5(keyword))
+index | seo_domain_metrics | seo_domain_metrics_key | CREATE UNIQUE INDEX seo_domain_metrics_key ON public.seo_domain_metrics USING btree (COALESCE(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid), domain, country, provider, metric, granularity, metric_date)
+index | seo_domain_opportunities | seo_domain_opportunities_key | CREATE UNIQUE INDEX seo_domain_opportunities_key ON public.seo_domain_opportunities USING btree (COALESCE(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid), domain, country, provider, kind, sample_date, md5(keyword))
+index | seo_gsc_metrics | seo_gsc_metrics_import_idx | CREATE INDEX seo_gsc_metrics_import_idx ON public.seo_gsc_metrics USING btree (import_id) WHERE (import_id IS NOT NULL)
+index | seo_gsc_metrics | seo_gsc_metrics_key | CREATE UNIQUE INDEX seo_gsc_metrics_key ON public.seo_gsc_metrics USING btree (domain_id, grain, date, md5(((((((((query || chr(31)) || page) || chr(31)) || country) || chr(31)) || device) || chr(31)) || search_type)))
+index | seo_pagespeed_runs | seo_pagespeed_runs_pending_key | CREATE UNIQUE INDEX seo_pagespeed_runs_pending_key ON public.seo_pagespeed_runs USING btree (project_id, url_key, strategy) WHERE (status = ANY (ARRAY['queued'::text, 'running'::text]))
+index | seo_pagespeed_runs | seo_pagespeed_runs_queue_idx | CREATE INDEX seo_pagespeed_runs_queue_idx ON public.seo_pagespeed_runs USING btree (status, created_at) WHERE (status = ANY (ARRAY['queued'::text, 'running'::text]))
+index | seo_project_domains | seo_project_domains_property_idx | CREATE INDEX seo_project_domains_property_idx ON public.seo_project_domains USING btree (lower(gsc_property))
+index | seo_projects | seo_projects_tenant_key | CREATE UNIQUE INDEX seo_projects_tenant_key ON public.seo_projects USING btree (tenant_id) WHERE (tenant_id IS NOT NULL)
+index | seo_provider_connections | seo_provider_connections_owner_key | CREATE UNIQUE INDEX seo_provider_connections_owner_key ON public.seo_provider_connections USING btree (COALESCE(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid), provider)
+index | seo_reports | seo_reports_cron_key | CREATE UNIQUE INDEX seo_reports_cron_key ON public.seo_reports USING btree (project_id, kind, period_key) WHERE (trigger = 'cron'::text)
+index | seo_serp_results | seo_serp_results_key | CREATE UNIQUE INDEX seo_serp_results_key ON public.seo_serp_results USING btree (COALESCE(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid), keyword_id, country, provider, sample_date, "position")
+index | seo_sync_runs | seo_sync_runs_active_key | CREATE UNIQUE INDEX seo_sync_runs_active_key ON public.seo_sync_runs USING btree (domain_id, kind) WHERE (status = ANY (ARRAY['queued'::text, 'running'::text]))
+index | seo_sync_runs | seo_sync_runs_data_type_idx | CREATE INDEX seo_sync_runs_data_type_idx ON public.seo_sync_runs USING btree (project_id, data_type, finished_at DESC) WHERE (data_type IS NOT NULL)
+index | seo_sync_runs | seo_sync_runs_sistrix_active_key | CREATE UNIQUE INDEX seo_sync_runs_sistrix_active_key ON public.seo_sync_runs USING btree (project_id, data_type) WHERE ((data_type IS NOT NULL) AND (status = ANY (ARRAY['queued'::text, 'running'::text, 'waiting'::text])))
+index | seo_sync_settings | seo_sync_settings_owner_key | CREATE UNIQUE INDEX seo_sync_settings_owner_key ON public.seo_sync_settings USING btree (COALESCE(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid))
+index | seo_tracked_keywords | seo_tracked_keywords_key | CREATE UNIQUE INDEX seo_tracked_keywords_key ON public.seo_tracked_keywords USING btree (tenant_id, lower(keyword))
+index | seo_url_inspections | seo_url_inspections_pending_key | CREATE UNIQUE INDEX seo_url_inspections_pending_key ON public.seo_url_inspections USING btree (project_id, url_key) WHERE (status = ANY (ARRAY['queued'::text, 'running'::text]))
+index | seo_url_inspections | seo_url_inspections_queue_idx | CREATE INDEX seo_url_inspections_queue_idx ON public.seo_url_inspections USING btree (status, scheduled_for) WHERE (status = ANY (ARRAY['queued'::text, 'running'::text]))
+index | sepa_mandates | sepa_mandates_active_per_customer_key | CREATE UNIQUE INDEX sepa_mandates_active_per_customer_key ON public.sepa_mandates USING btree (customer_id) WHERE (status = 'active'::text)
+index | sepa_remittance_items | sepa_remittance_items_live_invoice | CREATE UNIQUE INDEX sepa_remittance_items_live_invoice ON public.sepa_remittance_items USING btree (invoice_id) WHERE (status = ANY (ARRAY['pending'::text, 'collected'::text]))
+index | sepa_remittance_items | sepa_remittance_items_payment_id_idx | CREATE INDEX sepa_remittance_items_payment_id_idx ON public.sepa_remittance_items USING btree (payment_id)
+index | super_admin_notifications | super_admin_notifications_created_idx | CREATE INDEX super_admin_notifications_created_idx ON public.super_admin_notifications USING btree (created_at DESC)
+index | super_admin_notifications | super_admin_notifications_pending_push_idx | CREATE INDEX super_admin_notifications_pending_push_idx ON public.super_admin_notifications USING btree (created_at) WHERE (pushed_at IS NULL)
+index | super_admins | super_admins_one_owner | CREATE UNIQUE INDEX super_admins_one_owner ON public.super_admins USING btree (is_owner) WHERE is_owner
+index | support_tickets | support_tickets_incident_idx | CREATE INDEX support_tickets_incident_idx ON public.support_tickets USING btree (incident_id) WHERE (incident_id IS NOT NULL)
+index | telegram_chats | telegram_chats_one_group | CREATE UNIQUE INDEX telegram_chats_one_group ON public.telegram_chats USING btree (tenant_id) WHERE (user_id IS NULL)
+index | tenant_aeat_credentials | tenant_aeat_credentials_owner_idx | CREATE INDEX tenant_aeat_credentials_owner_idx ON public.tenant_aeat_credentials USING btree (tenant_id, owner_id) WHERE (revoked_at IS NULL)
+index | tenant_feature_overrides | tenant_feature_overrides_tenant_feature_key | CREATE UNIQUE INDEX tenant_feature_overrides_tenant_feature_key ON public.tenant_feature_overrides USING btree (tenant_id, feature)
+index | tenant_followups | tenant_followups_completed_idx | CREATE INDEX tenant_followups_completed_idx ON public.tenant_followups USING btree (completed_at) WHERE (status = 'done'::text)
+index | tenant_interactions | tenant_interactions_tenant_occurred_idx | CREATE INDEX tenant_interactions_tenant_occurred_idx ON public.tenant_interactions USING btree (tenant_id, occurred_at)
+index | tenant_subscription_addons | tenant_subscription_addons_cancel_at_idx | CREATE INDEX tenant_subscription_addons_cancel_at_idx ON public.tenant_subscription_addons USING btree (cancel_at) WHERE (cancel_at IS NOT NULL)
+index | tenant_subscription_addons | tenant_subscription_addons_tenant_idx | CREATE INDEX tenant_subscription_addons_tenant_idx ON public.tenant_subscription_addons USING btree (tenant_id)
+index | tenant_subscription_addons | tenant_subscription_addons_unique | CREATE UNIQUE INDEX tenant_subscription_addons_unique ON public.tenant_subscription_addons USING btree (tenant_id, addon_id)
+index | tenant_subscription_payments | tenant_subscription_payments_external_uniq | CREATE UNIQUE INDEX tenant_subscription_payments_external_uniq ON public.tenant_subscription_payments USING btree (provider, external_id) WHERE (external_id IS NOT NULL)
+index | tenant_subscription_payments | tenant_subscription_payments_invoicing_failed_at_idx | CREATE INDEX tenant_subscription_payments_invoicing_failed_at_idx ON public.tenant_subscription_payments USING btree (invoicing_failed_at) WHERE (invoicing_failed_at IS NOT NULL)
+index | tenant_subscription_payments | tenant_subscription_payments_tenant_id_idx | CREATE INDEX tenant_subscription_payments_tenant_id_idx ON public.tenant_subscription_payments USING btree (tenant_id, paid_at)
+index | tenant_subscriptions | tenant_subscriptions_scheduled_plan_at_idx | CREATE INDEX tenant_subscriptions_scheduled_plan_at_idx ON public.tenant_subscriptions USING btree (scheduled_plan_at) WHERE (scheduled_plan_id IS NOT NULL)
+index | tenant_whatsapp_settings | tenant_whatsapp_settings_verify_token_key | CREATE UNIQUE INDEX tenant_whatsapp_settings_verify_token_key ON public.tenant_whatsapp_settings USING btree (webhook_verify_token_hash) WHERE (webhook_verify_token_hash IS NOT NULL)
+index | tenants | tenants_anonymize_scheduled_idx | CREATE INDEX tenants_anonymize_scheduled_idx ON public.tenants USING btree (anonymize_scheduled_at) WHERE (anonymize_scheduled_at IS NOT NULL)
+index | tenants | tenants_cancel_scheduled_idx | CREATE INDEX tenants_cancel_scheduled_idx ON public.tenants USING btree (cancel_scheduled_at) WHERE (cancel_scheduled_at IS NOT NULL)
+index | tenants | tenants_sales_rep_idx | CREATE INDEX tenants_sales_rep_idx ON public.tenants USING btree (sales_rep_id) WHERE (sales_rep_id IS NOT NULL)
+index | unit_cessions | unit_cessions_customer_idx | CREATE INDEX unit_cessions_customer_idx ON public.unit_cessions USING btree (tenant_id, customer_id)
+index | unit_cessions | unit_cessions_live_ends_idx | CREATE INDEX unit_cessions_live_ends_idx ON public.unit_cessions USING btree (ends_on) WHERE (ended_at IS NULL)
+index | unit_cessions | unit_cessions_live_open_ended_idx | CREATE INDEX unit_cessions_live_open_ended_idx ON public.unit_cessions USING btree (starts_on) WHERE ((ended_at IS NULL) AND (ends_on IS NULL))
+index | unit_cessions | unit_cessions_live_unit_key | CREATE UNIQUE INDEX unit_cessions_live_unit_key ON public.unit_cessions USING btree (unit_id) WHERE (ended_at IS NULL)
+index | unit_cessions | unit_cessions_tenant_idx | CREATE INDEX unit_cessions_tenant_idx ON public.unit_cessions USING btree (tenant_id)
+index | unit_cessions | unit_cessions_unit_idx | CREATE INDEX unit_cessions_unit_idx ON public.unit_cessions USING btree (unit_id, created_at DESC)
+index | unit_requests | unit_requests_tenant_customer_idx | CREATE INDEX unit_requests_tenant_customer_idx ON public.unit_requests USING btree (tenant_id, customer_id)
+index | unit_requests | unit_requests_tenant_status_idx | CREATE INDEX unit_requests_tenant_status_idx ON public.unit_requests USING btree (tenant_id, status)
+index | unit_tenancies | unit_tenancies_one_open | CREATE UNIQUE INDEX unit_tenancies_one_open ON public.unit_tenancies USING btree (contract_id) WHERE (ended_on IS NULL)
+index | users | users_tenant_role_id_idx | CREATE INDEX users_tenant_role_id_idx ON public.users USING btree (tenant_role_id)
+index | verifactu_records | verifactu_records_chain_unique | CREATE UNIQUE INDEX verifactu_records_chain_unique ON public.verifactu_records USING btree (tenant_id, COALESCE(owner_id, '00000000-0000-0000-0000-000000000000'::uuid), chain_seq)
+index | verifactu_records | verifactu_records_pending_idx | CREATE INDEX verifactu_records_pending_idx ON public.verifactu_records USING btree (tenant_id, owner_id, chain_seq) WHERE (status = ANY (ARRAY['pending'::aeat_status, 'error'::aeat_status]))
+index | waitlist_entries | waitlist_entries_queue_idx | CREATE INDEX waitlist_entries_queue_idx ON public.waitlist_entries USING btree (tenant_id, facility_id, unit_type_id, status, created_at)
+index | waitlist_entries | waitlist_entries_tenant_status_idx | CREATE INDEX waitlist_entries_tenant_status_idx ON public.waitlist_entries USING btree (tenant_id, status)
+index | webhook_deliveries | webhook_deliveries_success_idx | CREATE INDEX webhook_deliveries_success_idx ON public.webhook_deliveries USING btree (webhook_id, created_at) WHERE (status = 'success'::text)
+index | whatsapp_conversations | whatsapp_conversations_booking_idx | CREATE INDEX whatsapp_conversations_booking_idx ON public.whatsapp_conversations USING btree (contract_id) WHERE ((contract_id IS NOT NULL) AND (booking_reminder_sent_at IS NULL))
+index | whatsapp_messages | whatsapp_messages_assistant_idx | CREATE INDEX whatsapp_messages_assistant_idx ON public.whatsapp_messages USING btree (tenant_id, created_at) WHERE ((sender = 'assistant'::text) AND (ai_key_source = 'platform'::text))
+index | whatsapp_messages | whatsapp_messages_assistant_own_idx | CREATE INDEX whatsapp_messages_assistant_own_idx ON public.whatsapp_messages USING btree (tenant_id, created_at) WHERE ((sender = 'assistant'::text) AND (ai_key_source = 'own'::text))
+index | winback_sends | winback_sends_tenant_customer_step_key | CREATE UNIQUE INDEX winback_sends_tenant_customer_step_key ON public.winback_sends USING btree (tenant_id, customer_id, step)
+policy | access_controller_unknown_refs | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | access_controllers | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | access_credential_sync | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | access_credentials | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | access_devices | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | access_keypad_numbers | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | access_logs | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | access_orders | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | ad_conversion_uploads | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | ad_metrics_daily | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | ai_conversations | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | ai_messages | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | ai_pending_actions | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | ai_scheduled_questions | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | api_keys | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | audit_logs | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | automation_rules | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | automation_runs | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | bank_match_rules | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | bank_statement_transactions | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | bank_statements | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | blog_posts | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | business_reminder_completions | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | business_reminder_notices | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | business_reminders | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | camera_devices | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | camera_events | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | campaign_automation_sends | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | campaign_automations | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | campaign_clicks | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | campaign_links | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | campaign_segments | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | campaign_templates | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | campaigns | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | cash_closures | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | cash_movements | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | communications | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | competitor_facilities | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | competitor_promotions | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | competitor_unit_observations | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | competitor_units | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | consents | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | contract_annexes | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | contract_events | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | contract_inspection_photos | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | contract_insurance_periods | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | contract_signatures | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | contracts | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | coupon_redemptions | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | coupons | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | customer_authorized_persons | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | customer_canned_responses | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | customer_contacts | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | customer_conversations | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | customer_document_requests | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | customer_documents | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | customer_followups | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | customer_interactions | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | customer_interest_events | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | customer_message_reads | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | customer_messages | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | customer_offers | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | customer_saved_views | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | customers | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | data_subject_requests | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | delinquency_case_events | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | delinquency_case_files | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | delinquency_cases | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | delinquency_pickup_requests | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | dunning_actions | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | email_verification_tokens | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | expense_budgets | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | expense_categories | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | expense_suppliers | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | expenses | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | facilities | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | facility_documents | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | facility_floors | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (EXISTS ( SELECT 1 FROM facilities WHERE ((facilities.id = facility_floors.facility_id) AND (facilities.tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)))) CHECK (EXISTS ( SELECT 1 FROM facilities WHERE ((facilities.id = facility_floors.facility_id) AND (facilities.tenant_id = (current_setting('app.current_tenant'::text, true))::uuid))))
+policy | facility_slug_redirects | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | faq_entries | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | feature_interest_events | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | fiscal_period_closures | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | ga4_page_rows | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | ga4_source_rows | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | gateways | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | gocardless_settings | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | google_ads_settings | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | holded_settings | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | import_column_mappings | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | incident_comments | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | incidents | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | insurance_plans | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | invitations | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | invoice_items | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | invoice_refunds | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | invoice_saved_views | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | invoice_series | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | invoices | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | lead_activities | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | lead_followups | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | lead_quotes | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | lead_visits | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | leads | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | legacy_balance_imports | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | legacy_invoice_batches | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | legacy_invoices | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | legal_doc_acceptances | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | legal_doc_versions | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | maintenance_plans | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | marketing_annotations | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | marketing_channels | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | message_templates | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | meta_ads_settings | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | notification_reads | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | notifications | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | opportunity_dismissals | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | owner_statements | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | owners | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | password_reset_tokens | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | payment_methods | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | payment_plans | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | payments | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | platform_banner_dismissals | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | platform_banner_views | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | pricing_rules | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | product_sale_items | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | product_sales | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | product_stock | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | product_stock_movements | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | product_update_events | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | product_update_highlight_views | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | product_update_reactions | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | products | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | promo_landing_visits | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | promo_landings | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | promotions | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | push_subscriptions | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | recovery_codes | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | recurring_expenses | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | redsys_orders | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | redsys_settings | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | referrals | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | rent_increase_items | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | rent_increases | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | report_runs | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | report_schedules | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | reservations | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | retention_offers | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | reviews | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | search_console_days | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | search_console_devices | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | search_console_rows | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_ai_actions | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_ai_conversations | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_ai_messages | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_ai_prompts | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_ai_sources | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_ai_visibility | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_alerts | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_annotation_dismissals | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_api_cache | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_api_requests | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_backlink_targets | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_cannibalizations | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_changes | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_competitors | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_content_briefs | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_conversions_daily | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_crawl_issues | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_crawl_pages | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_crawls | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_deploy_checks | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_domain_keywords | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_domain_metrics | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_domain_opportunities | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_ga4_landing_daily | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_gsc_import_rows | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_gsc_imports | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_gsc_metrics | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_index_findings | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_keyword_groups | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_keyword_metrics | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_master_import_items | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_master_imports | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_opportunities | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_pagespeed_runs | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_project_domains | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_project_keywords | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_projects | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_provider_connections | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_reports | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_serp_results | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_sistrix_imports | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_sync_runs | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_sync_settings | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_tasks | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_tracked_keywords | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | seo_url_inspections | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | sepa_mandates | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | sepa_remittance_items | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | sepa_remittances | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | sepa_settings | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | sessions | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | social_daily_metrics | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | social_posts | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | support_ticket_messages | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (EXISTS ( SELECT 1 FROM support_tickets st WHERE ((st.id = support_ticket_messages.ticket_id) AND (st.tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)))) CHECK (EXISTS ( SELECT 1 FROM support_tickets st WHERE ((st.id = support_ticket_messages.ticket_id) AND (st.tenant_id = (current_setting('app.current_tenant'::text, true))::uuid))))
+policy | support_ticket_reads | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | support_ticket_watchers | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | support_tickets | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | task_comments | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | tasks | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | telegram_chats | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | tenant_addon_trials | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | tenant_aeat_credentials | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | tenant_data_exports | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | tenant_email_domains | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | tenant_feature_overrides | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | tenant_ga4 | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | tenant_interactions | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | tenant_platform_message_reads | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | tenant_platform_messages | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | tenant_roles | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | tenant_search_console | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | tenant_social_accounts | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | tenant_stripe_accounts | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | tenant_subscription_addons | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | tenant_subscription_payments | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | tenant_subscriptions | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | tenant_whatsapp_settings | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | tenants | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | today_snoozes | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | unit_cessions | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | unit_change_requests | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | unit_price_history | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | unit_requests | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | unit_saved_views | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | unit_status_history | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | unit_tenancies | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | unit_types | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | units | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | user_facilities | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | user_passkeys | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | users | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | verifactu_emitters | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | verifactu_records | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | verifactu_submissions | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | waitlist_entries | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | web_area_pages | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | web_chat_conversations | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | web_chat_messages | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | web_events | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | web_page_daily | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | web_slug_redirects | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | web_visits | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | webhook_deliveries | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | webhooks | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | whatsapp_conversations | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | whatsapp_messages | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | winback_sends | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+rls | access_controller_unknown_refs |  | enabled
+rls | access_controllers |  | enabled
+rls | access_credential_sync |  | enabled
+rls | access_credentials |  | enabled
+rls | access_devices |  | enabled
+rls | access_keypad_numbers |  | enabled
+rls | access_logs |  | enabled
+rls | access_orders |  | enabled
+rls | ad_conversion_uploads |  | enabled
+rls | ad_metrics_daily |  | enabled
+rls | ai_conversations |  | enabled
+rls | ai_messages |  | enabled
+rls | ai_pending_actions |  | enabled
+rls | ai_scheduled_questions |  | enabled
+rls | api_keys |  | enabled
+rls | audit_logs |  | enabled
+rls | automation_rules |  | enabled
+rls | automation_runs |  | enabled
+rls | bank_match_rules |  | enabled
+rls | bank_statement_transactions |  | enabled
+rls | bank_statements |  | enabled
+rls | blog_posts |  | enabled
+rls | business_reminder_completions |  | enabled
+rls | business_reminder_notices |  | enabled
+rls | business_reminders |  | enabled
+rls | camera_devices |  | enabled
+rls | camera_events |  | enabled
+rls | campaign_automation_sends |  | enabled
+rls | campaign_automations |  | enabled
+rls | campaign_clicks |  | enabled
+rls | campaign_links |  | enabled
+rls | campaign_segments |  | enabled
+rls | campaign_templates |  | enabled
+rls | campaigns |  | enabled
+rls | cash_closures |  | enabled
+rls | cash_movements |  | enabled
+rls | communications |  | enabled
+rls | competitor_facilities |  | enabled
+rls | competitor_promotions |  | enabled
+rls | competitor_unit_observations |  | enabled
+rls | competitor_units |  | enabled
+rls | consents |  | enabled
+rls | contract_annexes |  | enabled
+rls | contract_events |  | enabled
+rls | contract_inspection_photos |  | enabled
+rls | contract_insurance_periods |  | enabled
+rls | contract_signatures |  | enabled
+rls | contracts |  | enabled
+rls | coupon_redemptions |  | enabled
+rls | coupons |  | enabled
+rls | customer_authorized_persons |  | enabled
+rls | customer_canned_responses |  | enabled
+rls | customer_contacts |  | enabled
+rls | customer_conversations |  | enabled
+rls | customer_document_requests |  | enabled
+rls | customer_documents |  | enabled
+rls | customer_followups |  | enabled
+rls | customer_interactions |  | enabled
+rls | customer_interest_events |  | enabled
+rls | customer_message_reads |  | enabled
+rls | customer_messages |  | enabled
+rls | customer_offers |  | enabled
+rls | customer_saved_views |  | enabled
+rls | customers |  | enabled
+rls | data_subject_requests |  | enabled
+rls | delinquency_case_events |  | enabled
+rls | delinquency_case_files |  | enabled
+rls | delinquency_cases |  | enabled
+rls | delinquency_pickup_requests |  | enabled
+rls | dunning_actions |  | enabled
+rls | email_verification_tokens |  | enabled
+rls | expense_budgets |  | enabled
+rls | expense_categories |  | enabled
+rls | expense_suppliers |  | enabled
+rls | expenses |  | enabled
+rls | facilities |  | enabled
+rls | facility_documents |  | enabled
+rls | facility_floors |  | enabled
+rls | facility_slug_redirects |  | enabled
+rls | faq_entries |  | enabled
+rls | feature_interest_events |  | enabled
+rls | fiscal_period_closures |  | enabled
+rls | ga4_page_rows |  | enabled
+rls | ga4_source_rows |  | enabled
+rls | gateways |  | enabled
+rls | gocardless_settings |  | enabled
+rls | google_ads_settings |  | enabled
+rls | holded_settings |  | enabled
+rls | import_column_mappings |  | enabled
+rls | incident_comments |  | enabled
+rls | incidents |  | enabled
+rls | insurance_plans |  | enabled
+rls | invitations |  | enabled
+rls | invoice_items |  | enabled
+rls | invoice_refunds |  | enabled
+rls | invoice_saved_views |  | enabled
+rls | invoice_series |  | enabled
+rls | invoices |  | enabled
+rls | lead_activities |  | enabled
+rls | lead_followups |  | enabled
+rls | lead_quotes |  | enabled
+rls | lead_visits |  | enabled
+rls | leads |  | enabled
+rls | legacy_balance_imports |  | enabled
+rls | legacy_invoice_batches |  | enabled
+rls | legacy_invoices |  | enabled
+rls | legal_doc_acceptances |  | enabled
+rls | legal_doc_versions |  | enabled
+rls | maintenance_plans |  | enabled
+rls | marketing_annotations |  | enabled
+rls | marketing_channels |  | enabled
+rls | message_templates |  | enabled
+rls | meta_ads_settings |  | enabled
+rls | notification_reads |  | enabled
+rls | notifications |  | enabled
+rls | opportunity_dismissals |  | enabled
+rls | owner_statements |  | enabled
+rls | owners |  | enabled
+rls | password_reset_tokens |  | enabled
+rls | payment_methods |  | enabled
+rls | payment_plans |  | enabled
+rls | payments |  | enabled
+rls | platform_banner_dismissals |  | enabled
+rls | platform_banner_views |  | enabled
+rls | pricing_rules |  | enabled
+rls | product_sale_items |  | enabled
+rls | product_sales |  | enabled
+rls | product_stock |  | enabled
+rls | product_stock_movements |  | enabled
+rls | product_update_events |  | enabled
+rls | product_update_highlight_views |  | enabled
+rls | product_update_reactions |  | enabled
+rls | products |  | enabled
+rls | promo_landing_visits |  | enabled
+rls | promo_landings |  | enabled
+rls | promotions |  | enabled
+rls | push_subscriptions |  | enabled
+rls | recovery_codes |  | enabled
+rls | recurring_expenses |  | enabled
+rls | redsys_orders |  | enabled
+rls | redsys_settings |  | enabled
+rls | referrals |  | enabled
+rls | rent_increase_items |  | enabled
+rls | rent_increases |  | enabled
+rls | report_runs |  | enabled
+rls | report_schedules |  | enabled
+rls | reservations |  | enabled
+rls | retention_offers |  | enabled
+rls | reviews |  | enabled
+rls | search_console_days |  | enabled
+rls | search_console_devices |  | enabled
+rls | search_console_rows |  | enabled
+rls | seo_ai_actions |  | enabled
+rls | seo_ai_conversations |  | enabled
+rls | seo_ai_messages |  | enabled
+rls | seo_ai_prompts |  | enabled
+rls | seo_ai_sources |  | enabled
+rls | seo_ai_visibility |  | enabled
+rls | seo_alerts |  | enabled
+rls | seo_annotation_dismissals |  | enabled
+rls | seo_api_cache |  | enabled
+rls | seo_api_requests |  | enabled
+rls | seo_backlink_targets |  | enabled
+rls | seo_cannibalizations |  | enabled
+rls | seo_changes |  | enabled
+rls | seo_competitors |  | enabled
+rls | seo_content_briefs |  | enabled
+rls | seo_conversions_daily |  | enabled
+rls | seo_crawl_issues |  | enabled
+rls | seo_crawl_pages |  | enabled
+rls | seo_crawls |  | enabled
+rls | seo_deploy_checks |  | enabled
+rls | seo_domain_keywords |  | enabled
+rls | seo_domain_metrics |  | enabled
+rls | seo_domain_opportunities |  | enabled
+rls | seo_ga4_landing_daily |  | enabled
+rls | seo_gsc_import_rows |  | enabled
+rls | seo_gsc_imports |  | enabled
+rls | seo_gsc_metrics |  | enabled
+rls | seo_index_findings |  | enabled
+rls | seo_keyword_groups |  | enabled
+rls | seo_keyword_metrics |  | enabled
+rls | seo_master_import_items |  | enabled
+rls | seo_master_imports |  | enabled
+rls | seo_opportunities |  | enabled
+rls | seo_pagespeed_runs |  | enabled
+rls | seo_project_domains |  | enabled
+rls | seo_project_keywords |  | enabled
+rls | seo_projects |  | enabled
+rls | seo_provider_connections |  | enabled
+rls | seo_reports |  | enabled
+rls | seo_serp_results |  | enabled
+rls | seo_sistrix_imports |  | enabled
+rls | seo_sync_runs |  | enabled
+rls | seo_sync_settings |  | enabled
+rls | seo_tasks |  | enabled
+rls | seo_tracked_keywords |  | enabled
+rls | seo_url_inspections |  | enabled
+rls | sepa_mandates |  | enabled
+rls | sepa_remittance_items |  | enabled
+rls | sepa_remittances |  | enabled
+rls | sepa_settings |  | enabled
+rls | sessions |  | enabled
+rls | social_daily_metrics |  | enabled
+rls | social_posts |  | enabled
+rls | support_ticket_messages |  | enabled
+rls | support_ticket_reads |  | enabled
+rls | support_ticket_watchers |  | enabled
+rls | support_tickets |  | enabled
+rls | task_comments |  | enabled
+rls | tasks |  | enabled
+rls | telegram_chats |  | enabled
+rls | tenant_addon_trials |  | enabled
+rls | tenant_aeat_credentials |  | enabled
+rls | tenant_data_exports |  | enabled
+rls | tenant_email_domains |  | enabled
+rls | tenant_feature_overrides |  | enabled
+rls | tenant_ga4 |  | enabled
+rls | tenant_interactions |  | enabled
+rls | tenant_platform_message_reads |  | enabled
+rls | tenant_platform_messages |  | enabled
+rls | tenant_roles |  | enabled
+rls | tenant_search_console |  | enabled
+rls | tenant_social_accounts |  | enabled
+rls | tenant_stripe_accounts |  | enabled
+rls | tenant_subscription_addons |  | enabled
+rls | tenant_subscription_payments |  | enabled
+rls | tenant_subscriptions |  | enabled
+rls | tenant_whatsapp_settings |  | enabled
+rls | tenants |  | enabled
+rls | today_snoozes |  | enabled
+rls | unit_cessions |  | enabled
+rls | unit_change_requests |  | enabled
+rls | unit_price_history |  | enabled
+rls | unit_requests |  | enabled
+rls | unit_saved_views |  | enabled
+rls | unit_status_history |  | enabled
+rls | unit_tenancies |  | enabled
+rls | unit_types |  | enabled
+rls | units |  | enabled
+rls | user_facilities |  | enabled
+rls | user_passkeys |  | enabled
+rls | users |  | enabled
+rls | verifactu_emitters |  | enabled
+rls | verifactu_records |  | enabled
+rls | verifactu_submissions |  | enabled
+rls | waitlist_entries |  | enabled
+rls | web_area_pages |  | enabled
+rls | web_chat_conversations |  | enabled
+rls | web_chat_messages |  | enabled
+rls | web_events |  | enabled
+rls | web_page_daily |  | enabled
+rls | web_slug_redirects |  | enabled
+rls | web_visits |  | enabled
+rls | webhook_deliveries |  | enabled
+rls | webhooks |  | enabled
+rls | whatsapp_conversations |  | enabled
+rls | whatsapp_messages |  | enabled
+rls | winback_sends |  | enabled
+trigger | contracts | contracts_unit_tenancy | CREATE TRIGGER contracts_unit_tenancy AFTER INSERT OR UPDATE OF status, unit_id, signed_at, deleted_at, pre_opening_started_at, price_monthly ON public.contracts FOR EACH ROW EXECUTE FUNCTION contracts_sync_unit_tenancy()
+trigger | tenant_subscriptions | tenant_subscriptions_clear_scheduled_plan | CREATE TRIGGER tenant_subscriptions_clear_scheduled_plan BEFORE UPDATE OF plan_id, stripe_subscription_id ON public.tenant_subscriptions FOR EACH ROW EXECUTE FUNCTION tenant_subscriptions_clear_scheduled_plan()
+trigger | tenant_subscriptions | tenant_subscriptions_freeze_plan_price | CREATE TRIGGER tenant_subscriptions_freeze_plan_price BEFORE INSERT OR UPDATE OF plan_id, billing_cycle ON public.tenant_subscriptions FOR EACH ROW EXECUTE FUNCTION tenant_subscriptions_freeze_plan_price()
+trigger | tenant_subscriptions | tenant_subscriptions_sepa_tiers_on_plan_change | CREATE TRIGGER tenant_subscriptions_sepa_tiers_on_plan_change BEFORE UPDATE OF plan_id ON public.tenant_subscriptions FOR EACH ROW EXECUTE FUNCTION tenant_subscriptions_sepa_tiers_on_plan_change()
+trigger | tenants | tenants_trial_ended_at | CREATE TRIGGER tenants_trial_ended_at BEFORE UPDATE OF status ON public.tenants FOR EACH ROW EXECUTE FUNCTION tenants_set_trial_ended_at()

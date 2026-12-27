@@ -30,7 +30,9 @@ import {
 } from '../../common/platform-lead-events';
 import { ensureCurrentLegalVersion } from '../../common/platform-legal';
 import { verifyAgainstDummyHash } from '../../common/security/dummy-password';
+import { respondThenRun } from '../../common/security/respond-then-run';
 import { recordTeamActivityDay } from '../../common/team-activity';
+import { escapeHtml } from '../../common/tenant-email-layout';
 import { liveOverrideWhere } from '../../common/tenant-features';
 import {
   tenantTwoFactorPolicy,
@@ -44,6 +46,12 @@ import { EmailService } from '../email/email.service';
 import { AccountReadyEmail } from '../email/templates/account-ready-email';
 import { PasswordResetEmail } from '../email/templates/password-reset-email';
 import { VerificationEmail } from '../email/templates/verification-email';
+import {
+  ACCOUNT_LOCK_MINUTES,
+  ACCOUNT_MAX_ATTEMPTS,
+  AccountThrottleService,
+  type AccountRef,
+} from '../security-events/account-throttle.service';
 import { SecurityBlocksService } from '../security-events/security-blocks.service';
 import { SecurityEventsService } from '../security-events/security-events.service';
 
@@ -129,6 +137,7 @@ export class AuthService {
     private readonly securityEvents: SecurityEventsService,
     private readonly blocks: SecurityBlocksService,
     private readonly events: EventEmitter2,
+    private readonly accountThrottle: AccountThrottleService,
   ) {}
 
   // Nota: `login_failed_throttled`, `register_throttled` y
@@ -251,6 +260,13 @@ export class AuthService {
       ...meta,
       password: input.password,
     });
+    const account: AccountRef = {
+      surface: 'team',
+      tenantSlug: input.tenantSlug,
+      email: input.email,
+      ...meta,
+    };
+    const { locking } = await this.accountThrottle.attempt(account);
     const tenant = await this.admin.tenant.findUnique({ where: { slug: input.tenantSlug } });
     if (!tenant || tenant.deletedAt) {
       // Sin tenant_id: el evento no puede ir a audit_logs. Lo persistimos
@@ -310,8 +326,10 @@ export class AuthService {
         ipAddress: meta.ipAddress,
         userAgent: meta.userAgent,
       });
+      if (locking && user.isActive) await this.noticeAccountLocked(account, user, tenant);
       throw new UnauthorizedException('Credenciales invalidas');
     }
+    await this.accountThrottle.clear(account);
 
     if (!user.isActive) {
       throw new ForbiddenException({
@@ -651,6 +669,32 @@ export class AuthService {
     await this.sendVerificationEmail(tenant, user, { source: 'resend' });
   }
 
+  /** Correo al titular cuando se frena su cuenta (como mucho uno al día). */
+  private async noticeAccountLocked(
+    account: AccountRef,
+    user: { email: string; fullName: string },
+    tenant: { id: string; name: string },
+  ): Promise<void> {
+    if (!(await this.accountThrottle.claimNotice(account))) return;
+    const url = `${this.config.get('WEB_BASE_URL', { infer: true })}/forgot-password`;
+    const text =
+      `Hola ${user.fullName},\n\nHemos frenado durante ${ACCOUNT_LOCK_MINUTES} minutos los intentos de entrar en tu cuenta de ${tenant.name} ` +
+      `después de ${ACCOUNT_MAX_ATTEMPTS} contraseñas incorrectas seguidas.\n\n` +
+      `Si has sido tú, espera o restablece la contraseña (con eso puedes entrar ya). Si no has sido tú, tu contraseña no ha cambiado; ` +
+      `conviene que actives la verificación en dos pasos.\n\n${url}`;
+    // En segundo plano: la respuesta no puede tardar más por existir la cuenta.
+    respondThenRun(this.logger, 'account-locked-email', () =>
+      this.email.sendRendered({
+        to: user.email,
+        kind: 'password_reset',
+        aboutTenantId: tenant.id,
+        subject: 'Intentos de entrada en tu cuenta de TrasterOS',
+        text,
+        html: `<p>${escapeHtml(text).replace(/\n\n/g, '</p><p>')}</p>`,
+      }),
+    );
+  }
+
   // ========================= password reset ================================
 
   async forgotPassword(input: ForgotPasswordInput, meta: RequestMeta): Promise<void> {
@@ -717,6 +761,20 @@ export class AuthService {
         emailChangeExpiresAt: null,
       },
     });
+
+    // Recuperar la contraseña quita el freno de la cuenta.
+    const owner = await this.admin.user.findUnique({
+      where: { id: record.userId, tenantId: record.tenantId },
+      select: { email: true, tenant: { select: { slug: true } } },
+    });
+    if (owner) {
+      await this.accountThrottle.clear({
+        surface: 'team',
+        tenantSlug: owner.tenant.slug,
+        email: owner.email,
+        ...meta,
+      });
+    }
 
     // Revocar TODAS las sesiones del usuario tras cambiar la contrasena.
     await this.sessions.revokeAllForUser({

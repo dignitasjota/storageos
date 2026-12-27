@@ -2,6 +2,7 @@
 
 import {
   COUNTRY_CODES,
+  isCommonPassword,
   type PortalLocaleValue,
   type PortalProfileDto,
   type PortalSessionDto,
@@ -458,6 +459,10 @@ function PasswordSection({
   async function save() {
     if (pwd.length < 8) {
       toast.error(t('tooShort'));
+      return;
+    }
+    if (isCommonPassword(pwd)) {
+      toast.error(t('passwordCommon'));
       return;
     }
     if (pwd !== confirm) {

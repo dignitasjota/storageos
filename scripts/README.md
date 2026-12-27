@@ -96,6 +96,15 @@ aws --endpoint-url "$B2_ENDPOINT" s3 cp \
 ./scripts/restore.sh /tmp/postgres-storageos-20260519-030000.dump.gpg
 ```
 
+Después de `pg_restore` ejecuta `app-role-privileges.sql`, que vuelve a retirar
+al rol `storageos_app` el acceso a las tablas globales (la copia no guarda
+privilegios). Si restauras a mano, ejecútalo también:
+
+```bash
+docker exec -i <contenedor-postgres> psql -v ON_ERROR_STOP=1 \
+  -U <admin> -d <base> < scripts/app-role-privileges.sql
+```
+
 Pide confirmación interactiva escribiendo el nombre de la BD. Para CI/scripts:
 
 ```bash

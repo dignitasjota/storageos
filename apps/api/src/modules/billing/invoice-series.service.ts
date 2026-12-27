@@ -41,6 +41,14 @@ export class InvoiceSeriesService {
     );
   }
 
+  /** El local tiene que ser de este negocio (RLS no deja ver el de otro). */
+  private async assertFacility(tx: Prisma.TransactionClient, id: string): Promise<void> {
+    const found = await tx.facility.count({ where: { id, deletedAt: null } });
+    if (found === 0) {
+      throw new NotFoundException({ code: 'facility_not_found', message: 'Local no encontrado' });
+    }
+  }
+
   async create(args: {
     tenantId: string;
     userId: string;
@@ -51,6 +59,7 @@ export class InvoiceSeriesService {
     const created = await this.prisma.withTenant(async (tx) => {
       await this.lockSeries(tx, args.tenantId);
       await this.assertPrefixFree(tx, prefix);
+      if (args.input.facilityId) await this.assertFacility(tx, args.input.facilityId);
       // Si es default, desmarcar la anterior.
       if (args.input.isDefault) {
         await tx.invoiceSeries.updateMany({

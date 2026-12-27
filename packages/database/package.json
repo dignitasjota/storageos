@@ -13,7 +13,7 @@
   },
   "scripts": {
     "generate": "prisma generate",
-    "migrate:dev": "prisma migrate dev",
+    "migrate:dev": "echo 'migrate dev está desactivado: propondría borrar los objetos que solo existen en SQL. Escribe prisma/migrations/<fecha>_<nombre>/migration.sql a mano y aplica con migrate:deploy.' >&2 && exit 1",
     "migrate:deploy": "prisma migrate deploy",
     "migrate:reset": "prisma migrate reset",
     "studio": "prisma studio",

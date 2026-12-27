@@ -24,6 +24,7 @@
       "forgotLink": "Te enviamos un enlace para establecerla",
       "noPasswordHint": "Sin contraseña: te enviamos un enlace de acceso de un solo uso.",
       "genericError": "Error",
+      "accountLocked": "Demasiados intentos con esta cuenta. Espera 15 minutos, pide un enlace de acceso o restablece la contraseña.",
       "wrongCredentials": "Email o contraseña incorrectos",
       "missingFields": "Indica la empresa y el email.",
       "forgotSuccess": "Si ese email es el de un cliente, te hemos enviado un enlace para crear o cambiar tu contraseña. Revisa también la carpeta de spam.",
@@ -42,6 +43,7 @@
       "confirmPasswordLabel": "Repite la contraseña",
       "submit": "Guardar y entrar",
       "submitting": "Guardando...",
+      "passwordCommon": "Es una contraseña demasiado común. Elige otra.",
       "passwordTooShort": "La contraseña debe tener al menos 8 caracteres.",
       "passwordMismatch": "Las contraseñas no coinciden.",
       "invalidOrExpired": "El enlace no es válido o ha caducado."
@@ -565,6 +567,7 @@
           "confirmPasswordLabel": "Repite la contraseña",
           "updateButton": "Actualizar contraseña",
           "saveButton": "Guardar contraseña",
+          "passwordCommon": "Es una contraseña demasiado común. Elige otra.",
           "tooShort": "La contraseña debe tener al menos 8 caracteres.",
           "mismatch": "Las contraseñas no coinciden.",
           "saved": "Contraseña guardada. Hemos cerrado tu sesión en los demás dispositivos; ya puedes entrar con email y contraseña.",
