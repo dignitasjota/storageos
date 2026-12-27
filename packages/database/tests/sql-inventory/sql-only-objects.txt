@@ -63,7 +63,10 @@ check | unit_cessions | unit_cessions_open_ended_review_check | CHECK (((ends_on
 check | unit_cessions | unit_cessions_review_every_check | CHECK (((review_every_months IS NULL) OR (review_every_months = ANY (ARRAY[1, 3, 6, 12]))))
 check | web_slug_redirects | web_slug_redirects_kind_check | CHECK ((kind = ANY (ARRAY['blog'::text, 'promo'::text])))
 exclude | reservations | reservations_no_overlap_exclude | EXCLUDE USING gist (unit_id WITH =, time_range WITH &&) WHERE ((status = ANY (ARRAY['pending'::reservation_status, 'confirmed'::reservation_status])))
+foreign_key | access_credentials | access_credentials_customer_id_tenant_fkey | FOREIGN KEY (tenant_id, customer_id) REFERENCES customers(tenant_id, id) ON DELETE CASCADE
+foreign_key | access_devices | access_devices_facility_id_tenant_fkey | FOREIGN KEY (tenant_id, facility_id) REFERENCES facilities(tenant_id, id) ON DELETE CASCADE
 foreign_key | ad_metrics_daily | ad_metrics_daily_channel_fkey | FOREIGN KEY (marketing_channel_id) REFERENCES marketing_channels(id) ON DELETE CASCADE
+foreign_key | camera_devices | camera_devices_facility_id_tenant_fkey | FOREIGN KEY (tenant_id, facility_id) REFERENCES facilities(tenant_id, id) ON DELETE CASCADE
 foreign_key | campaign_segments | campaign_segments_created_by_user_id_fkey | FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE SET NULL
 foreign_key | competitor_promotions | competitor_promotions_facility_fkey | FOREIGN KEY (competitor_facility_id) REFERENCES competitor_facilities(id) ON DELETE CASCADE
 foreign_key | competitor_unit_observations | competitor_unit_observations_unit_fkey | FOREIGN KEY (competitor_unit_id) REFERENCES competitor_units(id) ON UPDATE CASCADE ON DELETE CASCADE
@@ -71,11 +74,16 @@ foreign_key | competitor_units | competitor_units_tenant_id_fkey | FOREIGN KEY (
 foreign_key | contract_inspection_photos | contract_checkout_photos_contract_id_fkey | FOREIGN KEY (contract_id) REFERENCES contracts(id) ON UPDATE CASCADE ON DELETE CASCADE
 foreign_key | contract_inspection_photos | contract_checkout_photos_created_by_user_id_fkey | FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
 foreign_key | contract_inspection_photos | contract_checkout_photos_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
+foreign_key | contracts | contracts_customer_id_tenant_fkey | FOREIGN KEY (tenant_id, customer_id) REFERENCES customers(tenant_id, id) ON DELETE RESTRICT
+foreign_key | contracts | contracts_unit_id_tenant_fkey | FOREIGN KEY (tenant_id, unit_id) REFERENCES units(tenant_id, id) ON DELETE RESTRICT
 foreign_key | facility_documents | facility_documents_user_id_fkey | FOREIGN KEY (uploaded_by_user_id) REFERENCES users(id) ON DELETE SET NULL
 foreign_key | gateway_maintenance_sessions | gateway_maintenance_sessions_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
 foreign_key | gateway_support_logs | gateway_support_logs_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+foreign_key | invoices | invoices_contract_id_tenant_fkey | FOREIGN KEY (tenant_id, contract_id) REFERENCES contracts(tenant_id, id) ON DELETE SET NULL (contract_id)
+foreign_key | invoices | invoices_customer_id_tenant_fkey | FOREIGN KEY (tenant_id, customer_id) REFERENCES customers(tenant_id, id) ON DELETE RESTRICT
 foreign_key | legacy_invoice_batches | legacy_invoice_batches_created_by_user_id_fkey | FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
 foreign_key | legacy_invoices | legacy_invoices_balance_invoice_id_fkey | FOREIGN KEY (balance_invoice_id) REFERENCES invoices(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | payments | payments_invoice_id_tenant_fkey | FOREIGN KEY (tenant_id, invoice_id) REFERENCES invoices(tenant_id, id) ON DELETE SET NULL (invoice_id)
 foreign_key | platform_addon_offers | platform_addon_offers_addon_id_fkey | FOREIGN KEY (addon_id) REFERENCES subscription_addons(id) ON UPDATE CASCADE ON DELETE CASCADE
 foreign_key | platform_addon_offers | platform_addon_offers_super_admin_id_fkey | FOREIGN KEY (super_admin_id) REFERENCES super_admins(id) ON UPDATE CASCADE ON DELETE SET NULL
 foreign_key | platform_addon_offers | platform_addon_offers_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
@@ -202,8 +210,13 @@ foreign_key | tenant_followups | tenant_followups_completed_by_id_fkey | FOREIGN
 foreign_key | tenant_subscriptions | tenant_subscriptions_scheduled_plan_id_fkey | FOREIGN KEY (scheduled_plan_id) REFERENCES subscription_plans(id) ON UPDATE CASCADE ON DELETE SET NULL
 foreign_key | unit_price_history | unit_price_history_user_fkey | FOREIGN KEY (changed_by_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
 foreign_key | unit_requests | unit_requests_handled_by_user_id_fkey | FOREIGN KEY (handled_by_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | units | units_facility_id_tenant_fkey | FOREIGN KEY (tenant_id, facility_id) REFERENCES facilities(tenant_id, id) ON DELETE RESTRICT
 function |  | contracts_sync_unit_tenancy() | md5:3c7f1c36922c98eabe655885e1f22336
 function |  | seo_migrate_search_console() | md5:677a766134596be2eb2c1658276797ef
+function |  | tenant_fk_add(integer) | md5:858b9a403283a4dee30fea6d1a21fba0
+function |  | tenant_fk_check() | md5:60eaead40930a6af796d9a8cb4d840aa
+function |  | tenant_fk_list() | md5:5ba1ff6ed8a0bc4286cfd02738bcad8c
+function |  | tenant_fk_validate() | md5:721e1ddc632534154d2ad8baafe57bbd
 function |  | tenant_subscriptions_clear_scheduled_plan() | md5:5d1366ac32ef6144da3f523adb6f44c0
 function |  | tenant_subscriptions_freeze_plan_price() | md5:42494b08eac9d6e8853b77a0c096cdfb
 function |  | tenant_subscriptions_sepa_tiers_on_plan_change() | md5:8801f993d30de5345c7ccf22436793b1
@@ -250,6 +263,7 @@ index | contracts | contracts_owner_id_idx | CREATE INDEX contracts_owner_id_idx
 index | contracts | contracts_pre_opening_pending_idx | CREATE INDEX contracts_pre_opening_pending_idx ON public.contracts USING btree (tenant_id, unit_id) WHERE ((pre_opening = true) AND (pre_opening_started_at IS NULL))
 index | contracts | contracts_scheduled_price_date_idx | CREATE INDEX contracts_scheduled_price_date_idx ON public.contracts USING btree (scheduled_price_date) WHERE (scheduled_price_date IS NOT NULL)
 index | contracts | contracts_scheduled_unit_date_idx | CREATE INDEX contracts_scheduled_unit_date_idx ON public.contracts USING btree (scheduled_unit_date) WHERE (scheduled_unit_date IS NOT NULL)
+index | contracts | contracts_tenant_id_id_key | CREATE UNIQUE INDEX contracts_tenant_id_id_key ON public.contracts USING btree (tenant_id, id)
 index | coupon_redemptions | coupon_redemptions_contract_key | CREATE UNIQUE INDEX coupon_redemptions_contract_key ON public.coupon_redemptions USING btree (contract_id) WHERE (contract_id IS NOT NULL)
 index | customer_followups | customer_followups_pending_idx | CREATE INDEX customer_followups_pending_idx ON public.customer_followups USING btree (tenant_id, due_date) WHERE (status = 'pending'::text)
 index | customer_followups | customer_followups_tenant_status_due_idx | CREATE INDEX customer_followups_tenant_status_due_idx ON public.customer_followups USING btree (tenant_id, status, due_date)
@@ -259,6 +273,7 @@ index | customer_messages | customer_messages_tenant_created_idx | CREATE INDEX 
 index | customer_messages | customer_messages_thread_idx | CREATE INDEX customer_messages_thread_idx ON public.customer_messages USING btree (tenant_id, customer_id, created_at)
 index | customer_offers | customer_offers_tenant_customer_idx | CREATE INDEX customer_offers_tenant_customer_idx ON public.customer_offers USING btree (tenant_id, customer_id, created_at DESC)
 index | customers | customers_owner_id_key | CREATE UNIQUE INDEX customers_owner_id_key ON public.customers USING btree (owner_id) WHERE (owner_id IS NOT NULL)
+index | customers | customers_tenant_id_id_key | CREATE UNIQUE INDEX customers_tenant_id_id_key ON public.customers USING btree (tenant_id, id)
 index | customers | customers_tenant_id_referral_code_key | CREATE UNIQUE INDEX customers_tenant_id_referral_code_key ON public.customers USING btree (tenant_id, referral_code) WHERE (referral_code IS NOT NULL)
 index | customers | customers_tenant_platform_tenant_key | CREATE UNIQUE INDEX customers_tenant_platform_tenant_key ON public.customers USING btree (tenant_id, platform_tenant_id) WHERE (platform_tenant_id IS NOT NULL)
 index | delinquency_case_events | delinquency_case_events_case_idx | CREATE INDEX delinquency_case_events_case_idx ON public.delinquency_case_events USING btree (case_id, occurred_at)
@@ -279,6 +294,7 @@ index | expenses | expenses_tenant_date_idx | CREATE INDEX expenses_tenant_date_
 index | expenses | expenses_tenant_facility_idx | CREATE INDEX expenses_tenant_facility_idx ON public.expenses USING btree (tenant_id, facility_id)
 index | expenses | expenses_tenant_payment_idx | CREATE INDEX expenses_tenant_payment_idx ON public.expenses USING btree (tenant_id, payment_status, due_date)
 index | expenses | expenses_tenant_supplier_idx | CREATE INDEX expenses_tenant_supplier_idx ON public.expenses USING btree (tenant_id, supplier_id)
+index | facilities | facilities_tenant_id_id_key | CREATE UNIQUE INDEX facilities_tenant_id_id_key ON public.facilities USING btree (tenant_id, id)
 index | feature_interest_events | feature_interest_events_created_idx | CREATE INDEX feature_interest_events_created_idx ON public.feature_interest_events USING btree (created_at)
 index | feature_interest_events | feature_interest_events_tenant_feature_idx | CREATE INDEX feature_interest_events_tenant_feature_idx ON public.feature_interest_events USING btree (tenant_id, feature, created_at)
 index | fiscal_period_closures | fiscal_period_closures_open_key | CREATE UNIQUE INDEX fiscal_period_closures_open_key ON public.fiscal_period_closures USING btree (tenant_id, year, quarter) WHERE (reopened_at IS NULL)
@@ -303,6 +319,7 @@ index | invoices | invoices_recurring_period_unique | CREATE UNIQUE INDEX invoic
 index | invoices | invoices_return_fee_source_unique | CREATE UNIQUE INDEX invoices_return_fee_source_unique ON public.invoices USING btree (tenant_id, return_fee_source_id) WHERE (return_fee_source_id IS NOT NULL)
 index | invoices | invoices_series_sequence_unique | CREATE UNIQUE INDEX invoices_series_sequence_unique ON public.invoices USING btree (tenant_id, series_id, EXTRACT(year FROM issue_date), sequence_number) WHERE (sequence_number > 0)
 index | invoices | invoices_tenant_chain_seq | CREATE UNIQUE INDEX invoices_tenant_chain_seq ON public.invoices USING btree (tenant_id, COALESCE(owner_id, '00000000-0000-0000-0000-000000000000'::uuid), chain_seq) WHERE (chain_seq IS NOT NULL)
+index | invoices | invoices_tenant_id_id_key | CREATE UNIQUE INDEX invoices_tenant_id_id_key ON public.invoices USING btree (tenant_id, id)
 index | lead_activities | lead_activities_lead_idx | CREATE INDEX lead_activities_lead_idx ON public.lead_activities USING btree (lead_id, occurred_at)
 index | lead_followups | lead_followups_lead_idx | CREATE INDEX lead_followups_lead_idx ON public.lead_followups USING btree (lead_id)
 index | lead_followups | lead_followups_pending_idx | CREATE INDEX lead_followups_pending_idx ON public.lead_followups USING btree (tenant_id, due_date) WHERE (status = 'pending'::text)
@@ -444,6 +461,7 @@ index | unit_cessions | unit_cessions_unit_idx | CREATE INDEX unit_cessions_unit
 index | unit_requests | unit_requests_tenant_customer_idx | CREATE INDEX unit_requests_tenant_customer_idx ON public.unit_requests USING btree (tenant_id, customer_id)
 index | unit_requests | unit_requests_tenant_status_idx | CREATE INDEX unit_requests_tenant_status_idx ON public.unit_requests USING btree (tenant_id, status)
 index | unit_tenancies | unit_tenancies_one_open | CREATE UNIQUE INDEX unit_tenancies_one_open ON public.unit_tenancies USING btree (contract_id) WHERE (ended_on IS NULL)
+index | units | units_tenant_id_id_key | CREATE UNIQUE INDEX units_tenant_id_id_key ON public.units USING btree (tenant_id, id)
 index | users | users_tenant_role_id_idx | CREATE INDEX users_tenant_role_id_idx ON public.users USING btree (tenant_role_id)
 index | verifactu_records | verifactu_records_chain_unique | CREATE UNIQUE INDEX verifactu_records_chain_unique ON public.verifactu_records USING btree (tenant_id, COALESCE(owner_id, '00000000-0000-0000-0000-000000000000'::uuid), chain_seq)
 index | verifactu_records | verifactu_records_pending_idx | CREATE INDEX verifactu_records_pending_idx ON public.verifactu_records USING btree (tenant_id, owner_id, chain_seq) WHERE (status = ANY (ARRAY['pending'::aeat_status, 'error'::aeat_status]))
