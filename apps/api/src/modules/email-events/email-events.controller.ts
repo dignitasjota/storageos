@@ -5,9 +5,12 @@ import {
   Body,
   Controller,
   HttpCode,
+  HttpException,
   HttpStatus,
+  Ip,
   Logger,
   NotFoundException,
+  OnModuleInit,
   Post,
   Query,
   Req,
@@ -18,7 +21,9 @@ import { ConfigService } from '@nestjs/config';
 
 import { Public } from '../../common/decorators/public.decorator';
 import { ThrottleWebhook } from '../../common/decorators/throttle-presets';
+import { RateLimitRedis } from '../security-events/rate-limit-redis';
 
+import { BREVO_TOKEN_MIN_LENGTH, isBrevoIpLocked } from './brevo-attempts';
 import { parseBrevoEvents, parseResendEvent } from './email-events.parse';
 import { EmailEventsService } from './email-events.service';
 import { verifySvixSignature } from './svix-signature';
@@ -38,21 +43,40 @@ import type { Request } from 'express';
 // pocas IP, y un anuncio o los resúmenes de las 8:00 pasan de 60 por minuto.
 @ThrottleWebhook()
 @Controller({ path: 'webhooks/email-events', version: VERSION_NEUTRAL })
-export class EmailEventsController {
+export class EmailEventsController implements OnModuleInit {
   private readonly logger = new Logger(EmailEventsController.name);
 
   constructor(
     private readonly service: EmailEventsService,
     private readonly config: ConfigService<Env, true>,
+    private readonly redis: RateLimitRedis,
   ) {}
+
+  /** Solo avisa: un token corto ya configurado sigue funcionando. */
+  onModuleInit(): void {
+    const token = this.config.get('EMAIL_WEBHOOK_TOKEN', { infer: true });
+    if (token && token.length < BREVO_TOKEN_MIN_LENGTH) {
+      this.logger.warn(
+        `EMAIL_WEBHOOK_TOKEN tiene menos de ${BREVO_TOKEN_MIN_LENGTH} caracteres: ` +
+          'genera uno más largo y cámbialo también en la URL del webhook de Brevo',
+      );
+    }
+  }
 
   @Public()
   @Post('brevo')
   @HttpCode(HttpStatus.OK)
-  async brevo(@Query('token') token: string | undefined, @Body() body: unknown) {
+  async brevo(@Query('token') token: string | undefined, @Body() body: unknown, @Ip() ip: string) {
     const expected = this.config.get('EMAIL_WEBHOOK_TOKEN', { infer: true });
     if (!expected) throw new NotFoundException();
-    if (!token || !safeEqual(token, expected)) {
+    const valid = !!token && safeEqual(token, expected);
+    if (await isBrevoIpLocked(this.redis, ip, !valid)) {
+      throw new HttpException(
+        { code: 'too_many_attempts', message: 'Demasiados intentos, prueba más tarde' },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    if (!valid) {
       this.logger.warn('Webhook de Brevo con token inválido');
       throw new UnauthorizedException();
     }

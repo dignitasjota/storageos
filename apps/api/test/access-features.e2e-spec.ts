@@ -1,6 +1,7 @@
 import request from 'supertest';
 
 import { AccessDevicesService } from '../src/modules/access/access-devices.service';
+import { LockProviderRegistry } from '../src/modules/access/providers/lock-provider.registry';
 import { PrismaAdminService } from '../src/modules/database/prisma-admin.service';
 import { dunningCalendar } from '../src/modules/dunning/dunning-calendar';
 
@@ -157,6 +158,26 @@ describe('Mejoras de accesos', () => {
       .send({ provider: 'http', controlUrl: 'http://127.0.0.1:9/abrir' });
     expect(test.status).toBe(200);
     expect(test.body.online).toBe(false);
+  });
+
+  it('sin proveedor propio y con HTTP por defecto, tampoco se llega a la red interna', async () => {
+    const owner = await registerVerifiedUser(app, 'accfssrf');
+    const c = await customerWithUnit(owner.accessToken);
+    const dev = await device(owner.accessToken, c.facilityId);
+    await admin.accessDevice.update({
+      where: { id: dev.id },
+      data: { provider: null, controlUrl: 'http://127.0.0.1:9/abrir' },
+    });
+    // Como si el servidor tuviera `LOCK_PROVIDER=http`.
+    const registry = app.get(LockProviderRegistry) as unknown as { defaultName: string };
+    const previous = registry.defaultName;
+    registry.defaultName = 'http';
+    try {
+      const open = await http().post(`/access/devices/${dev.id}/open`).set(auth(owner.accessToken));
+      expect(open.body).toMatchObject({ dispatched: false, message: 'control_url_unsafe' });
+    } finally {
+      registry.defaultName = previous;
+    }
   });
 
   it('un proveedor entra solo dentro de sus fechas y no sale con los inquilinos', async () => {

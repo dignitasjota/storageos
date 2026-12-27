@@ -4,6 +4,7 @@ import {
   Headers,
   HttpCode,
   HttpStatus,
+  Ip,
   Post,
   VERSION_NEUTRAL,
 } from '@nestjs/common';
@@ -11,7 +12,7 @@ import { IngestCameraEventSchema } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../common/decorators/public.decorator';
-import { ThrottleLogin } from '../../common/decorators/throttle-presets';
+import { ThrottleCameraIngest } from '../../common/decorators/throttle-presets';
 
 import { CameraEventsService } from './camera-events.service';
 
@@ -28,13 +29,14 @@ class IngestCameraEventDto extends createZodDto(IngestCameraEventSchema) {}
 export class CameraIngestController {
   constructor(private readonly events: CameraEventsService) {}
 
-  @ThrottleLogin()
+  @ThrottleCameraIngest()
   @Post('events')
   @HttpCode(HttpStatus.OK)
   ingest(
     @Headers('x-camera-token') token: string | undefined,
     @Body() body: IngestCameraEventDto,
+    @Ip() ip: string,
   ): Promise<{ id: string }> {
-    return this.events.ingest(token, body);
+    return this.events.ingest(token, body, ip);
   }
 }

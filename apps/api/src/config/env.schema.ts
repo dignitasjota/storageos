@@ -219,7 +219,8 @@ const envSchemaBase = z.object({
   RESEND_API_KEY: z.string().default(''),
   /** Secreto de firma del webhook de Resend (`whsec_…`), para los avisos de entrega. */
   RESEND_WEBHOOK_SECRET: z.string().default(''),
-  /** Token de la URL del webhook de Brevo (`?token=`), para los avisos de entrega. */
+  /** Token de la URL del webhook de Brevo (`?token=`), para los avisos de entrega.
+   *  Aleatorio y de 32 caracteres o más (con menos, el API avisa al arrancar). */
   EMAIL_WEBHOOK_TOKEN: z.string().default(''),
 
   // --- Brevo (provider = brevo) ---

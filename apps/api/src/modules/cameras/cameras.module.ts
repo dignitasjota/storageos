@@ -3,10 +3,12 @@ import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { OperationsModule } from '../operations/operations.module';
+import { RateLimitModule } from '../security-events/rate-limit.module';
 
 import { CameraControlService } from './camera-control.service';
 import { CameraDevicesService } from './camera-devices.service';
 import { CameraEventsService } from './camera-events.service';
+import { CameraIngestLimits } from './camera-ingest-limits';
 import { CameraIngestController } from './camera-ingest.controller';
 import { CamerasController } from './cameras.controller';
 import { CameraControlRegistry } from './providers/camera-control.registry';
@@ -21,11 +23,12 @@ import { StubCameraControlProvider } from './providers/stub-camera-control.provi
  * globales; `AuthModule` aporta `AuditService`.
  */
 @Module({
-  imports: [AuthModule, NotificationsModule, OperationsModule],
+  imports: [AuthModule, NotificationsModule, OperationsModule, RateLimitModule],
   controllers: [CamerasController, CameraIngestController],
   providers: [
     CameraDevicesService,
     CameraEventsService,
+    CameraIngestLimits,
     // Acciones salientes (snapshot/armar/desarmar), resueltas por device.
     CameraControlService,
     CameraControlRegistry,
