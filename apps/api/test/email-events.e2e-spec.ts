@@ -3,6 +3,7 @@ import { createHmac } from 'node:crypto';
 import request from 'supertest';
 
 import { PrismaAdminService } from '../src/modules/database/prisma-admin.service';
+import { RateLimitRedis } from '../src/modules/security-events/rate-limit-redis';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createDraftInvoice } from './helpers/billing-fixtures';
@@ -223,5 +224,25 @@ describe('Avisos de entrega del proveedor de correo (e2e)', () => {
     });
     expect(rows).toHaveLength(1);
     await admin.superAdminNotification.deleteMany({ where: { id: { in: rows.map((r) => r.id) } } });
+  });
+
+  it('tras varios tokens malos, esa dirección queda frenada un rato (también con el bueno)', async () => {
+    const attacker = `198.51.100.${1 + Math.floor(Math.random() * 250)}`;
+    const send = (token: string, ip: string) =>
+      request(app.getHttpServer())
+        .post(`/webhooks/email-events/brevo?token=${token}`)
+        .set('X-Forwarded-For', ip)
+        .send({ event: 'opened', 'message-id': '<nadie@brevo>' });
+
+    for (let i = 0; i < 10; i++) await send('token-malo', attacker).expect(401);
+    await send('token-malo', attacker).expect(429);
+    await send(BREVO_TOKEN, attacker).expect(429);
+    // Otra dirección (la del proveedor) no se ve afectada.
+    await send(BREVO_TOKEN, '203.0.113.7').expect(200);
+
+    await app.get(RateLimitRedis).run(async (client) => {
+      const keys = await client.keys('webhook:brevo:*');
+      if (keys.length > 0) await client.del(...keys);
+    });
   });
 });

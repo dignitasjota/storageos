@@ -259,9 +259,7 @@ const PUBLIC: Record<string, Exemptions> = {
 };
 
 /** Sin permiso y pendientes de decidir si lo necesitan. No añadir más. */
-const PENDING: Exemptions = {
-  WhatsappConversationsController: ['unreadCount'],
-};
+const PENDING: Exemptions = {};
 
 interface Route {
   id: string;

@@ -8,6 +8,7 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import request from 'supertest';
 
 import { PlatformRedsysWebhookController } from '../../modules/billing-saas/platform-redsys/platform-redsys.controller';
+import { CameraIngestController } from '../../modules/cameras/camera-ingest.controller';
 import { EmailEventsController } from '../../modules/email-events/email-events.controller';
 import { WhatsAppInboundController } from '../../modules/inbound-messages/whatsapp-inbound.controller';
 import { GoCardlessWebhookController } from '../../modules/payments/gocardless/gocardless-webhook.controller';
@@ -27,7 +28,7 @@ const SRC = join(__dirname, '../..');
  */
 const EXPECTED: Record<string, string> = {
   'modules/billing-saas/platform-redsys/platform-redsys.controller.ts': '@ThrottleWebhook()',
-  'modules/cameras/camera-ingest.controller.ts': '@ThrottleLogin()',
+  'modules/cameras/camera-ingest.controller.ts': '@ThrottleCameraIngest()',
   'modules/email-events/email-events.controller.ts': '@ThrottleWebhook()',
   // Los fallos se cuentan en `inboundEmailBodyParser`; los demás, límite general.
   'modules/inbound-messages/email-inbound.controller.ts': '',
@@ -67,6 +68,7 @@ describe('límite de peticiones de los webhooks', () => {
       const moduleRef = await Test.createTestingModule({
         imports: [ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 60 }])],
         controllers: [
+          CameraIngestController,
           EmailEventsController,
           GoCardlessWebhookController,
           PlatformRedsysWebhookController,
@@ -88,6 +90,7 @@ describe('límite de peticiones de los webhooks', () => {
     afterAll(() => app.close());
 
     it.each([
+      '/webhooks/cameras/events',
       '/webhooks/email-events/brevo',
       '/webhooks/gocardless/tenant',
       '/webhooks/redsys/platform',
