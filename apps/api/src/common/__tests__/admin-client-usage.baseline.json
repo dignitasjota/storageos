@@ -206,7 +206,7 @@
   "modules/ai/monitored-ai-provider.ts": 0,
   "modules/ai/platform-ai-settings.service.ts": 0,
   "modules/analytics/analytics.service.ts": 0,
-  "modules/analytics/benchmark.service.ts": 0,
+  "modules/analytics/benchmark.service.ts": 1,
   "modules/audit-log/support-access.service.ts": 2,
   "modules/auth/audit.service.ts": 2,
   "modules/auth/auth.service.ts": 14,

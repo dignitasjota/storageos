@@ -3,8 +3,9 @@ import { Injectable } from '@nestjs/common';
 import { TtlCache } from '../../common/cache/ttl-cache';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
-import { computeMetric } from './benchmark.util';
+import { computeMetric, sampleBracket } from './benchmark.util';
 
+import type { Prisma } from '@storageos/database';
 import type { BenchmarkDto } from '@storageos/shared';
 
 /**
@@ -15,9 +16,6 @@ import type { BenchmarkDto } from '@storageos/shared';
  */
 const MIN_SAMPLE = 10;
 
-/** Recorre todos los trasteros de la plataforma: se reutiliza una hora. */
-const CACHE_TTL_MS = process.env.NODE_ENV === 'test' ? 0 : 60 * 60 * 1000;
-
 interface TenantAgg {
   total: number;
   occupied: number;
@@ -27,128 +25,154 @@ interface TenantAgg {
   sqmCount: number;
 }
 
+/** Recorre todos los trasteros de la plataforma: una foto al día. */
+const CACHE_TTL_MS = process.env.NODE_ENV === 'test' ? 0 : 24 * 60 * 60 * 1000;
+
+/** Múltiplos a los que se redondean las cifras del sector. */
+const STEPS = { occupancy: 5, price: 5, pricePerSqm: 0.5 };
+
+/** Los trasteros que se pueden alquilar de locales abiertos (sin los de un
+ * local borrado o por abrir, ni los que están fuera de servicio). */
+const RENTABLE_UNIT_WHERE = {
+  facility: { deletedAt: null, preOpening: false },
+  status: { in: ['available', 'reserved', 'occupied'] },
+} satisfies Prisma.UnitWhereInput;
+
+const UNIT_SELECT = {
+  tenantId: true,
+  status: true,
+  basePriceMonthly: true,
+  areaM2: true,
+} satisfies Prisma.UnitSelect;
+
+type UnitRow = Prisma.UnitGetPayload<{ select: typeof UNIT_SELECT }>;
+
+/** Las cifras de un operador. Ocupación en % (0-100). */
+interface OperatorValues {
+  occupancy: number;
+  price: number;
+  pricePerSqm: number | null;
+}
+
 /**
- * Benchmarking anónimo entre tenants. Agrega ocupación/precio/€m² de TODOS los
+ * Benchmarking anónimo entre tenants. Agrega ocupación/precio/€m² de los
  * operadores activos y le devuelve al tenant que consulta sólo los agregados del
- * sector (mediana/p25/p75/tamaño de muestra) + sus propios valores y percentil.
+ * sector (mediana/p25/p75 redondeados y tramo de la muestra) + sus propios
+ * valores y percentil por decenas.
  *
  * Usa `PrismaAdminService` (bypass RLS) porque necesita datos cross-tenant, pero
  * SÓLO produce agregados anónimos: nunca ids, nombres ni valores individuales de
- * otros operadores salen de este servicio.
+ * otros operadores salen de este servicio. La foto del sector es común y la
+ * respuesta de cada tenant no cambia en el día, para que no se pueda tantear
+ * cambiando los precios propios.
  */
 @Injectable()
 export class BenchmarkService {
+  private readonly sector = new TtlCache<Map<string, OperatorValues>>(CACHE_TTL_MS);
   private readonly cache = new TtlCache<BenchmarkDto>(CACHE_TTL_MS);
 
   constructor(private readonly admin: PrismaAdminService) {}
 
   getBenchmark(tenantId: string): Promise<BenchmarkDto> {
-    return this.cache.get(tenantId, () => this.compute(tenantId));
+    const day = new Date().toISOString().slice(0, 10);
+    return this.cache.get(`${day}:${tenantId}`, () => this.compute(day, tenantId));
   }
 
-  private async compute(tenantId: string): Promise<BenchmarkDto> {
-    // Cargamos las units de operadores activos (no borrados) con un `select`
-    // MÍNIMO (4 columnas) y agregamos en JS por tenant. A escala de cientos de
-    // operadores × units es asumible; si la plataforma creciera mucho, esto se
-    // migraría a agregados SQL o a una tabla materializada periódica.
-    const units = await this.admin.unit.findMany({
-      // Operadores con actividad real: al menos un contrato firmado (fuera las
-      // cuentas de prueba recién creadas o con datos de demostración). El propio
-      // tenant entra siempre para poder situarlo.
-      where: {
-        // Los trasteros que se pueden alquilar de locales abiertos (sin los de un
-        // local borrado o por abrir, ni los que están fuera de servicio).
-        facility: { deletedAt: null, preOpening: false },
-        status: { in: ['available', 'reserved', 'occupied'] },
-        OR: [
-          { tenantId },
-          {
-            tenant: {
-              deletedAt: null,
-              status: { in: ['active', 'trial'] },
-              // Ni las demos de los comerciales ni las cuentas de la casa.
-              billingExempt: false,
-              contracts: {
-                some: { signedAt: { not: null }, deletedAt: null, customer: { isTest: false } },
-              },
-            },
-          },
-        ],
-      },
-      select: { tenantId: true, status: true, basePriceMonthly: true, areaM2: true },
-    });
-
-    const byTenant = new Map<string, TenantAgg>();
-    for (const u of units) {
-      let agg = byTenant.get(u.tenantId);
-      if (!agg) {
-        agg = { total: 0, occupied: 0, priceSum: 0, priceCount: 0, sqmSum: 0, sqmCount: 0 };
-        byTenant.set(u.tenantId, agg);
-      }
-      agg.total += 1;
-      if (u.status === 'occupied') agg.occupied += 1;
-      const price = Number(u.basePriceMonthly);
-      if (Number.isFinite(price)) {
-        agg.priceSum += price;
-        agg.priceCount += 1;
-        const area = u.areaM2 == null ? 0 : Number(u.areaM2);
-        if (Number.isFinite(area) && area > 0) {
-          agg.sqmSum += price / area;
-          agg.sqmCount += 1;
-        }
-      }
+  private async compute(day: string, tenantId: string): Promise<BenchmarkDto> {
+    const sector = await this.sector.get(day, () => this.loadSector());
+    if (sector.size < MIN_SAMPLE) {
+      // Muestra insuficiente: ni agregados ni cuántos operadores hay.
+      return { available: false, sampleSize: 0 };
     }
 
-    // Un valor por operador para cada métrica. Ocupación/precio: todos los que
-    // tienen ≥1 trastero. €/m²: sólo los que tienen trasteros con superficie > 0.
-    const occVec: number[] = [];
-    const priceVec: number[] = [];
-    const sqmVec: number[] = [];
-    let mineOcc = 0;
-    let minePrice = 0;
-    let mineSqm = 0;
-    let mineHasSqm = false;
-
-    for (const [tid, agg] of byTenant) {
-      if (agg.total === 0) continue;
-      const occ = agg.occupied / agg.total;
-      const avgPrice = agg.priceCount > 0 ? agg.priceSum / agg.priceCount : 0;
-      occVec.push(occ);
-      priceVec.push(avgPrice);
-      const avgSqm = agg.sqmCount > 0 ? agg.sqmSum / agg.sqmCount : null;
-      if (avgSqm != null) sqmVec.push(avgSqm);
-      if (tid === tenantId) {
-        mineOcc = occ;
-        minePrice = avgPrice;
-        if (avgSqm != null) {
-          mineHasSqm = true;
-          mineSqm = avgSqm;
-        }
-      }
-    }
-
-    const sampleSize = occVec.length;
-    if (sampleSize < MIN_SAMPLE) {
-      // Muestra insuficiente: no publicamos agregados (anonimato).
-      return { available: false, sampleSize };
-    }
-
-    // Ocupación en % (0-100 en la respuesta, el vector interno es fracción 0-1).
-    const occupancy = computeMetric(
-      occVec.map((v) => v * 100),
-      mineOcc * 100,
-    );
-    const price = computeMetric(priceVec, minePrice);
+    // Quien aún no entra en la muestra (sin contratos, demo…) se compara igual.
+    const mine = sector.get(tenantId) ?? (await this.loadOwn(tenantId));
+    const operators = [...sector.values()];
+    const sqmVec = operators.flatMap((o) => (o.pricePerSqm == null ? [] : [o.pricePerSqm]));
 
     return {
       available: true,
-      sampleSize,
-      occupancy,
-      price,
+      sampleSize: sampleBracket(sector.size),
+      occupancy: computeMetric(
+        operators.map((o) => o.occupancy),
+        mine?.occupancy ?? 0,
+        STEPS.occupancy,
+      ),
+      price: computeMetric(
+        operators.map((o) => o.price),
+        mine?.price ?? 0,
+        STEPS.price,
+      ),
       // €/m² sólo si su propio vector alcanza el mínimo y el tenant tiene dato.
-      ...(sqmVec.length >= MIN_SAMPLE && mineHasSqm
-        ? { pricePerSqm: computeMetric(sqmVec, mineSqm) }
+      ...(sqmVec.length >= MIN_SAMPLE && mine?.pricePerSqm != null
+        ? { pricePerSqm: computeMetric(sqmVec, mine.pricePerSqm, STEPS.pricePerSqm) }
         : {}),
     };
   }
+
+  private async loadSector(): Promise<Map<string, OperatorValues>> {
+    // Cargamos las units con un `select` MÍNIMO y agregamos en JS por tenant. A
+    // escala de cientos de operadores × units es asumible.
+    // Operadores con actividad real: al menos un contrato firmado (fuera las
+    // cuentas de prueba recién creadas o con datos de demostración).
+    const units = await this.admin.unit.findMany({
+      where: {
+        ...RENTABLE_UNIT_WHERE,
+        tenant: {
+          deletedAt: null,
+          status: { in: ['active', 'trial'] },
+          // Ni las demos de los comerciales ni las cuentas de la casa.
+          billingExempt: false,
+          contracts: {
+            some: { signedAt: { not: null }, deletedAt: null, customer: { isTest: false } },
+          },
+        },
+      },
+      select: UNIT_SELECT,
+    });
+    return aggregate(units);
+  }
+
+  private async loadOwn(tenantId: string): Promise<OperatorValues | undefined> {
+    const units = await this.admin.unit.findMany({
+      where: { ...RENTABLE_UNIT_WHERE, tenantId },
+      select: UNIT_SELECT,
+    });
+    return aggregate(units).get(tenantId);
+  }
+}
+
+/** Un valor por operador para cada métrica. */
+function aggregate(units: UnitRow[]): Map<string, OperatorValues> {
+  const byTenant = new Map<string, TenantAgg>();
+  for (const u of units) {
+    let agg = byTenant.get(u.tenantId);
+    if (!agg) {
+      agg = { total: 0, occupied: 0, priceSum: 0, priceCount: 0, sqmSum: 0, sqmCount: 0 };
+      byTenant.set(u.tenantId, agg);
+    }
+    agg.total += 1;
+    if (u.status === 'occupied') agg.occupied += 1;
+    const price = Number(u.basePriceMonthly);
+    if (Number.isFinite(price)) {
+      agg.priceSum += price;
+      agg.priceCount += 1;
+      const area = u.areaM2 == null ? 0 : Number(u.areaM2);
+      if (Number.isFinite(area) && area > 0) {
+        agg.sqmSum += price / area;
+        agg.sqmCount += 1;
+      }
+    }
+  }
+  return new Map(
+    [...byTenant].map(([id, agg]) => [
+      id,
+      {
+        occupancy: (agg.occupied / agg.total) * 100,
+        price: agg.priceCount > 0 ? agg.priceSum / agg.priceCount : 0,
+        // €/m²: sólo con trasteros con superficie > 0.
+        pricePerSqm: agg.sqmCount > 0 ? agg.sqmSum / agg.sqmCount : null,
+      },
+    ]),
+  );
 }
