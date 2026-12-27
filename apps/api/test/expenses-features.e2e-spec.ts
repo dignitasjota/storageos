@@ -6,6 +6,7 @@ import { registerVerifiedUser } from './helpers/auth-flow';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
 import { cleanupTestTenants, setTenantPlan } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
+import { uploadFile } from './helpers/upload';
 
 import type { INestApplication } from '@nestjs/common';
 
@@ -165,11 +166,7 @@ describe('Mejoras de Gastos (e2e)', () => {
         .set(auth)
         .send({ mimeType: 'image/png' })
         .expect(201);
-      await fetch(presign.body.uploadUrl as string, {
-        method: 'PUT',
-        headers: { 'content-type': 'image/png' },
-        body: PNG,
-      });
+      await uploadFile(presign.body, PNG);
       return presign.body.key as string;
     };
     const key = await upload(o.auth);

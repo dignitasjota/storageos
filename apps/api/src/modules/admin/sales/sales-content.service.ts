@@ -64,17 +64,20 @@ export class SalesContentService {
     return rows.map((m) => this.materialDto(m));
   }
 
-  async materialUploadUrl(
-    input: SalesMaterialUploadInput,
-  ): Promise<{ uploadUrl: string; key: string; expiresIn: number }> {
+  async materialUploadUrl(input: SalesMaterialUploadInput): Promise<{
+    uploadUrl: string;
+    formFields: Record<string, string> | null;
+    key: string;
+    expiresIn: number;
+  }> {
     const safe = input.fileName.replace(/[^\w.\- ]+/g, '_').slice(0, 120) || 'fichero';
     const key = `${MATERIAL_PREFIX}${randomUUID()}/${safe}`;
-    const { uploadUrl, expiresIn } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, expiresIn, formFields } = await this.files.getPresignedUpload({
       bucket: 'uploads',
       key,
       contentType: input.mimeType,
     });
-    return { uploadUrl, key, expiresIn };
+    return { uploadUrl, formFields, key, expiresIn };
   }
 
   async saveMaterial(

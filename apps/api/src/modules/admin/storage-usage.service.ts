@@ -1,8 +1,16 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 
 import { madridMonthIndex, monthIndexDate } from '../../common/saas-metrics';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
+
+import { claimAlert } from './alert-state';
+
+import type { Env } from '../../config/env.schema';
+
+/** Un mismo negocio no vuelve a avisar en 30 días. */
+const USAGE_ALERT_EVERY_MINUTES = 30 * 24 * 60;
 
 /**
  * Mide el espacio que ocupa cada tenant en MinIO y lo guarda en
@@ -17,11 +25,12 @@ export class StorageUsageService {
   constructor(
     private readonly admin: PrismaAdminService,
     private readonly files: FilesService,
+    private readonly config: ConfigService<Env, true>,
   ) {}
 
   async measure(): Promise<{ tenants: number; bytes: number }> {
     const usage = await this.files.usageByTenant();
-    const tenants = await this.admin.tenant.findMany({ select: { id: true } });
+    const tenants = await this.admin.tenant.findMany({ select: { id: true, name: true } });
     const known = new Set(tenants.map((t) => t.id));
     const measuredAt = new Date();
     const month = monthIndexDate(madridMonthIndex(measuredAt));
@@ -53,10 +62,27 @@ export class StorageUsageService {
         update: { bytes: BigInt(u.bytes), objects: u.objects, byBucket: u.byBucket, measuredAt },
       });
     }
+    for (const t of tenants) await this.alertIfOver(t, usage.get(t.id)?.bytes ?? 0);
     const orphan = [...usage.keys()].filter((id) => !known.has(id)).length;
     if (orphan > 0) {
       this.logger.warn(`[storage] ${orphan} prefijo(s) de tenants que ya no existen`);
     }
     return { tenants: tenants.length, bytes: total };
+  }
+
+  private async alertIfOver(tenant: { id: string; name: string }, bytes: number): Promise<void> {
+    const limitGb = this.config.get('STORAGE_ALERT_GB', { infer: true });
+    const gb = bytes / 1024 ** 3;
+    if (!limitGb || gb <= limitGb) return;
+    if (!(await claimAlert(this.admin, 'storage_usage', tenant.id, USAGE_ALERT_EVERY_MINUTES))) {
+      return;
+    }
+    await this.admin.superAdminNotification.create({
+      data: {
+        type: 'storage.tenant_usage',
+        title: `${tenant.name} ocupa ${gb.toFixed(1)} GB de ficheros`,
+        link: `/admin/tenants/${tenant.id}`,
+      },
+    });
   }
 }

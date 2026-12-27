@@ -3,6 +3,7 @@ import request from 'supertest';
 
 import { cleanupSuperAdmins, seedSuperAdmin } from './helpers/super-admin';
 import { createTestApp } from './helpers/test-app.factory';
+import { uploadFile } from './helpers/upload';
 
 import type { INestApplication } from '@nestjs/common';
 
@@ -70,12 +71,8 @@ describe('Casos de éxito de la web de TrasterOS (e2e)', () => {
     expect(presign.body.key).toMatch(
       new RegExp(`^platform/success-stories/${id}/[0-9a-f]{8}/fachada-del-centro\\.jpg$`),
     );
-    const put = await fetch(presign.body.uploadUrl as string, {
-      method: 'PUT',
-      headers: presign.body.requiredHeaders as Record<string, string>,
-      body: JPEG,
-    });
-    expect(put.status).toBe(200);
+    const put = await uploadFile(presign.body, JPEG);
+    expect(put.ok).toBe(true);
     return presign.body.key as string;
   }
 

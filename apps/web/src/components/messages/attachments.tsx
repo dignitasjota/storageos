@@ -14,6 +14,7 @@ import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { compressImage } from '@/lib/images/compress';
+import { uploadToStorage } from '@/lib/upload';
 
 type Mime = MessageAttachmentInput['mimeType'];
 
@@ -29,7 +30,7 @@ export async function uploadMessageAttachment(
   // Una foto del móvil pesa varios MB y aquí no hace falta tanto.
   const file = await compressImage(original);
   const up = await presign(file.type as Mime);
-  const put = await fetch(up.uploadUrl, { method: 'PUT', headers: up.requiredHeaders, body: file });
+  const put = await uploadToStorage(up, file);
   if (!put.ok) throw new Error('upload_failed');
   return { key: up.key, mimeType: file.type as Mime, filename: file.name.slice(0, 200) };
 }

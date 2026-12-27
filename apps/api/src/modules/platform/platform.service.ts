@@ -280,12 +280,12 @@ export class PlatformService {
   async requestLogoUpload(mimeType: string): Promise<PlatformLogoUploadDto> {
     const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
     const key = `${PlatformService.LOGO_PREFIX}${randomUUID()}.${ext}`;
-    const { uploadUrl } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, formFields } = await this.files.getPresignedUpload({
       bucket: 'public',
       key,
       contentType: mimeType,
     });
-    return { uploadUrl, key, requiredHeaders: { 'Content-Type': mimeType } };
+    return { uploadUrl, formFields, key, requiredHeaders: { 'Content-Type': mimeType } };
   }
 
   private static readonly OG_PREFIX = 'platform/og/';
@@ -294,12 +294,12 @@ export class PlatformService {
   async requestOgImageUpload(mimeType: string): Promise<PlatformLogoUploadDto> {
     const ext = mimeType === 'image/png' ? 'png' : 'jpg';
     const key = `${PlatformService.OG_PREFIX}${randomUUID()}.${ext}`;
-    const { uploadUrl } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, formFields } = await this.files.getPresignedUpload({
       bucket: 'public',
       key,
       contentType: mimeType,
     });
-    return { uploadUrl, key, requiredHeaders: { 'Content-Type': mimeType } };
+    return { uploadUrl, formFields, key, requiredHeaders: { 'Content-Type': mimeType } };
   }
 
   async setOgImage(key: string | null): Promise<PlatformWebsiteDto> {

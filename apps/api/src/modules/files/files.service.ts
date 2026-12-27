@@ -13,6 +13,7 @@ import {
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
+import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { BadRequestException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -58,7 +59,6 @@ interface PresignArgs {
   bucket: 'plans' | 'uploads' | 'invoices' | 'reports' | 'public';
   key: string;
   contentType: string;
-  contentLengthRange?: { min: number; max: number };
   /** TTL del uploadUrl en segundos. */
   expiresIn?: number;
   /**
@@ -94,6 +94,7 @@ export class FilesService implements OnModuleInit {
   private readonly presigner: S3Client;
   private readonly publicUrl: string;
   private readonly bucketMap: Record<PresignArgs['bucket'], string>;
+  private readonly uploadMethod: 'post' | 'put';
 
   constructor(config: ConfigService<Env, true>) {
     const endpoint = `${config.get('MINIO_USE_SSL', { infer: true }) ? 'https' : 'http'}://${config.get('MINIO_ENDPOINT', { infer: true })}:${config.get('MINIO_PORT', { infer: true })}`;
@@ -116,6 +117,7 @@ export class FilesService implements OnModuleInit {
       },
       forcePathStyle: true,
     });
+    this.uploadMethod = config.get('UPLOAD_METHOD', { infer: true }) === 'put' ? 'put' : 'post';
     this.bucketMap = {
       uploads: config.get('MINIO_BUCKET_UPLOADS', { infer: true }),
       invoices: config.get('MINIO_BUCKET_INVOICES', { infer: true }),
@@ -215,22 +217,18 @@ export class FilesService implements OnModuleInit {
     await this.s3.send(new HeadBucketCommand({ Bucket: this.bucketMap.uploads }));
   }
 
-  /** Genera una URL firmada PUT para subir directamente desde el navegador. */
+  /**
+   * URL firmada PUT, sin tope de tamaño: solo para programas propios (la
+   * publicación del gateway). Lo que sube el navegador va por
+   * `getPresignedUpload`.
+   */
   async getPresignedPutUrl(args: PresignArgs): Promise<{ uploadUrl: string; expiresIn: number }> {
     const expiresIn = args.expiresIn ?? 300;
-    if (!UPLOAD_CONTENT_TYPES.has(args.contentType)) {
-      throw new BadRequestException({
-        code: 'invalid_file_type',
-        message: 'Ese tipo de fichero no está admitido',
-      });
-    }
+    this.assertUploadType(args.contentType);
     const cmd = new PutObjectCommand({
       Bucket: this.bucketMap[args.bucket],
       Key: args.key,
       ContentType: args.contentType,
-      ...(args.contentLengthRange?.max
-        ? { ContentLength: undefined } // se valida en el cliente; MinIO no soporta size en presign
-        : {}),
     });
     // Sin firmar `content-type`, quien tiene la URL guardaría el fichero con el
     // tipo que quisiera (también `text/html`, y en el bucket público).
@@ -239,6 +237,49 @@ export class FilesService implements OnModuleInit {
       ...(args.signContentType === false ? {} : { signableHeaders: new Set(['content-type']) }),
     });
     return { uploadUrl, expiresIn };
+  }
+
+  /**
+   * Subida desde el navegador con tope real de tamaño: formulario firmado
+   * (POST) que el almacén rechaza si el fichero pasa de `maxBytes` o cambia de
+   * tipo. Con `UPLOAD_METHOD=put` (vuelta atrás) devuelve la URL PUT de antes,
+   * sin tope, y `formFields` a null.
+   */
+  async getPresignedUpload(
+    args: Pick<PresignArgs, 'bucket' | 'key' | 'contentType' | 'expiresIn'> & {
+      maxBytes?: number;
+    },
+  ): Promise<{
+    uploadUrl: string;
+    expiresIn: number;
+    requiredHeaders: Record<string, string>;
+    formFields: Record<string, string> | null;
+  }> {
+    const requiredHeaders = { 'Content-Type': args.contentType };
+    if (this.uploadMethod === 'put') {
+      return { ...(await this.getPresignedPutUrl(args)), requiredHeaders, formFields: null };
+    }
+    this.assertUploadType(args.contentType);
+    const expiresIn = args.expiresIn ?? 300;
+    const { url, fields } = await createPresignedPost(this.presigner, {
+      Bucket: this.bucketMap[args.bucket],
+      Key: args.key,
+      Expires: expiresIn,
+      Fields: { ...requiredHeaders },
+      Conditions: [
+        ['content-length-range', 0, args.maxBytes ?? MAX_UPLOAD_BYTES],
+        ['eq', '$Content-Type', args.contentType],
+      ],
+    });
+    return { uploadUrl: url, expiresIn, requiredHeaders, formFields: fields };
+  }
+
+  private assertUploadType(contentType: string): void {
+    if (UPLOAD_CONTENT_TYPES.has(contentType)) return;
+    throw new BadRequestException({
+      code: 'invalid_file_type',
+      message: 'Ese tipo de fichero no está admitido',
+    });
   }
 
   /** Devuelve la URL publica (no firmada) para servir el objeto. */
@@ -513,10 +554,8 @@ export class FilesService implements OnModuleInit {
       }
       throw err;
     }
-    // La URL presignada PUT no puede limitar el tamaño (MinIO no admite
-    // content-length-range en PUT): sin este control, cualquiera con una URL de
-    // subida podía llenar el almacenamiento. Se comprueba al registrar y el
-    // objeto rechazado se borra para no dejarlo huérfano.
+    // El almacén ya corta en 20 MB (formulario firmado); aquí se aplica el tope
+    // propio de cada flujo, que suele ser menor. El objeto rechazado se borra.
     if (totalBytes !== null && totalBytes > maxBytes) {
       await this.deleteObjectQuietly(bucket, key);
       throw new BadRequestException({
@@ -580,7 +619,6 @@ export class FilesService implements OnModuleInit {
     return changes;
   }
 
-  /** Borra objetos (p. ej. archivos de conversaciones anonimizadas); best-effort. */
   /** Objetos de una carpeta subidos antes de esa fecha. */
   async listOlderThan(
     bucket: PresignArgs['bucket'],
@@ -606,6 +644,28 @@ export class FilesService implements OnModuleInit {
     return keys;
   }
 
+  /** Todos los objetos de un bucket, por tandas. */
+  async *listObjects(
+    bucket: PresignArgs['bucket'],
+  ): AsyncGenerator<{ key: string; size: number; lastModified: Date }> {
+    let token: string | undefined;
+    do {
+      const page = await this.s3.send(
+        new ListObjectsV2Command({
+          Bucket: this.bucketMap[bucket],
+          ContinuationToken: token,
+          MaxKeys: 1000,
+        }),
+      );
+      for (const obj of page.Contents ?? []) {
+        if (!obj.Key || !obj.LastModified) continue;
+        yield { key: obj.Key, size: obj.Size ?? 0, lastModified: obj.LastModified };
+      }
+      token = page.IsTruncated ? page.NextContinuationToken : undefined;
+    } while (token);
+  }
+
+  /** Borra objetos (p. ej. archivos de conversaciones anonimizadas); best-effort. */
   async deleteObjects(bucket: PresignArgs['bucket'], keys: string[]): Promise<void> {
     for (const key of keys) await this.deleteObjectQuietly(bucket, key);
   }

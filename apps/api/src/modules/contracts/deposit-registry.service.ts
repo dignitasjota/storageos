@@ -44,18 +44,19 @@ export class DepositRegistryService {
     scope?: Scope,
   ): Promise<{
     uploadUrl: string;
+    formFields: Record<string, string> | null;
     expiresIn: number;
     key: string;
     requiredHeaders: Record<string, string>;
   }> {
     await this.contracts.detail(tenantId, contractId, scope);
     const key = `${this.receiptPrefix(tenantId, contractId)}${randomUUID()}.${EXT[mimeType] ?? 'pdf'}`;
-    const { uploadUrl, expiresIn } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, expiresIn, formFields } = await this.files.getPresignedUpload({
       bucket: 'uploads',
       key,
       contentType: mimeType,
     });
-    return { uploadUrl, expiresIn, key, requiredHeaders: { 'Content-Type': mimeType } };
+    return { uploadUrl, formFields, expiresIn, key, requiredHeaders: { 'Content-Type': mimeType } };
   }
 
   async update(args: {

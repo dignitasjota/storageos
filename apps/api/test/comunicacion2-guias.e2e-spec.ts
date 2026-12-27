@@ -7,6 +7,7 @@ import { HelpImagesCleanupService } from '../src/modules/help-topics/help-images
 
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createTestApp } from './helpers/test-app.factory';
+import { uploadFile } from './helpers/upload';
 
 import type { INestApplication } from '@nestjs/common';
 
@@ -52,11 +53,7 @@ describe('Guías de ayuda: arreglos de la revisión (e2e)', () => {
       .set(adminAuth)
       .send({ mimeType, sizeBytes: bytes.length })
       .expect(200);
-    const put = await fetch(res.body.uploadUrl, {
-      method: 'PUT',
-      headers: res.body.requiredHeaders,
-      body: bytes,
-    });
+    const put = await uploadFile(res.body, bytes);
     expect(put.ok).toBe(true);
     return res.body.key as string;
   }

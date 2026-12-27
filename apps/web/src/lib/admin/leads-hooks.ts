@@ -41,6 +41,8 @@ import type {
   UpdatePlatformLeadInput,
 } from '@storageos/shared';
 
+import { uploadToStorage } from '@/lib/upload';
+
 const ROOT = ['admin', 'leads'] as const;
 
 function queryString(q: PlatformLeadsQuery): string {
@@ -280,12 +282,9 @@ export async function captureLead(
       uploadUrl: string;
       key: string;
       requiredHeaders: Record<string, string>;
+      formFields: Record<string, string> | null;
     }>('/admin/leads/capture/photo-upload-url', { method: 'POST', json: { mimeType: photo.type } });
-    const put = await fetch(up.uploadUrl, {
-      method: 'PUT',
-      headers: up.requiredHeaders,
-      body: photo,
-    });
+    const put = await uploadToStorage(up, photo);
     if (!put.ok) throw new Error('upload_failed');
     photoKey = up.key;
   }

@@ -3,6 +3,7 @@ import request from 'supertest';
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { cleanupTestTenants, setTenantFeatureOverride } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
+import { uploadFile } from './helpers/upload';
 
 import type { INestApplication } from '@nestjs/common';
 
@@ -136,11 +137,10 @@ describe('Blog: texto alternativo, nombre de la portada y entradas relacionadas 
       .send({ key: req.body.key });
     expect(early.status).toBe(400);
     expect(early.body.code).toBe('file_not_uploaded');
-    const put = await fetch(req.body.uploadUrl as string, {
-      method: 'PUT',
-      headers: req.body.requiredHeaders as Record<string, string>,
-      body: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]),
-    });
+    const put = await uploadFile(
+      req.body,
+      Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]),
+    );
     expect(put.ok).toBe(true);
 
     const ok = await request(app.getHttpServer())

@@ -670,12 +670,12 @@ export class BusinessRemindersService {
   ): Promise<ReminderReceiptUploadDto> {
     await this.findOrThrow(tenantId, id, scope);
     const key = `${tenantId}/reminders/${id}/${randomUUID()}.${RECEIPT_EXT[mimeType]}`;
-    const { uploadUrl, expiresIn } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, expiresIn, formFields } = await this.files.getPresignedUpload({
       bucket: 'uploads',
       key,
       contentType: mimeType,
     });
-    return { uploadUrl, key, expiresIn };
+    return { uploadUrl, formFields, key, expiresIn };
   }
 
   /**
