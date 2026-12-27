@@ -15,6 +15,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { IncidentsService } from '../operations/incidents.service';
 
 import { hashIngestToken } from './camera-devices.service';
+import { CameraIngestLimits } from './camera-ingest-limits';
 
 import type { CameraEvent, CameraDevice, Prisma } from '@storageos/database';
 import type {
@@ -52,6 +53,7 @@ export class CameraEventsService {
     private readonly files: FilesService,
     private readonly notifications: NotificationsService,
     private readonly incidents: IncidentsService,
+    private readonly limits: CameraIngestLimits,
   ) {}
 
   /**
@@ -59,7 +61,11 @@ export class CameraEventsService {
    * el token de ingesta del dispositivo (cross-tenant: la fuente no conoce el
    * tenant). Guarda el snapshot en MinIO (bucket privado) e inserta el evento.
    */
-  async ingest(token: string | undefined, input: IngestCameraEventInput): Promise<{ id: string }> {
+  async ingest(
+    token: string | undefined,
+    input: IngestCameraEventInput,
+    ip: string,
+  ): Promise<{ id: string }> {
     if (!token)
       throw new UnauthorizedException({ code: 'missing_token', message: 'Falta el token' });
     const device = await this.admin.cameraDevice.findUnique({
@@ -67,8 +73,10 @@ export class CameraEventsService {
       select: { id: true, tenantId: true, facilityId: true, name: true, isActive: true },
     });
     if (!device || !device.isActive) {
+      await this.limits.invalidToken(ip);
       throw new UnauthorizedException({ code: 'invalid_token', message: 'Token inválido' });
     }
+    await this.limits.device(device.id);
 
     let snapshotKey: string | null = null;
     if (input.imageBase64) {

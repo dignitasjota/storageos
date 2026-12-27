@@ -1,5 +1,10 @@
 import request from 'supertest';
 
+import {
+  CAMERA_BAD_TOKENS_PER_MINUTE,
+  CAMERA_DEVICE_EVENTS_PER_MINUTE,
+} from '../src/modules/cameras/camera-ingest-limits';
+
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { cleanupTestTenants, setTenantPlan } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -204,5 +209,33 @@ describe('Cámaras: ingesta de eventos + snapshots (e2e)', () => {
 
   it('sin autenticación no se puede listar el feed (401)', async () => {
     await request(app.getHttpServer()).get('/cameras/events').expect(401);
+  });
+
+  it('admite la ráfaga de un equipo y frena los tokens malos', async () => {
+    const owner = await registerVerifiedUser(app, 'camburst');
+    await setTenantPlan(owner.slug, 'pro');
+    const auth = { Authorization: `Bearer ${owner.accessToken}` };
+    const facility = await request(app.getHttpServer())
+      .post('/facilities')
+      .set(auth)
+      .send({ name: 'Local con alarma' });
+    const dev = await request(app.getHttpServer())
+      .post('/cameras/devices')
+      .set(auth)
+      .send({ facilityId: facility.body.id, name: 'Central', provider: 'generic' });
+    const ip = `198.51.100.${1 + Math.floor(Math.random() * 250)}`;
+    const push = (token: string) =>
+      request(app.getHttpServer())
+        .post('/webhooks/cameras/events')
+        .set('X-Forwarded-For', ip)
+        .set('X-Camera-Token', token)
+        .send({ eventType: 'motion' });
+
+    for (let i = 0; i < CAMERA_BAD_TOKENS_PER_MINUTE; i++) await push('malo').expect(401);
+    await push('malo').expect(429);
+    // El equipo de la misma IP sigue entrando, hasta su propio tope.
+    const token = dev.body.revealedIngestToken as string;
+    for (let i = 0; i < CAMERA_DEVICE_EVENTS_PER_MINUTE; i++) await push(token).expect(200);
+    await push(token).expect(429);
   });
 });

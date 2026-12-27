@@ -817,7 +817,8 @@ export class AccessVerifyService {
   private async assertControlUrlSafe(
     device: AccessDevice,
   ): Promise<{ safe: boolean; message?: string }> {
-    if (device.provider === 'http' && device.controlUrl) {
+    // Cuenta el provider que se va a usar: sin uno propio es el global.
+    if (this.locks.resolve(device.provider).name === 'http' && device.controlUrl) {
       const check = await isSafeOutboundUrl(device.controlUrl);
       if (!check.safe) {
         this.logger.warn(

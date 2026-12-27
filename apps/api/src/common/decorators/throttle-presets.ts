@@ -48,6 +48,15 @@ export const WEBHOOK_LIMIT_PER_MINUTE = 1200;
 export const ThrottleWebhook = () =>
   applyDecorators(Throttle({ default: { limit: WEBHOOK_LIMIT_PER_MINUTE, ttl: MINUTE } }));
 
+/**
+ * Ingesta de cámaras: un local manda las ráfagas de todas sus cámaras desde una
+ * sola IP. Este es el tope por IP; por equipo y por token malo hay otros dos en
+ * `CameraIngestLimits`.
+ */
+export const CAMERA_INGEST_LIMIT_PER_MINUTE = 300;
+export const ThrottleCameraIngest = () =>
+  applyDecorators(Throttle({ default: { limit: CAMERA_INGEST_LIMIT_PER_MINUTE, ttl: MINUTE } }));
+
 export const ThrottleRefresh = () =>
   applyDecorators(Throttle({ default: { limit: 30, ttl: MINUTE } }));
 

@@ -3,6 +3,12 @@ import { createHmac } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 
 import {
+  safePostJson,
+  safeRequest,
+  UnsafeDestinationError,
+} from '../../../common/security/safe-http-post';
+
+import {
   LockProvider,
   type OpenLockArgs,
   type OpenLockResult,
@@ -48,18 +54,14 @@ export class HttpLockProvider extends LockProvider {
       headers['x-storageos-signature'] = `t=${ts},v1=${hmac}`;
     }
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
-      const res = await fetch(args.controlUrl, {
-        method: 'POST',
+      // `safePostJson` comprueba la IP al conectar y no sigue redirecciones.
+      const res = await safePostJson({
+        url: args.controlUrl,
         headers,
         body,
-        signal: controller.signal,
-        // Nunca seguir redirecciones: la URL ya pasó `isSafeOutboundUrl`,
-        // pero un 30x del destino podría llevar la petición a la red interna
-        // (SSRF). Un controlador de cerradura legítimo no redirige.
-        redirect: 'manual',
+        timeoutMs: TIMEOUT_MS,
+        statusOnly: true,
       });
       if (res.status >= 300 && res.status < 400) {
         this.logger.warn(
@@ -67,7 +69,7 @@ export class HttpLockProvider extends LockProvider {
         );
         return { dispatched: false, message: 'redirect_not_allowed' };
       }
-      if (!res.ok) {
+      if (res.status < 200 || res.status >= 300) {
         this.logger.warn(`[http-lock] ${args.controlUrl} respondió ${res.status}`);
         return { dispatched: false, message: `http_${res.status}` };
       }
@@ -75,9 +77,8 @@ export class HttpLockProvider extends LockProvider {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.logger.warn(`[http-lock] fallo POST a ${args.controlUrl}: ${msg}`);
-      return { dispatched: false, message: 'http_error' };
-    } finally {
-      clearTimeout(timer);
+      const unsafe = err instanceof UnsafeDestinationError;
+      return { dispatched: false, message: unsafe ? 'control_url_unsafe' : 'http_error' };
     }
   }
 
@@ -87,19 +88,17 @@ export class HttpLockProvider extends LockProvider {
    */
   override async ping(args: OpenLockArgs): Promise<PingLockResult> {
     if (!args.controlUrl) return { supported: false, online: false };
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
-      await fetch(args.controlUrl, {
+      await safeRequest({
         method: 'HEAD',
-        signal: controller.signal,
-        redirect: 'manual',
+        url: args.controlUrl,
+        headers: {},
+        timeoutMs: TIMEOUT_MS,
+        statusOnly: true,
       });
       return { supported: true, online: true };
     } catch {
       return { supported: true, online: false };
-    } finally {
-      clearTimeout(timer);
     }
   }
 
