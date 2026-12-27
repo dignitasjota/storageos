@@ -128,12 +128,12 @@ export class PortalAccountService {
         orderBy: { createdAt: 'desc' },
       }),
       // Facturas abiertas sin un cobro en marcha: lo que de verdad tiene que pagar.
-      this.admin.invoice.findMany({
+      this.admin.forTenant(tenantId).invoice.findMany({
         where: { ...open, ...NO_PAYMENT_IN_FLIGHT },
         select: { id: true, status: true, dueDate: true, total: true, amountPaid: true },
         orderBy: { dueDate: 'asc' },
       }),
-      this.admin.invoice.findMany({
+      this.admin.forTenant(tenantId).invoice.findMany({
         where: { ...open, NOT: NO_PAYMENT_IN_FLIGHT },
         select: { total: true, amountPaid: true },
       }),

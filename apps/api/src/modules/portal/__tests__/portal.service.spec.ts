@@ -54,6 +54,7 @@ function buildFakeRedis(): {
 function buildAdmin(): {
   customer: { findFirst: jest.Mock; findMany: jest.Mock; findUniqueOrThrow: jest.Mock };
   tenant: { findUnique: jest.Mock; findFirst: jest.Mock; findUniqueOrThrow: jest.Mock };
+  forTenant: jest.Mock;
 } {
   const fullCustomer = {
     id: CUSTOMER,
@@ -67,7 +68,9 @@ function buildAdmin(): {
     // `verifyPortalToken` comprueba que el negocio sigue activo.
     tenant: { status: 'active', deletedAt: null },
   };
-  return {
+  const admin = {
+    // El cliente atado a un tenant usa los mismos dobles.
+    forTenant: jest.fn((): unknown => admin),
     customer: {
       // `consumeMagicLink` (PR4 del portal) lee el customer con `findFirst`
       // (deletedAt:null) y usa sus campos para el displayName de la sesión.
@@ -98,6 +101,7 @@ function buildAdmin(): {
       }),
     },
   };
+  return admin;
 }
 
 function buildService(opts: { portalSecret?: string | undefined } = {}) {

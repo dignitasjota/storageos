@@ -82,7 +82,7 @@ export class PortalContractToolsService implements OnModuleDestroy {
     contractId: string,
   ): Promise<PortalContractDetailDto> {
     const c = await this.own(tenantId, customerId, contractId);
-    const events = await this.admin.contractEvent.findMany({
+    const events = await this.admin.forTenant(tenantId).contractEvent.findMany({
       where: { contractId, eventType: { in: ['price_changed', 'note_added'] } },
       orderBy: { occurredAt: 'asc' },
       select: { eventType: true, payload: true, occurredAt: true },
@@ -301,7 +301,9 @@ export class PortalContractToolsService implements OnModuleDestroy {
     try {
       await this.invoices.assertCanIssue(tenantId, draft.id);
     } catch (err) {
-      await this.admin.invoice.update({ where: { id: draft.id }, data: { deletedAt: new Date() } });
+      await this.admin
+        .forTenant(tenantId)
+        .invoice.update({ where: { id: draft.id }, data: { deletedAt: new Date() } });
       this.logger.warn(`[adelanto] contrato ${contractId}: ${String(err)}`);
       throw new BadRequestException({
         code: 'advance_not_available',
