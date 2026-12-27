@@ -1133,7 +1133,7 @@ export class WhatsappAssistantService {
     conversationId: string,
     limit: number,
   ): Promise<boolean> {
-    return this.admin.$transaction(async (tx) => {
+    return this.admin.forTenant(tenantId).$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`wa-ai:${tenantId}`}))`;
       const [sent, pending] = await Promise.all([
         this.repliesThisMonth(tenantId, 'platform', tx),
@@ -1252,11 +1252,11 @@ export class WhatsappAssistantService {
     const { tenantId, conversationId } = args;
     const settings = await this.admin.tenantWhatsappSettings.findUnique({ where: { tenantId } });
     if (!settings?.enabled || !settings.assistantEnabled) return;
-    const conversation = await this.admin.whatsappConversation.findUnique({
+    const conversation = await this.admin.forTenant(tenantId).whatsappConversation.findUnique({
       where: { id: conversationId },
     });
     if (!conversation?.assistantEnabled) return;
-    if (!(await this.isLatestInbound(conversationId, args.messageId))) return; // responde a ese
+    if (!(await this.isLatestInbound(args.tenantId, conversationId, args.messageId))) return; // responde a ese
     if (!(await tenantHasFeature(this.admin, tenantId, 'whatsapp_business'))) return;
 
     const tenant = await this.admin.tenant.findUnique({
@@ -1283,7 +1283,7 @@ export class WhatsappAssistantService {
 
     const name = conversation.contactName ?? null;
     // Tope por conversación: si alguien escribe sin parar, pasa a una persona.
-    const recentReplies = await this.admin.whatsappMessage.count({
+    const recentReplies = await this.admin.forTenant(tenantId).whatsappMessage.count({
       where: {
         conversationId,
         sender: 'assistant',
@@ -1304,15 +1304,19 @@ export class WhatsappAssistantService {
     try {
       await this.answer({ ...args, settings, conversation, tenant, resolved });
     } finally {
-      await this.admin.whatsappConversation.updateMany({
+      await this.admin.forTenant(tenantId).whatsappConversation.updateMany({
         where: { id: conversationId, aiPendingSince: { not: null } },
         data: { aiPendingSince: null },
       });
     }
   }
 
-  private async isLatestInbound(conversationId: string, messageId: string): Promise<boolean> {
-    const latest = await this.admin.whatsappMessage.findFirst({
+  private async isLatestInbound(
+    tenantId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<boolean> {
+    const latest = await this.admin.forTenant(tenantId).whatsappMessage.findFirst({
       where: { conversationId, direction: 'in' },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       select: { id: true },
@@ -1321,13 +1325,17 @@ export class WhatsappAssistantService {
   }
 
   /** Sigue tocando responder: el asistente está activo y no ha llegado otro mensaje. */
-  private async stillDue(conversationId: string, messageId: string): Promise<boolean> {
+  private async stillDue(
+    tenantId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<boolean> {
     const [conversation, latest] = await Promise.all([
-      this.admin.whatsappConversation.findUnique({
+      this.admin.forTenant(tenantId).whatsappConversation.findUnique({
         where: { id: conversationId },
         select: { assistantEnabled: true },
       }),
-      this.isLatestInbound(conversationId, messageId),
+      this.isLatestInbound(tenantId, conversationId, messageId),
     ]);
     return !!conversation?.assistantEnabled && latest;
   }
@@ -1350,7 +1358,7 @@ export class WhatsappAssistantService {
       orderBy: { position: 'asc' },
       take: 30,
     });
-    const history = await this.admin.whatsappMessage.findMany({
+    const history = await this.admin.forTenant(tenantId).whatsappMessage.findMany({
       where: { conversationId, status: { not: 'failed' } },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: HISTORY_MESSAGES,
@@ -1362,7 +1370,7 @@ export class WhatsappAssistantService {
 
     // Una reserva viva por conversación; si caducó o se canceló, puede reservar otra.
     const linkedContract = conversation.contractId
-      ? await this.admin.contract.findUnique({
+      ? await this.admin.forTenant(tenantId).contract.findUnique({
           where: { id: conversation.contractId },
           select: { status: true, deletedAt: true },
         })
@@ -1406,7 +1414,7 @@ export class WhatsappAssistantService {
     }
     // Mientras el modelo pensaba (segundos) pudo escribir otra vez el cliente o
     // responder el equipo: entonces esta respuesta ya no toca.
-    if (!(await this.stillDue(conversationId, args.messageId))) return;
+    if (!(await this.stillDue(args.tenantId, conversationId, args.messageId))) return;
     if (!completion || !used) {
       await this.handOff(tenantId, conversationId, name, {
         note: 'El asistente no ha podido responder porque la IA ha fallado: contesta tú.',
@@ -1429,7 +1437,7 @@ export class WhatsappAssistantService {
     const intentRaw = INTENT_MARKER_RE.exec(raw)?.[1]?.toLowerCase() ?? null;
     const intent: WhatsappIntent | null = isWhatsappIntent(intentRaw) ? intentRaw : null;
     if (intent && intent !== conversation.intent) {
-      await this.admin.whatsappConversation.update({
+      await this.admin.forTenant(tenantId).whatsappConversation.update({
         where: { id: conversationId },
         data: { intent },
       });
@@ -1446,7 +1454,7 @@ export class WhatsappAssistantService {
     }
     const detected = LANGUAGE_MARKER_RE.exec(raw)?.[1]?.toLowerCase() ?? null;
     if (detected && detected !== conversation.language) {
-      await this.admin.whatsappConversation.update({
+      await this.admin.forTenant(tenantId).whatsappConversation.update({
         where: { id: conversationId },
         data: { language: detected },
       });
@@ -1523,7 +1531,7 @@ export class WhatsappAssistantService {
       },
     });
     if (!error) {
-      await this.admin.whatsappConversation.update({
+      await this.admin.forTenant(settings.tenantId).whatsappConversation.update({
         where: { id: conversation.id },
         data: { lastMessageAt: now, lastMessagePreview: body.slice(0, PREVIEW_LENGTH) },
       });
@@ -1617,11 +1625,11 @@ export class WhatsappAssistantService {
       this.logger.warn(`whatsapp-assistant: reserva fallida (${kind})`);
       return fail(kind === 'coupon' ? reasons.error : reasons[kind]);
     }
-    const created = await this.admin.contract.findUnique({
+    const created = await this.admin.forTenant(args.tenantId).contract.findUnique({
       where: { id: result.contractId },
       select: { customerId: true },
     });
-    await this.admin.whatsappConversation.update({
+    await this.admin.forTenant(args.tenantId).whatsappConversation.update({
       where: { id: args.conversationId },
       // La conversación pasa a la ficha del inquilino; el recordatorio vuelve a
       // estar disponible para esta reserva.
@@ -1674,7 +1682,7 @@ export class WhatsappAssistantService {
       throw new NotFoundException({ code: 'conversation_not_found', message: 'No encontrada' });
     }
     const [rows, faqs, landing] = await Promise.all([
-      this.admin.whatsappMessage.findMany({
+      this.admin.forTenant(tenantId).whatsappMessage.findMany({
         where: { conversationId, status: { not: 'failed' } },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: HISTORY_MESSAGES,
@@ -1723,7 +1731,7 @@ export class WhatsappAssistantService {
         summary = null;
       }
     }
-    await this.admin.whatsappConversation.update({
+    await this.admin.forTenant(tenantId).whatsappConversation.update({
       where: { id: conversationId },
       data: { assistantEnabled: false, ...(summary ? { handoffSummary: summary } : {}) },
     });

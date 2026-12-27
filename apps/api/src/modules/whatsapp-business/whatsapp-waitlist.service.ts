@@ -96,7 +96,7 @@ export class WhatsappWaitlistService {
         status: 'sent',
       },
     });
-    await this.admin.whatsappConversation.update({
+    await this.admin.forTenant(p.tenantId).whatsappConversation.update({
       where: { id: conversation.id },
       data: { lastMessageAt: now, lastMessagePreview: body.slice(0, 120) },
     });

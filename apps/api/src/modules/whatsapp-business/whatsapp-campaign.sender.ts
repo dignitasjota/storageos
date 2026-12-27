@@ -127,7 +127,7 @@ export class WhatsappCampaignSender {
         status: 'sent',
       },
     });
-    await this.admin.whatsappConversation.update({
+    await this.admin.forTenant(args.tenantId).whatsappConversation.update({
       where: { id: conversation.id },
       data: { lastMessageAt: now, lastMessagePreview: body.slice(0, 120) },
     });
@@ -193,7 +193,7 @@ export class WhatsappCampaignSender {
         status: 'sent',
       },
     });
-    await this.admin.whatsappConversation.update({
+    await this.admin.forTenant(args.tenantId).whatsappConversation.update({
       where: { id: conversation.id },
       data: { lastMessageAt: now, lastMessagePreview: body.slice(0, 120) },
     });
