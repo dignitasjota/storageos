@@ -42,8 +42,14 @@ export function useUpdateTenantRole() {
 export function useDeleteTenantRole() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => apiFetch<void>(`/settings/roles/${id}`, { method: 'DELETE' }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: tenantRolesKey }),
+    mutationFn: ({ id, moveTo }: { id: string; moveTo?: string }) =>
+      apiFetch<void>(`/settings/roles/${id}${moveTo ? `?moveTo=${moveTo}` : ''}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: tenantRolesKey });
+      void qc.invalidateQueries({ queryKey: usersQueryKey });
+    },
   });
 }
 

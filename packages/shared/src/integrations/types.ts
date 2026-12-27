@@ -12,6 +12,10 @@ export interface ApiKeyDto {
   scopes: ApiKeyScope[];
   lastUsedAt: string | null;
   revokedAt: string | null;
+  /** null = no caduca. */
+  expiresAt: string | null;
+  /** Rotada: vale hasta `expiresAt` y ya no se puede rotar otra vez. */
+  rotatedAt: string | null;
   createdAt: string;
   createdByUserId: string;
 }

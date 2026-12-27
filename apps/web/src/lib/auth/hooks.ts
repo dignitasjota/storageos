@@ -164,12 +164,14 @@ export function useVerifyEmail() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: VerifyEmailInput) =>
-      apiFetch<AuthSuccessResponse>('/auth/verify-email', {
+      apiFetch<LoginResponse>('/auth/verify-email', {
         method: 'POST',
         json: input,
         requiresAuth: false,
       }),
     onSuccess: (data) => {
+      // Falta el segundo paso: todavía no hay sesión.
+      if (!('accessToken' in data)) return;
       rememberTenantSlug(data.tenant.slug);
       useAuthStore.getState().setAccessToken(data.accessToken);
       markAppActive();

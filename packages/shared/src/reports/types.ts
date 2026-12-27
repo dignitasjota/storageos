@@ -434,7 +434,7 @@ export interface BenchmarkMetricDto {
   p75: number;
   /** Valor del tenant que consulta. */
   mine: number;
-  /** Percentil (0-100) del tenant: % de operadores del sector por debajo de su valor. */
+  /** Decena (0-100) del % de operadores del sector por debajo de su valor. */
   myPercentile: number;
 }
 
@@ -446,7 +446,7 @@ export interface BenchmarkMetricDto {
  */
 export interface BenchmarkDto {
   available: boolean;
-  /** Número de operadores anónimos incluidos en la muestra. */
+  /** Tramo de la muestra («al menos N»); 0 sin muestra suficiente. */
   sampleSize: number;
   /** % de trasteros ocupados sobre el total. */
   occupancy?: BenchmarkMetricDto;

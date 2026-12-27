@@ -32,6 +32,7 @@ import {
   WEB_HERO_MIME_TYPES,
 } from '@storageos/shared';
 
+import { notifyClaimConflict, UNVERIFIED_DOMAIN_HOLD_DAYS } from '../../common/claim-conflict';
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { recordDomainCleanup } from '../../common/domain-cleanup';
 import { tenantServerConversionActive } from '../../common/ga4-server-conversion';
@@ -81,9 +82,6 @@ function accessAlertSettings(value: unknown): TenantAccessSettingsResponse['acce
     ...(value as Partial<TenantAccessSettingsResponse['accessAlerts']>),
   };
 }
-
-/** Días que una cuenta conserva un dominio propio que no ha verificado. */
-export const UNVERIFIED_DOMAIN_HOLD_DAYS = 7;
 
 /** Host de una URL en minúsculas, o null si no es una URL. */
 function hostnameOf(url: string): string | null {
@@ -828,9 +826,10 @@ export class TenantSettingsService {
     }
     // Activo (o en pausa por plan): sigue siendo suyo.
     if (taken.customDomainVerifiedAt || taken.customDomainPausedVerifiedAt) {
+      await notifyClaimConflict(this.admin, { tenantId, kind: 'custom_domain', value: domain });
       throw new ConflictException({
         code: 'domain_taken',
-        message: 'Ese dominio ya está en uso por otra cuenta. Si es tuyo, escríbenos a soporte.',
+        message: 'Ese dominio no se puede usar. Si es tuyo, escríbenos a soporte.',
       });
     }
     // Cuándo lo pidió: el último cambio de marca que lo dejó puesto.
@@ -847,10 +846,11 @@ export class TenantSettingsService {
       ? requested.occurredAt.getTime() + UNVERIFIED_DOMAIN_HOLD_DAYS * 24 * 60 * 60 * 1000
       : 0;
     if (holdUntil > Date.now()) {
+      await notifyClaimConflict(this.admin, { tenantId, kind: 'custom_domain', value: domain });
       throw new ConflictException({
         code: 'domain_pending_elsewhere',
-        message: `Otra cuenta pidió ese dominio hace menos de ${UNVERIFIED_DOMAIN_HOLD_DAYS} días y aún no lo ha verificado. Si es tuyo, vuelve a intentarlo cuando pasen o escríbenos a soporte.`,
-        details: { availableFrom: new Date(holdUntil).toISOString() },
+        message:
+          'Ese dominio todavía no está disponible. Si es tuyo, vuelve a intentarlo dentro de unos días o escríbenos a soporte.',
       });
     }
     await this.admin.tenant.update({
@@ -1001,7 +1001,7 @@ export class TenantSettingsService {
         if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
           throw new ConflictException({
             code: 'domain_taken',
-            message: 'Ese dominio ya está en uso por otra cuenta',
+            message: 'Ese dominio no se puede usar. Si es tuyo, escríbenos a soporte.',
           });
         }
         throw err;

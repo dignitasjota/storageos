@@ -74,6 +74,7 @@ const EXACT: Record<string, string> = {
   'coupon.settings_changed': 'Cupón de reserva sin terminar · cambiado',
   'integration.api_key_created': 'Clave de API · creada',
   'integration.api_key_revoked': 'Clave de API · revocada',
+  'integration.api_key_rotated': 'Clave de API · rotada',
   'integration.webhook_created': 'Webhook · creado',
   'integration.webhook_updated': 'Webhook · cambiado',
   'integration.webhook_revoked': 'Webhook · revocado',

@@ -4,6 +4,7 @@ import {
   PERMISSION_ACTION_LABELS,
   PERMISSION_RESOURCE_LABELS,
   Permissions,
+  permissionsForRole,
   ROLE_TEMPLATES,
   summarizePermissions,
   type Permission,
@@ -28,6 +29,13 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   Table,
   TableBody,
@@ -65,22 +73,34 @@ export default function RolesPage() {
   const del = useDeleteTenantRole();
   const [editing, setEditing] = useState<TenantRoleDto | null>(null);
   const [creating, setCreating] = useState(false);
+  const [removing, setRemoving] = useState<TenantRoleDto | null>(null);
+
+  function destroy(id: string, moveTo?: string) {
+    del.mutate(
+      { id, ...(moveTo ? { moveTo } : {}) },
+      {
+        onSuccess: () => {
+          toast.success('Rol borrado');
+          setRemoving(null);
+        },
+        onError: (err) =>
+          toast.error(err instanceof ApiError ? err.body.message : 'No se ha podido borrar'),
+      },
+    );
+  }
 
   async function remove(r: TenantRoleDto) {
+    // Con gente dentro hay que elegir a qué rol pasa.
+    if (r.userCount + r.invitationCount > 0) {
+      setRemoving(r);
+      return;
+    }
     const ok = await ask({
       title: `¿Borrar el rol «${r.name}»?`,
-      description:
-        r.userCount > 0
-          ? `${r.userCount === 1 ? 'La persona que lo tiene vuelve' : `Las ${r.userCount} personas que lo tienen vuelven`} a los permisos de su rol (gestor, personal o solo lectura).`
-          : 'Nadie lo tiene asignado.',
+      description: 'Nadie lo tiene asignado.',
       destructive: true,
     });
-    if (!ok) return;
-    del.mutate(r.id, {
-      onSuccess: () => toast.success('Rol borrado'),
-      onError: (err) =>
-        toast.error(err instanceof ApiError ? err.body.message : 'No se ha podido borrar'),
-    });
+    if (ok) destroy(r.id);
   }
 
   function actions(r: TenantRoleDto) {
@@ -185,6 +205,16 @@ export default function RolesPage() {
         </>
       )}
 
+      {removing && (
+        <MoveAndDeleteDialog
+          role={removing}
+          others={(roles.data ?? []).filter((r) => r.id !== removing.id)}
+          pending={del.isPending}
+          onClose={() => setRemoving(null)}
+          onConfirm={(moveTo) => destroy(removing.id, moveTo)}
+        />
+      )}
+
       {(creating || editing) && (
         <RoleDialog
           role={editing}
@@ -195,6 +225,89 @@ export default function RolesPage() {
         />
       )}
     </div>
+  );
+}
+
+const BASE_ROLE_LABELS = {
+  manager: 'Gestor',
+  staff: 'Personal',
+  readonly: 'Solo lectura',
+} as const;
+type BaseRole = keyof typeof BASE_ROLE_LABELS;
+
+function MoveAndDeleteDialog({
+  role,
+  others,
+  pending,
+  onClose,
+  onConfirm,
+}: {
+  role: TenantRoleDto;
+  others: TenantRoleDto[];
+  pending: boolean;
+  onClose: () => void;
+  onConfirm: (moveTo: string) => void;
+}) {
+  const [moveTo, setMoveTo] = useState('');
+  const targetPerms: readonly string[] =
+    moveTo in BASE_ROLE_LABELS
+      ? permissionsForRole(moveTo as BaseRole)
+      : (others.find((r) => r.id === moveTo)?.permissions ?? []);
+  const gained = targetPerms.filter((p) => !role.permissions.includes(p as Permission));
+  const { userCount: users, invitationCount: invitations } = role;
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>¿Borrar el rol «{role.name}»?</DialogTitle>
+          <DialogDescription>
+            Lo {users === 1 ? 'tiene 1 persona' : `tienen ${users} personas`}
+            {invitations > 0 &&
+              ` y ${invitations === 1 ? '1 invitación sin aceptar' : `${invitations} invitaciones sin aceptar`}`}
+            . Elige a qué rol pasan.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-1.5">
+          <Label htmlFor="move-to">Pasan a</Label>
+          <Select value={moveTo} onValueChange={setMoveTo}>
+            <SelectTrigger id="move-to">
+              <SelectValue placeholder="Elige un rol" />
+            </SelectTrigger>
+            <SelectContent>
+              {Object.entries(BASE_ROLE_LABELS).map(([value, label]) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+              {others.map((r) => (
+                <SelectItem key={r.id} value={r.id}>
+                  {r.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {gained.length > 0 && (
+            <p className="text-sm text-destructive">
+              Ojo: ese rol da {gained.length === 1 ? '1 permiso' : `${gained.length} permisos`} que
+              ahora no tienen.
+            </p>
+          )}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={pending}>
+            Cancelar
+          </Button>
+          <Button
+            variant="destructive"
+            onClick={() => onConfirm(moveTo)}
+            disabled={!moveTo || pending}
+          >
+            Borrar rol
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

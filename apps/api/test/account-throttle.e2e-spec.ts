@@ -50,8 +50,16 @@ describe('Freno por cuenta (e2e)', () => {
   }
 
   it('el límite por IP se cuenta en Redis, lo comparten las réplicas y el corte no se alarga', async () => {
-    const redis = app.get(RateLimitRedis);
-    const replicas = [new RedisThrottlerStorage(redis), new RedisThrottlerStorage(redis)];
+    // La misma conexión de la aplicación pero sin su plazo de 1 s: en una máquina
+    // cargada una orden puede tardar más, el almacenamiento pasa a contar en memoria
+    // y cada réplica cuenta por su lado. Aquí un fallo de Redis tiene que verse.
+    const client = (await app
+      .get(RateLimitRedis)
+      .run(async (c) => c.duplicate({ commandTimeout: 10_000, enableOfflineQueue: true })))!;
+    const redis = { run: <T>(work: (c: typeof client) => Promise<T>) => work(client) };
+    const replicas = [0, 1].map(
+      () => new RedisThrottlerStorage(redis as unknown as RateLimitRedis),
+    );
     const key = `spec-${run}`;
     const hit = (i: number) => replicas[i % 2]!.increment(key, 60_000, 3, 60_000, 'default');
     await hit(0);
@@ -62,7 +70,9 @@ describe('Freno por cuenta (e2e)', () => {
     const later = await hit(4);
     expect(later.isBlocked).toBe(true);
     expect(later.timeToBlockExpire).toBeLessThanOrEqual(blocked.timeToBlockExpire);
-    await redis.run((c) => c.del(`thr:block:default:${key}`));
+    await expect(client.pttl(`thr:block:default:${key}`)).resolves.toBeGreaterThan(0);
+    await client.del(`thr:block:default:${key}`);
+    client.disconnect();
     replicas.forEach((r) => r.onApplicationShutdown());
   });
 

@@ -10,7 +10,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
-import { twoFactorRequiredFor } from '@storageos/shared';
+import { permissionsForRole, twoFactorRequiredFor } from '@storageos/shared';
 
 import { insensitiveEquals } from '../../common/insensitive-match';
 import { escapeHtml } from '../../common/tenant-email-layout';
@@ -220,6 +220,38 @@ export class UsersService {
     }
   }
 
+  /**
+   * «Gestionar usuarios» no alcanza a quien tiene algún permiso que tú no
+   * tienes (si no, un rol a medida podía degradar o desactivar a los
+   * gestores). El propietario puede siempre.
+   */
+  private async assertCanActOn(
+    actor: {
+      tenantId: string;
+      actorRole: UserRole;
+      actorPermissions?: readonly string[] | undefined;
+    },
+    target: { role: string; tenantRoleId: string | null },
+  ): Promise<void> {
+    if (actor.actorRole === 'owner') return;
+    const mine = new Set<string>(actor.actorPermissions ?? permissionsForRole(actor.actorRole));
+    const custom = target.tenantRoleId
+      ? await this.admin.tenantRole.findFirst({
+          where: { id: target.tenantRoleId, tenantId: actor.tenantId },
+          select: { permissions: true },
+        })
+      : null;
+    const theirs: readonly string[] =
+      custom?.permissions ?? permissionsForRole(target.role as UserRole);
+    if (theirs.some((p) => !mine.has(p))) {
+      throw new ForbiddenException({
+        message:
+          'Esa persona tiene permisos que tú no tienes. Solo el propietario puede cambiarla o desactivarla.',
+        code: 'target_has_more_permissions',
+      });
+    }
+  }
+
   // ============================= lectura ===================================
 
   async list(tenantId: string): Promise<UserDetailDto[]> {
@@ -259,6 +291,7 @@ export class UsersService {
     tenantId: string;
     actorUserId: string;
     actorRole: UserRole;
+    actorPermissions?: readonly string[] | undefined;
     targetUserId: string;
     input: UpdateUserInput;
     meta: RequestMeta;
@@ -278,6 +311,17 @@ export class UsersService {
           'No se puede modificar el rol o desactivar al owner. Usa transfer-ownership primero.',
         code: 'owner_required',
       });
+    }
+
+    if (target.id === args.actorUserId) {
+      if (args.actorRole !== 'owner' && (wantsChangeRole || wantsDeactivate)) {
+        throw new BadRequestException({
+          message: 'No puedes cambiar tu propio rol ni desactivarte',
+          code: 'cannot_target_self',
+        });
+      }
+    } else {
+      await this.assertCanActOn(args, target);
     }
 
     // Solo owner puede asignar role manager (manager puede asignar staff/readonly).
@@ -355,6 +399,8 @@ export class UsersService {
   async deactivate(args: {
     tenantId: string;
     actorUserId: string;
+    actorRole: UserRole;
+    actorPermissions?: readonly string[] | undefined;
     targetUserId: string;
     meta: RequestMeta;
   }): Promise<void> {
@@ -374,6 +420,7 @@ export class UsersService {
         code: 'owner_required',
       });
     }
+    await this.assertCanActOn(args, target);
     if (!target.isActive) return;
 
     await this.admin.user.update({

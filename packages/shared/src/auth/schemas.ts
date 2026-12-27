@@ -167,6 +167,12 @@ export const Verify2faSetupSchema = z.object({
 });
 export type Verify2faSetupInput = z.infer<typeof Verify2faSetupSchema>;
 
+/** POST /auth/2fa/setup — body. Activar pide la contraseña actual. */
+export const Setup2faSchema = z.object({
+  currentPassword: z.string().min(1, 'La contraseña actual es obligatoria'),
+});
+export type Setup2faInput = z.infer<typeof Setup2faSchema>;
+
 /** POST /auth/2fa/disable — body. Requiere password + un metodo de prueba. */
 export const Disable2faSchema = z
   .object({

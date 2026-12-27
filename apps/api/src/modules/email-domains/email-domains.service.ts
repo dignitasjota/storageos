@@ -19,6 +19,7 @@ import {
   type UpsertEmailDomainInput,
 } from '@storageos/shared';
 
+import { notifyClaimConflict, UNVERIFIED_DOMAIN_HOLD_DAYS } from '../../common/claim-conflict';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { AuditService } from '../auth/audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -92,13 +93,7 @@ export class EmailDomainsService {
         message: 'Ese dominio es de la plataforma. Usa el dominio de tu negocio.',
       });
     }
-    const taken = await this.admin.tenantEmailDomain.findUnique({ where: { domain } });
-    if (taken && taken.tenantId !== actor.tenantId) {
-      throw new ConflictException({
-        code: 'domain_taken',
-        message: 'Ese dominio ya está en uso en otra cuenta.',
-      });
-    }
+    await this.claimDomain(actor, domain);
 
     const current = await this.admin.tenantEmailDomain.findUnique({
       where: { tenantId: actor.tenantId },
@@ -158,10 +153,7 @@ export class EmailDomainsService {
       } catch (err) {
         // Dos altas a la vez (otra cuenta con el mismo dominio, o un doble clic).
         if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-          throw new ConflictException({
-            code: 'domain_taken',
-            message: 'Ese dominio ya está en uso en otra cuenta.',
-          });
+          throw await this.domainTaken(actor.tenantId, domain);
         }
         throw err;
       }
@@ -178,6 +170,69 @@ export class EmailDomainsService {
       userAgent: actor.userAgent ?? null,
     });
     return this.toDto(row, true);
+  }
+
+  /**
+   * Comprueba que el dominio no lo tiene otra cuenta. Si lo pidió hace más de
+   * {@link UNVERIFIED_DOMAIN_HOLD_DAYS} días y nunca ha demostrado que es suyo,
+   * se le quita: no puede bloquear para siempre al dueño real.
+   */
+  private async claimDomain(actor: Actor, domain: string): Promise<void> {
+    const taken = await this.admin.tenantEmailDomain.findUnique({ where: { domain } });
+    if (!taken || taken.tenantId === actor.tenantId) return;
+    if (!(await this.isAbandoned(taken))) throw await this.domainTaken(actor.tenantId, domain);
+    const released = await this.admin.tenantEmailDomain.deleteMany({
+      where: {
+        id: taken.id,
+        tenantId: taken.tenantId,
+        domain,
+        verifiedAt: null,
+        ownershipVerifiedAt: null,
+      },
+    });
+    if (released.count === 0) throw await this.domainTaken(actor.tenantId, domain);
+    await this.audit.write({
+      tenantId: taken.tenantId,
+      userId: null,
+      action: 'tenant.email_domain.released',
+      entityType: 'TenantEmailDomain',
+      entityId: taken.id,
+      changes: { domain },
+      ipAddress: actor.ipAddress ?? null,
+      userAgent: actor.userAgent ?? null,
+    });
+    await this.notify(taken.tenantId, {
+      title: `Se ha quitado el dominio ${domain}`,
+      body: `Llevaba más de ${UNVERIFIED_DOMAIN_HOLD_DAYS} días sin verificarse. Si es tuyo, vuelve a añadirlo en Configuración → Correo y publica los registros DNS.`,
+    });
+  }
+
+  private async isAbandoned(row: TenantEmailDomain): Promise<boolean> {
+    if (row.status === 'verified' || row.verifiedAt || row.ownershipVerifiedAt) return false;
+    // Cuándo lo pidió por primera vez: volver a guardarlo no reinicia el plazo.
+    const first = await this.admin.auditLog.findFirst({
+      where: {
+        tenantId: row.tenantId,
+        action: 'tenant.email_domain.updated',
+        changes: { path: ['domain'], equals: row.domain },
+      },
+      orderBy: { occurredAt: 'asc' },
+      select: { occurredAt: true },
+    });
+    const since = first?.occurredAt ?? row.createdAt;
+    if (since.getTime() + UNVERIFIED_DOMAIN_HOLD_DAYS * 24 * 60 * 60 * 1000 > Date.now()) {
+      return false;
+    }
+    // Puede haber publicado el TXT sin volver a pulsar «Verificar».
+    return !(await this.ownership.check(row.domain, row.ownershipToken));
+  }
+
+  private async domainTaken(tenantId: string, domain: string): Promise<ConflictException> {
+    await notifyClaimConflict(this.admin, { tenantId, kind: 'email_domain', value: domain });
+    return new ConflictException({
+      code: 'domain_taken',
+      message: 'Ese dominio no se puede usar. Si es tuyo, escríbenos a soporte.',
+    });
   }
 
   /** Pide a Brevo que compruebe los DNS del tenant. */

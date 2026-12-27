@@ -1,4 +1,11 @@
-import { computeMetric, median, percentile, percentileRank } from '../benchmark.util';
+import {
+  computeMetric,
+  median,
+  percentile,
+  percentileRank,
+  roundTo,
+  sampleBracket,
+} from '../benchmark.util';
 
 describe('benchmark.util', () => {
   describe('percentile / median', () => {
@@ -37,19 +44,30 @@ describe('benchmark.util', () => {
   });
 
   describe('computeMetric', () => {
-    it('devuelve mediana/p25/p75/mine/percentil redondeados', () => {
-      const m = computeMetric([10, 20, 30, 40, 50], 40);
-      expect(m.median).toBe(30);
-      expect(m.p25).toBe(20);
-      expect(m.p75).toBe(40);
-      expect(m.mine).toBe(40);
-      expect(m.myPercentile).toBe(60); // 3 de 5 por debajo de 40
+    it('redondea las cifras del sector y baja el percentil a la decena', () => {
+      const m = computeMetric([41.3, 52.9, 63.1, 77.4, 88.8, 91, 99], 77.4, 5);
+      expect(m.median).toBe(75);
+      expect(m.p25).toBe(60);
+      expect(m.p75).toBe(90);
+      expect(m.mine).toBe(77.4); // lo propio, exacto
+      expect(m.myPercentile).toBe(40); // 3 de 7 = 42,9 %
     });
 
     it('no muta el array de entrada', () => {
       const input = [3, 1, 2];
-      computeMetric(input, 2);
+      computeMetric(input, 2, 1);
       expect(input).toEqual([3, 1, 2]);
     });
+  });
+
+  it('roundTo admite pasos con decimales', () => {
+    expect(roundTo(7.74, 0.5)).toBe(7.5);
+    expect(roundTo(7.76, 0.5)).toBe(8);
+  });
+
+  it('sampleBracket publica tramos, nunca la cifra exacta', () => {
+    expect([0, 9, 10, 19, 20, 49, 74, 1500].map(sampleBracket)).toEqual([
+      0, 0, 10, 10, 20, 30, 50, 1000,
+    ]);
   });
 });

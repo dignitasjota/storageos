@@ -1,3 +1,4 @@
+import { PrismaClient } from '@storageos/database';
 import request from 'supertest';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
@@ -145,6 +146,54 @@ describe('Dominio propio de correo del tenant (e2e)', () => {
       .set(bAuth);
     expect(pending.body.emailDomain.status).toBe('pending');
   });
+
+  it('una reclamación sin verificar caduca y otra cuenta puede usar el dominio', async () => {
+    const squatter = await registerVerifiedUser(app, 'maildomainsquat');
+    const real = await registerVerifiedUser(app, 'maildomainreal');
+    await setTenantPlan(squatter.slug, 'pro');
+    await setTenantPlan(real.slug, 'pro');
+    const domain = `noowner-claim-${stamp}.es`;
+    const put = (token: string) =>
+      request(app.getHttpServer())
+        .put('/settings/tenant/email-domain')
+        .set({ Authorization: `Bearer ${token}` })
+        .send({ domain });
+
+    await put(squatter.accessToken).expect(200);
+    const recent = await put(real.accessToken);
+    expect(recent.status).toBe(409);
+    expect(recent.body.code).toBe('domain_taken');
+    expect(recent.body.message).not.toContain('otra cuenta');
+
+    const admin = new PrismaClient({
+      datasources: { db: { url: process.env.DATABASE_ADMIN_URL! } },
+    });
+    try {
+      // El super admin se entera (una sola vez aunque se insista).
+      await put(real.accessToken).expect(409);
+      const notices = await admin.superAdminNotification.findMany({
+        where: { type: 'tenant.claim_conflict', body: { contains: domain } },
+      });
+      expect(notices).toHaveLength(1);
+
+      const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+      const row = await admin.tenantEmailDomain.findUniqueOrThrow({ where: { domain } });
+      await admin.tenantEmailDomain.update({ where: { id: row.id }, data: { createdAt: old } });
+      await admin.auditLog.updateMany({
+        where: { tenantId: row.tenantId, action: 'tenant.email_domain.updated' },
+        data: { occurredAt: old },
+      });
+      // Volver a guardarlo no reinicia el plazo.
+      await put(squatter.accessToken).expect(200);
+
+      await put(real.accessToken).expect(200);
+      const current = await admin.tenantEmailDomain.findUniqueOrThrow({ where: { domain } });
+      expect(current.tenantId).not.toBe(row.tenantId);
+      await admin.superAdminNotification.deleteMany({ where: { body: { contains: domain } } });
+    } finally {
+      await admin.$disconnect();
+    }
+  }, 60_000);
 
   it('sin el TXT de propiedad no se verifica aunque Brevo lo autentique', async () => {
     // Un dominio que ya estuviera autenticado en la cuenta Brevo de la

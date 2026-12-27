@@ -105,9 +105,16 @@ export const ApiKeyScopeEnum = z.enum(ApiKeyScopes);
  * creadas antes del enforcement. Si se incluye, cada elemento debe estar en
  * `ApiKeyScopes`.
  */
+/** Horas que sigue valiendo la clave anterior al rotarla. */
+export const API_KEY_ROTATION_OVERLAP_HOURS = 24;
+/** Con cuántos días de antelación se avisa de que una clave caduca. */
+export const API_KEY_EXPIRY_NOTICE_DAYS = 14;
+
 export const CreateApiKeySchema = z.object({
   name: z.string().trim().min(1).max(120),
   scopes: z.array(ApiKeyScopeEnum).optional(),
+  /** Días hasta que caduca. Sin indicarlo, la clave no caduca. */
+  expiresInDays: z.number().int().min(1).max(730).optional(),
 });
 export type CreateApiKeyInput = z.infer<typeof CreateApiKeySchema>;
 

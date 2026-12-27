@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import {
+  API_KEY_EXPIRY_NOTICE_DAYS,
   faqQuestionLooksEnglish,
   similarAreaPages,
   VERIFACTU_MANDATORY_FROM,
@@ -26,6 +27,7 @@ const HREF_PERMISSION: Record<string, Permission> = {
   '/facilities': 'facilities:manage',
   '/settings/faq': 'settings:manage',
   '/settings/area-pages': 'settings:manage',
+  '/settings/integrations': 'integrations:manage',
 };
 
 /**
@@ -51,58 +53,86 @@ export class ConfigHealthService {
 
   private async collect(tenantId: string): Promise<ConfigHealthItemDto[]> {
     const d = await this.prisma.withTenant(async (tx) => {
-      const [tenant, cert, emailDomain, defaultSeries, gateways, facilities, faqs, areaPages] =
-        await Promise.all([
-          tx.tenant.findUniqueOrThrow({
-            where: { id: tenantId },
-            select: {
-              taxId: true,
-              billingLegalName: true,
-              billingAddress: true,
-              transferIban: true,
-              invoicingMode: true,
-              verifactuEnabled: true,
-              customDomain: true,
-              customDomainVerifiedAt: true,
-              customDomainPausedVerifiedAt: true,
-              customDomainReadyAt: true,
-            },
-          }),
-          tx.tenantAeatCredential.findFirst({
-            where: { ownerId: null, revokedAt: null },
-            orderBy: { uploadedAt: 'desc' },
-            select: { certValidTo: true },
-          }),
-          tx.tenantEmailDomain.findFirst({ select: { domain: true, status: true } }),
-          tx.invoiceSeries.count({ where: { isDefault: true, isActive: true } }),
-          Promise.all([
-            tx.redsysSettings.count({ where: { enabled: true } }),
-            tx.goCardlessSettings.count({ where: { enabled: true } }),
-            tx.sepaSettings.count({ where: { enabled: true } }),
-            tx.tenantStripeAccount.count({ where: { chargesEnabled: true } }),
-          ]),
-          tx.facility.findMany({
-            where: { isActive: true, deletedAt: null },
-            select: {
-              name: true,
-              latitude: true,
-              longitude: true,
-              mapsUrl: true,
-              openingHours: true,
-              preOpening: true,
-              openingDate: true,
-            },
-          }),
-          tx.faqEntry.findMany({
-            where: { isPublished: true },
-            select: { question: true },
-          }),
-          tx.webAreaPage.findMany({
-            where: { isPublished: true },
-            select: { name: true, intro: true },
-          }),
-        ]);
-      return { tenant, cert, emailDomain, defaultSeries, gateways, facilities, faqs, areaPages };
+      const [
+        tenant,
+        cert,
+        emailDomain,
+        defaultSeries,
+        gateways,
+        facilities,
+        faqs,
+        areaPages,
+        apiKeys,
+      ] = await Promise.all([
+        tx.tenant.findUniqueOrThrow({
+          where: { id: tenantId },
+          select: {
+            taxId: true,
+            billingLegalName: true,
+            billingAddress: true,
+            transferIban: true,
+            invoicingMode: true,
+            verifactuEnabled: true,
+            customDomain: true,
+            customDomainVerifiedAt: true,
+            customDomainPausedVerifiedAt: true,
+            customDomainReadyAt: true,
+          },
+        }),
+        tx.tenantAeatCredential.findFirst({
+          where: { ownerId: null, revokedAt: null },
+          orderBy: { uploadedAt: 'desc' },
+          select: { certValidTo: true },
+        }),
+        tx.tenantEmailDomain.findFirst({ select: { domain: true, status: true } }),
+        tx.invoiceSeries.count({ where: { isDefault: true, isActive: true } }),
+        Promise.all([
+          tx.redsysSettings.count({ where: { enabled: true } }),
+          tx.goCardlessSettings.count({ where: { enabled: true } }),
+          tx.sepaSettings.count({ where: { enabled: true } }),
+          tx.tenantStripeAccount.count({ where: { chargesEnabled: true } }),
+        ]),
+        tx.facility.findMany({
+          where: { isActive: true, deletedAt: null },
+          select: {
+            name: true,
+            latitude: true,
+            longitude: true,
+            mapsUrl: true,
+            openingHours: true,
+            preOpening: true,
+            openingDate: true,
+          },
+        }),
+        tx.faqEntry.findMany({
+          where: { isPublished: true },
+          select: { question: true },
+        }),
+        tx.webAreaPage.findMany({
+          where: { isPublished: true },
+          select: { name: true, intro: true },
+        }),
+        // Las rotadas quedan fuera: caducan solas en horas.
+        tx.apiKey.findMany({
+          where: {
+            revokedAt: null,
+            rotatedAt: null,
+            OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+          },
+          select: { name: true, expiresAt: true, createdBy: { select: { isActive: true } } },
+        }),
+      ]);
+      return {
+        tenant,
+        cert,
+        emailDomain,
+        defaultSeries,
+        gateways,
+        facilities,
+        faqs,
+        areaPages,
+        apiKeys,
+      };
     }, tenantId);
 
     const out: ConfigHealthItemDto[] = [];
@@ -199,6 +229,42 @@ export class ConfigHealthService {
         title: `Los registros DNS de ${d.emailDomain.domain} no están verificados`,
         detail: 'Hasta entonces, tus correos salen con el remitente de TrasterOS.',
         href: '/settings/email',
+      });
+    }
+    out.push(...this.apiKeyItems(d.apiKeys));
+    return out;
+  }
+
+  private apiKeyItems(
+    keys: { name: string; expiresAt: Date | null; createdBy: { isActive: boolean } }[],
+  ): ConfigHealthItemDto[] {
+    const out: ConfigHealthItemDto[] = [];
+    const names = (list: { name: string }[]) => list.map((k) => `«${k.name}»`).join(', ');
+    const limit = Date.now() + API_KEY_EXPIRY_NOTICE_DAYS * DAY;
+    const expiring = keys.filter((k) => k.expiresAt && k.expiresAt.getTime() <= limit);
+    if (expiring.length > 0) {
+      out.push({
+        key: 'api_keys_expiring',
+        level: 'warning',
+        title:
+          expiring.length === 1
+            ? 'Una clave de API caduca pronto'
+            : `${expiring.length} claves de API caducan pronto`,
+        detail: `Rótalas y cambia la clave en el programa que las usa: ${names(expiring)}.`,
+        href: '/settings/integrations',
+      });
+    }
+    const orphaned = keys.filter((k) => !k.createdBy.isActive);
+    if (orphaned.length > 0) {
+      out.push({
+        key: 'api_keys_inactive_creator',
+        level: 'warning',
+        title:
+          orphaned.length === 1
+            ? 'Una clave de API la creó alguien que ya no está activo'
+            : `${orphaned.length} claves de API las creó alguien que ya no está activo`,
+        detail: `Siguen funcionando. Rótalas o revócalas si esa persona pudo quedarse una copia: ${names(orphaned)}.`,
+        href: '/settings/integrations',
       });
     }
     return out;

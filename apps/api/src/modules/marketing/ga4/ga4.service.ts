@@ -16,6 +16,7 @@ import {
   type Ga4Status,
 } from '@storageos/shared';
 
+import { notifyClaimConflict } from '../../../common/claim-conflict';
 import {
   googleUnavailable,
   isGoogleTransient,
@@ -99,9 +100,11 @@ export class Ga4Service {
       }),
     ]);
     if (taken || usedBySeo) {
+      await notifyClaimConflict(this.admin, { tenantId, kind: 'ga4_property', value: propertyId });
       throw new ConflictException({
         code: 'ga4_property_taken',
-        message: 'Esa propiedad ya está conectada en otra cuenta de TrasterOS.',
+        message:
+          'No se puede conectar esa propiedad de Google Analytics. Si es tuya, escríbenos a soporte.',
       });
     }
     let denied: string | null;
@@ -147,7 +150,8 @@ export class Ga4Service {
         if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
           throw new ConflictException({
             code: 'ga4_property_taken',
-            message: 'Esa propiedad ya está conectada en otra cuenta de TrasterOS.',
+            message:
+              'No se puede conectar esa propiedad de Google Analytics. Si es tuya, escríbenos a soporte.',
           });
         }
         throw err;

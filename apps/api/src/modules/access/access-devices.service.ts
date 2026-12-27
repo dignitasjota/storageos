@@ -18,6 +18,7 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 
 import { AccessAlertsService } from './access-alerts.service';
+import { apiKeyPreview } from './device-api-key';
 import { currentDoorState } from './door-state';
 import { GatewaySignalService } from './gateway/gateway-signal.service';
 import { GATEWAY_WATCH_OFFLINE_MINUTES } from './gateway/gateway-watch.service';
@@ -263,7 +264,7 @@ export class AccessDevicesService {
     if (!args.input.acceptKeypadPins) await this.assertNoKeypadPins(args.tenantId);
     const apiKey = generateApiKey();
     const apiKeyHash = await argonHash(apiKey);
-    const apiKeyPreview = apiKey.slice(0, 8);
+    const preview = apiKeyPreview(apiKey);
 
     const data: Prisma.AccessDeviceUncheckedCreateInput = {
       tenantId: args.tenantId,
@@ -273,7 +274,7 @@ export class AccessDevicesService {
       name: args.input.name,
       hardwareId: args.input.hardwareId,
       apiKeyHash,
-      apiKeyPreview,
+      apiKeyPreview: preview,
       mqttTopic: args.input.mqttTopic?.trim() || null,
       provider: args.input.provider ?? null,
       controlUrl: args.input.controlUrl?.trim() || null,
@@ -392,12 +393,12 @@ export class AccessDevicesService {
     if (existing.controllerId) throw this.managedByGateway();
     const apiKey = generateApiKey();
     const apiKeyHash = await argonHash(apiKey);
-    const apiKeyPreview = apiKey.slice(0, 8);
+    const preview = apiKeyPreview(apiKey);
     const updated = await this.prisma.withTenant(
       (tx) =>
         tx.accessDevice.update({
           where: { id: args.id },
-          data: { apiKeyHash, apiKeyPreview },
+          data: { apiKeyHash, apiKeyPreview: preview },
           include: INCLUDE,
         }),
       args.tenantId,

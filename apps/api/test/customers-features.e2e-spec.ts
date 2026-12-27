@@ -64,9 +64,11 @@ describe('Mejoras de Inquilinos (e2e)', () => {
 
   it('la lista de tablas de la fusión coincide con las claves ajenas', async () => {
     const rows = await db.$queryRaw<{ table_name: string; column_name: string }[]>`
-      SELECT c.conrelid::regclass::text AS table_name, a.attname AS column_name
+      SELECT DISTINCT c.conrelid::regclass::text AS table_name, a.attname AS column_name
       FROM pg_constraint c
-      JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+      JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey)
+        -- Las claves compuestas con tenant repiten la relación.
+        AND a.attname <> 'tenant_id'
       WHERE c.contype = 'f' AND c.confrelid = 'customers'::regclass`;
     const inDb = rows
       .filter((r) => r.table_name !== 'customers')

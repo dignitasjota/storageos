@@ -1,10 +1,14 @@
-import { TwoFactorPolicyScopes } from '@storageos/shared';
+import { TwoFactorPolicyScopes, twoFactorRequiredFor } from '@storageos/shared';
 
+import type { AuditService } from '../modules/auth/audit.service';
+import type { TokensService } from '../modules/auth/tokens.service';
 import type { PrismaAdminService } from '../modules/database/prisma-admin.service';
 import type {
+  LoginRequires2faEnrolmentResponse,
   TwoFactorPolicy,
   TwoFactorPolicyScope,
   TwoFactorPolicySubject,
+  UserRole,
 } from '@storageos/shared';
 
 /** Columnas del tenant que guardan la regla de la verificación en dos pasos. */
@@ -50,4 +54,42 @@ export async function twoFactorSubjectOf(
     tenantRoleId: user.tenantRoleId,
     tenantRoleBaseRole: tenantRole?.baseRole ?? null,
   };
+}
+
+/**
+ * Antes de abrir una sesión (contraseña, activación de la cuenta o
+ * invitación aceptada): si la regla del negocio exige la verificación en dos
+ * pasos a esta persona y no la tiene, devuelve la respuesta de alta forzosa
+ * en lugar de la sesión. `null` = puede entrar.
+ */
+export async function twoFactorEnrolmentIfRequired(
+  deps: {
+    admin: Pick<PrismaAdminService, 'tenantRole'>;
+    tokens: Pick<TokensService, 'sign2faEnrolmentRequired'>;
+    audit: Pick<AuditService, 'write'>;
+  },
+  user: TwoFactorUserRow & { id: string; twoFactorEnabled: boolean },
+  tenant: { id: string; twoFactorScope: string; twoFactorRequiredRoleIds: string[] },
+  meta: { ipAddress?: string | undefined; userAgent?: string | undefined },
+): Promise<LoginRequires2faEnrolmentResponse | null> {
+  if (user.twoFactorEnabled) return null;
+  const subject = await twoFactorSubjectOf(deps.admin, user);
+  if (!twoFactorRequiredFor(tenantTwoFactorPolicy(tenant), subject)) return null;
+  const role = user.role as UserRole;
+  const { token: enrolmentToken, expiresIn } = await deps.tokens.sign2faEnrolmentRequired(
+    user.id,
+    tenant.id,
+    role,
+  );
+  await deps.audit.write({
+    tenantId: tenant.id,
+    userId: user.id,
+    action: 'auth.2fa.enrolment_required.issued',
+    entityType: 'User',
+    entityId: user.id,
+    changes: { role },
+    ipAddress: meta.ipAddress ?? null,
+    userAgent: meta.userAgent ?? null,
+  });
+  return { requires2faEnrolment: true, enrolmentToken, expiresIn };
 }

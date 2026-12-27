@@ -9,6 +9,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   Req,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
@@ -16,6 +17,7 @@ import {
   AssignTenantRoleSchema,
   AssignUserFacilitiesSchema,
   CreateTenantRoleSchema,
+  DeleteTenantRoleQuerySchema,
   type TenantRoleDto,
   UpdateTenantRoleSchema,
 } from '@storageos/shared';
@@ -42,6 +44,7 @@ function actorOf(user: AuthenticatedUser, req: Request): RoleActor {
 
 class CreateTenantRoleDto extends createZodDto(CreateTenantRoleSchema) {}
 class UpdateTenantRoleDto extends createZodDto(UpdateTenantRoleSchema) {}
+class DeleteTenantRoleQueryDto extends createZodDto(DeleteTenantRoleQuerySchema) {}
 class AssignTenantRoleDto extends createZodDto(AssignTenantRoleSchema) {}
 class AssignUserFacilitiesDto extends createZodDto(AssignUserFacilitiesSchema) {}
 
@@ -81,9 +84,10 @@ export class TenantRolesController {
   async remove(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', new ParseUUIDPipe()) id: string,
+    @Query() query: DeleteTenantRoleQueryDto,
     @Req() req: Request,
   ): Promise<void> {
-    await this.service.remove(user.tenantId, id, actorOf(user, req));
+    await this.service.remove(user.tenantId, id, actorOf(user, req), query.moveTo);
   }
 
   @Patch('users/:userId/tenant-role')

@@ -119,8 +119,9 @@ export class UnitsOverviewService {
     const lastFree = new Map(data.freed.map((f) => [f.unitId, f._max.occurredAt]));
     const now = Date.now();
 
-    const rows = data.units.map((u): UnitOverviewRowDto => {
-      const dto = this.units.toDto(u);
+    const dtos = await Promise.all(data.units.map((u) => this.units.toDto(u)));
+    const rows = data.units.map((u, index): UnitOverviewRowDto => {
+      const dto = dtos[index]!;
       const contract = contractByUnit.get(u.id);
       const offer = offers.get(u.id);
       const stoppedDays = u.outOfServiceSince

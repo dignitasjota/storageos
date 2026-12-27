@@ -36,6 +36,7 @@ import { escapeHtml } from '../../common/tenant-email-layout';
 import { liveOverrideWhere } from '../../common/tenant-features';
 import {
   tenantTwoFactorPolicy,
+  twoFactorEnrolmentIfRequired,
   twoFactorSubjectOf,
   TWO_FACTOR_POLICY_SELECT,
 } from '../../common/two-factor-policy';
@@ -385,36 +386,13 @@ export class AuthService {
     // gestores, todo el equipo o roles a medida concretos). Si se le exige a
     // esta persona y no la tiene, NO emitimos tokens; devolvemos un
     // `enrolmentToken` para forzar el setup.
-    if (
-      twoFactorRequiredFor(
-        tenantTwoFactorPolicy(tenant),
-        await twoFactorSubjectOf(this.admin, user),
-      )
-    ) {
-      const role = user.role as UserRole;
-      const { token: enrolmentToken, expiresIn } = await this.tokens.sign2faEnrolmentRequired(
-        user.id,
-        tenant.id,
-        role,
-      );
-      await this.audit.write({
-        tenantId: tenant.id,
-        userId: user.id,
-        action: 'auth.2fa.enrolment_required.issued',
-        entityType: 'User',
-        entityId: user.id,
-        changes: { role },
-        ipAddress: meta.ipAddress ?? null,
-        userAgent: meta.userAgent ?? null,
-      });
-      return {
-        body: {
-          requires2faEnrolment: true,
-          enrolmentToken,
-          expiresIn,
-        },
-      };
-    }
+    const enrolment = await twoFactorEnrolmentIfRequired(
+      { admin: this.admin, tokens: this.tokens, audit: this.audit },
+      user,
+      tenant,
+      meta,
+    );
+    if (enrolment) return { body: enrolment };
 
     await this.admin.user.update({
       where: { id: user.id },
@@ -621,7 +599,10 @@ export class AuthService {
   async verifyEmail(
     input: VerifyEmailInput,
     meta: RequestMeta,
-  ): Promise<AuthFlowResult<AuthSuccessResponse>> {
+  ): Promise<
+    | AuthFlowResult<AuthSuccessResponse>
+    | { body: LoginRequires2faResponse | LoginRequires2faEnrolmentResponse }
+  > {
     const record = await this.verificationTokens.consume(input.token);
     if (!record) {
       throw new UnauthorizedException('Token de verificacion invalido o caducado');
@@ -653,6 +634,24 @@ export class AuthService {
     if (!subscription) {
       throw new InternalServerErrorException('Suscripcion no encontrada');
     }
+
+    // El enlace activa la cuenta, pero no sustituye al segundo paso: quien ya
+    // lo tiene (soporte le cambió el email) lo pasa, y a quien se le exige lo
+    // activa antes de entrar.
+    if (user.twoFactorEnabled) {
+      const { token: pendingToken, expiresIn } = await this.tokens.sign2faPending(
+        user.id,
+        tenant.id,
+      );
+      return { body: { requires2fa: true, pendingToken, expiresIn } };
+    }
+    const enrolment = await twoFactorEnrolmentIfRequired(
+      { admin: this.admin, tokens: this.tokens, audit: this.audit },
+      user,
+      tenant,
+      meta,
+    );
+    if (enrolment) return { body: enrolment };
 
     return this.emitAuthSuccess(user, tenant, subscription, subscription.plan.slug, meta, {
       countsAsActivity: false,
