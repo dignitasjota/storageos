@@ -158,6 +158,8 @@ function filesPublicOrigin() {
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // Sin `X-Powered-By: Next.js`: no hace falta anunciar con qué está hecho.
+  poweredByHeader: false,
   // La barra final la quita el middleware (con un 308, como Next): así
   // `trasteros.pro/s/<slug>/` va en un solo salto a la web del negocio en vez
   // de dos (Next la quitaba antes de que el middleware viera la petición).
@@ -217,7 +219,12 @@ const nextConfig = {
         // `frame-ancestors *`), aqui solo dejamos X-Frame-Options
         // permisivo. NO aplicamos el CSP estricto a esta ruta.
         source: '/widget/:path*',
-        headers: [{ key: 'X-Frame-Options', value: 'ALLOWALL' }],
+        headers: [
+          { key: 'X-Frame-Options', value: 'ALLOWALL' },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          // El valor por defecto de los navegadores, dicho de forma explícita.
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+        ],
       },
       // Idioma de la versión inglesa de la web de un negocio (SEO web D6): una
       // señal del servidor además del `<html lang>` que corrige la página (el
