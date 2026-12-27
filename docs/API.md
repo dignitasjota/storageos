@@ -1093,6 +1093,7 @@ ALLOWALL` en la ruta `/widget/[slug]` del Next.
 - `PATCH /unit-types/:id`: 409 `cannot_change_kind_while_rented` al pasar de trastero a vivienda (o al revés) con contratos en vigor. Precio y fianza hasta 999.999 €. `unitsCount` no cuenta locales borrados.
 - `POST /floors` y `PATCH /floors/:id`: 409 `floor_name_taken`. Las rutas de una planta dan 404 si su local está borrado. `PATCH /floors/:id/plan`: tope de 5 MB, 400 `file_not_uploaded` y borra el plano anterior. `DELETE /floors/:id/plan` lo quita.
 - `POST /access/devices/:id/open`: 409 `device_inactive`. `POST /access/devices` y `POST /cameras/devices`: 404 si el local no existe o está borrado.
+- `POST /webhooks/cameras/events` (`X-Camera-Token`): 429 `too_many_events` a partir de 120 eventos por equipo y minuto, o de 10 tokens no válidos por IP y minuto; además, 300 peticiones por IP y minuto.
 - `POST /leads/:id/quote/preview`: 409 `facility_inactive` si el local está desactivado.
 - `GET /search`: encuentra locales (`type: 'facility'`) por nombre o ciudad y no enseña trasteros de locales borrados.
 
