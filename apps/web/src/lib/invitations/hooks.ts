@@ -10,6 +10,7 @@ import type {
   AuthSuccessResponse,
   InvitationDto,
   InviteUserInput,
+  LoginRequires2faEnrolmentResponse,
   PublicInvitationDto,
 } from '@storageos/shared';
 
@@ -86,12 +87,17 @@ export function useAcceptInvitation(token: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: AcceptInvitationInput) =>
-      apiFetch<AuthSuccessResponse>(`/invitations/token/${token}/accept`, {
-        method: 'POST',
-        json: input,
-        requiresAuth: false,
-      }),
+      apiFetch<AuthSuccessResponse | LoginRequires2faEnrolmentResponse>(
+        `/invitations/token/${token}/accept`,
+        {
+          method: 'POST',
+          json: input,
+          requiresAuth: false,
+        },
+      ),
     onSuccess: (data) => {
+      // Falta activar la verificación en dos pasos: todavía no hay sesión.
+      if (!('accessToken' in data)) return;
       useAuthStore.getState().setAccessToken(data.accessToken);
       markAppActive();
       seedMeFromAuth(qc, data);

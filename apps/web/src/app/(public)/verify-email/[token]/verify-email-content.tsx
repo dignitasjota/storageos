@@ -24,10 +24,17 @@ export function VerifyEmailContent({ token }: { token: string }) {
     verify.mutate(
       { token },
       {
-        onSuccess: () => {
+        onSuccess: (result) => {
           trackConversion({ name: 'email_verified' });
+          // Con verificación en dos pasos: se activa o se pasa antes de entrar.
+          const target =
+            'requires2faEnrolment' in result
+              ? `/security/enrolment/${result.enrolmentToken}`
+              : 'requires2fa' in result
+                ? '/login'
+                : '/dashboard';
           // Pequena pausa para que se vea el estado de exito.
-          setTimeout(() => navigateOutOfMeasurement(router, '/dashboard'), 600);
+          setTimeout(() => navigateOutOfMeasurement(router, target), 600);
         },
       },
     );

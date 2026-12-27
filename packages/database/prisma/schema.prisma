@@ -966,6 +966,9 @@ model User {
   twoFactorEnabled                Boolean   @default(false) @map("two_factor_enabled")
   /// Anti-replay TOTP: último paso de 30 s aceptado en un login.
   twoFactorLastStep               BigInt?   @map("two_factor_last_step")
+  /// Códigos de 2FA fallidos desde `twoFactorFailedSince` (tope por ventana).
+  twoFactorFailedCount            Int       @default(0) @map("two_factor_failed_count")
+  twoFactorFailedSince            DateTime? @map("two_factor_failed_since") @db.Timestamptz(6)
   twoFactorEnrolledAt             DateTime? @map("two_factor_enrolled_at") @db.Timestamptz(6)
   lastLoginAt                     DateTime? @map("last_login_at") @db.Timestamptz(6)
   /// Los access tokens emitidos antes no valen (se cerraron todas sus sesiones).

@@ -9,6 +9,7 @@ import {
   type RecoveryCodesResponse,
   Regenerate2faRecoveryCodesSchema,
   type Setup2faResponse,
+  Setup2faSchema,
   type TwoFactorStatusResponse,
   Verify2faSetupSchema,
 } from '@storageos/shared';
@@ -29,6 +30,7 @@ import type { Env } from '../../config/env.schema';
 import type { RequestMeta } from '../auth/auth.service';
 import type { Request, Response } from 'express';
 
+class Setup2faDto extends createZodDto(Setup2faSchema) {}
 class Verify2faSetupDto extends createZodDto(Verify2faSetupSchema) {}
 class Disable2faDto extends createZodDto(Disable2faSchema) {}
 class Regenerate2faRecoveryCodesDto extends createZodDto(Regenerate2faRecoveryCodesSchema) {}
@@ -58,9 +60,13 @@ export class TwoFactorController {
     return this.twoFactor.status(user.sub);
   }
 
+  @Throttle2fa()
   @Post('setup')
-  async setup(@CurrentUser() user: AuthenticatedUser): Promise<Setup2faResponse> {
-    return this.twoFactor.setup(user.sub);
+  async setup(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() input: Setup2faDto,
+  ): Promise<Setup2faResponse> {
+    return this.twoFactor.setup(user.sub, input.currentPassword);
   }
 
   @Post('verify')

@@ -275,7 +275,11 @@ describe('Configuración: tu cuenta y equipo (arreglos)', () => {
     const owner = await registerVerifiedUser(app, 'acc-2fa');
 
     // El código de la app de autenticación lleva la marca, no el remitente de correo.
-    const setup = await http().post('/auth/2fa/setup').set(auth(owner.accessToken)).expect(201);
+    const setup = await http()
+      .post('/auth/2fa/setup')
+      .set(auth(owner.accessToken))
+      .send({ currentPassword: owner.password })
+      .expect(201);
     expect(setup.body.otpauthUri as string).toContain('issuer=TrasterOS');
 
     // Sin 2FA y con la regla activa: la renovación pide activarla y borra la cookie.

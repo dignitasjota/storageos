@@ -5,10 +5,13 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { verify as argonVerify } from '@node-rs/argon2';
 import { twoFactorRequiredFor } from '@storageos/shared';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
+import { respondThenRun } from '../../common/security/respond-then-run';
+import { escapeHtml } from '../../common/tenant-email-layout';
 import {
   tenantTwoFactorPolicy,
   twoFactorSubjectOf,
@@ -18,6 +21,7 @@ import { AuditService } from '../auth/audit.service';
 import { AuthService, type RequestMeta } from '../auth/auth.service';
 import { TokensService } from '../auth/tokens.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
+import { EmailService } from '../email/email.service';
 import { SecurityBlocksService } from '../security-events/security-blocks.service';
 import { SecurityEventsService } from '../security-events/security-events.service';
 
@@ -29,6 +33,7 @@ import {
   twoFactorLockedException,
 } from './two-factor-limits';
 
+import type { Env } from '../../config/env.schema';
 import type { AuthFlowResult } from '../auth/auth.service';
 import type {
   AuthSuccessResponse,
@@ -77,6 +82,8 @@ export class TwoFactorService {
     private readonly tokens: TokensService,
     private readonly securityEvents: SecurityEventsService,
     private readonly blocks: SecurityBlocksService,
+    private readonly email: EmailService,
+    private readonly config: ConfigService<Env, true>,
   ) {}
 
   async status(userId: string): Promise<TwoFactorStatusResponse> {
@@ -89,12 +96,19 @@ export class TwoFactorService {
     };
   }
 
-  async setup(userId: string): Promise<Setup2faResponse> {
+  async setup(userId: string, currentPassword: string): Promise<Setup2faResponse> {
     const user = await this.admin.user.findUniqueOrThrow({ where: { id: userId } });
     if (user.twoFactorEnabled) {
       throw new BadRequestException({
         message: '2FA ya esta activado',
         code: 'already_enabled',
+      });
+    }
+    // Con solo la sesión abierta no se puede poner el autenticador de otro.
+    if (!(await argonVerify(user.passwordHash, currentPassword))) {
+      throw new ForbiddenException({
+        message: 'Contraseña incorrecta',
+        code: 'wrong_current_password',
       });
     }
     const secret = this.totp.generateSecret();
@@ -154,6 +168,7 @@ export class TwoFactorService {
       ipAddress: meta.ipAddress ?? null,
       userAgent: meta.userAgent ?? null,
     });
+    this.noticeEnabled(user);
     return { recoveryCodes };
   }
 
@@ -280,21 +295,22 @@ export class TwoFactorService {
       });
     }
 
-    // Tope de fallos por usuario (los fallos quedan en audit_logs).
-    const recentFailures = await this.admin.auditLog.count({
-      where: {
-        tenantId,
-        userId: sub,
-        action: 'auth.2fa.challenge.failed',
-        occurredAt: { gte: new Date(Date.now() - TWO_FACTOR_FAILURE_WINDOW_MS) },
-      },
-    });
-    if (recentFailures >= TWO_FACTOR_MAX_FAILURES) throw twoFactorLockedException();
+    // Tope de fallos por usuario, con contador propio: no puede depender de
+    // que el registro de actividad se haya podido escribir.
+    const windowStart = new Date(Date.now() - TWO_FACTOR_FAILURE_WINDOW_MS);
+    if (
+      user.twoFactorFailedSince &&
+      user.twoFactorFailedSince >= windowStart &&
+      user.twoFactorFailedCount >= TWO_FACTOR_MAX_FAILURES
+    ) {
+      throw twoFactorLockedException();
+    }
 
     const ok = await this.verifyChallenge(user.twoFactorSecretEncrypted, sub, input, {
       consumeStep: true,
     });
     if (!ok) {
+      await this.countFailure(sub, windowStart);
       await this.audit.write({
         tenantId,
         userId: sub,
@@ -426,12 +442,45 @@ export class TwoFactorService {
       ipAddress: meta.ipAddress ?? null,
       userAgent: meta.userAgent ?? null,
     });
+    this.noticeEnabled(user);
 
     const session = await this.authService.completeLoginAfterEnrolment(userId, tenantId, meta);
     return {
       body: { ...session.body, recoveryCodes },
       refreshToken: session.refreshToken,
     };
+  }
+
+  /** Suma un fallo; si el último tramo ya ha caducado, empieza otro. */
+  private async countFailure(userId: string, windowStart: Date): Promise<void> {
+    await this.admin.$executeRaw`
+      UPDATE users SET
+        two_factor_failed_count = CASE
+          WHEN two_factor_failed_since IS NULL OR two_factor_failed_since < ${windowStart} THEN 1
+          ELSE two_factor_failed_count + 1 END,
+        two_factor_failed_since = CASE
+          WHEN two_factor_failed_since IS NULL OR two_factor_failed_since < ${windowStart} THEN now()
+          ELSE two_factor_failed_since END
+      WHERE id = ${userId}::uuid`;
+  }
+
+  /** Correo al titular: si no ha sido él, se entera. No retrasa la respuesta. */
+  private noticeEnabled(user: { email: string; fullName: string; tenantId: string }): void {
+    const url = `${this.config.get('WEB_BASE_URL', { infer: true })}/forgot-password`;
+    const text =
+      `Hola ${user.fullName},\n\nSe ha activado la verificación en dos pasos en tu cuenta de TrasterOS. ` +
+      `A partir de ahora, para entrar hará falta un código de la app de autenticación.\n\n` +
+      `Si no has sido tú, restablece tu contraseña y avisa al propietario de tu empresa (o a soporte) para que la quite.\n\n${url}`;
+    respondThenRun(this.logger, '2fa-enabled-email', () =>
+      this.email.sendRendered({
+        to: user.email,
+        kind: 'password_reset',
+        aboutTenantId: user.tenantId,
+        subject: 'Verificación en dos pasos activada',
+        text,
+        html: `<p>${escapeHtml(text).replace(/\n\n/g, '</p><p>')}</p>`,
+      }),
+    );
   }
 
   /** Bloqueado: el mismo error que con un código malo. */

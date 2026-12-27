@@ -51,6 +51,9 @@ test.describe('Onboarding de tenant', () => {
     // 3. Activar 2FA en Perfil → Verificación en dos pasos
     await page.goto('/settings/profile?tab=2fa');
     await page.getByRole('button', { name: /Activar 2FA/i }).click();
+    // Activar pide la contraseña actual.
+    await page.getByLabel(/Tu contraseña actual/i).fill(password);
+    await page.getByRole('button', { name: /^Continuar$/i }).click();
 
     // El secret base32 se muestra dentro del único <code> de la tarjeta de
     // setup; lo cogemos como el primero visible tras "Secreto".

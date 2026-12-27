@@ -14,6 +14,7 @@ import { ConfigService } from '@nestjs/config';
 import {
   AcceptInvitationSchema,
   type AuthSuccessResponse,
+  type LoginRequires2faEnrolmentResponse,
   type InvitationDto,
   InviteUserSchema,
   type PublicInvitationDto,
@@ -135,9 +136,11 @@ export class InvitationsController {
     @Body() input: AcceptInvitationDto,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
-  ): Promise<AuthSuccessResponse> {
+  ): Promise<AuthSuccessResponse | LoginRequires2faEnrolmentResponse> {
     const result = await this.invitations.accept(token, input, extractMeta(req));
-    setTenantRefreshCookie(res, this.config, result.refreshToken);
+    if ('refreshToken' in result) {
+      setTenantRefreshCookie(res, this.config, result.refreshToken);
+    }
     return result.body;
   }
 }
