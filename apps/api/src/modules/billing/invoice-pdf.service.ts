@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { NON_CASH_PAYMENT_METHODS, type InvoiceDto } from '@storageos/shared';
 
 import { BILL_TO_SELECT, billToParty } from '../../common/bill-to';
+import { linkSecrets, type LinkKeys } from '../../common/crypto/link-keys';
 import { loadPendingFirstPayment } from '../../common/first-payment';
 import { todayInTimezone } from '../../common/format';
 import { invoiceDownloadKey, invoiceDownloadUrl } from '../../common/invoice-download-token';
@@ -25,7 +26,7 @@ export class InvoicePdfService implements OnModuleDestroy {
   private readonly s3: S3Client;
   private readonly bucket: string;
   private readonly apiBaseUrl: string;
-  private readonly downloadKey: Buffer;
+  private readonly downloadKey: LinkKeys;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -45,7 +46,7 @@ export class InvoicePdfService implements OnModuleDestroy {
     });
     this.bucket = config.get('MINIO_BUCKET_INVOICES', { infer: true });
     this.apiBaseUrl = config.get('API_BASE_URL', { infer: true });
-    this.downloadKey = invoiceDownloadKey(config.get('MASTER_ENCRYPTION_KEY', { infer: true }));
+    this.downloadKey = invoiceDownloadKey(linkSecrets(config));
   }
 
   async onModuleDestroy(): Promise<void> {

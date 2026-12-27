@@ -2,6 +2,7 @@ import { Controller, Get, NotFoundException, Param, StreamableFile } from '@nest
 import { ConfigService } from '@nestjs/config';
 import { Throttle } from '@nestjs/throttler';
 
+import { linkSecrets } from '../../common/crypto/link-keys';
 import { Public } from '../../common/decorators/public.decorator';
 import {
   ownerStatementKey,
@@ -47,7 +48,7 @@ export class OwnerStatementDownloadController {
           select: { id: true, tenantId: true, ownerId: true },
         })
       : null;
-    const key = ownerStatementKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true }));
+    const key = ownerStatementKey(linkSecrets(this.config));
     if (!row || !verifyOwnerStatementToken(key, token, row.tenantId)) throw gone;
     const s = await this.statements.findSaved(row.tenantId, row.ownerId, row.id);
     const pdf = await this.documents.pdf(row.tenantId, s);

@@ -8,6 +8,7 @@ import {
   type UpdateReportScheduleInput,
 } from '@storageos/shared';
 
+import { linkSecrets } from '../../common/crypto/link-keys';
 import { buildReportFileToken, reportFileKey } from '../../common/report-file-token';
 import { tenantTimezone } from '../analytics/business-metrics';
 import { CommunicationsService } from '../communications/communications.service';
@@ -323,7 +324,7 @@ export class ReportSchedulesService {
     expiresAt: Date,
     params: Record<string, unknown>,
   ): Promise<void> {
-    const key = reportFileKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true }));
+    const key = reportFileKey(linkSecrets(this.config));
     const token = buildReportFileToken(key, s.tenantId, runId, expiresAt);
     const url = `${this.config.get('API_BASE_URL', { infer: true })}/v1/public/report-files/${token}`;
     const period =

@@ -6,7 +6,9 @@ import type { ConfigService } from '@nestjs/config';
 
 function makeCrypto(): CryptoService {
   const key = randomBytes(32).toString('base64');
-  const config = { get: () => key } as unknown as ConfigService;
+  const config = {
+    get: (name: string) => (name === 'MASTER_ENCRYPTION_KEY' ? key : undefined),
+  } as unknown as ConfigService;
   return new CryptoService(config as never);
 }
 

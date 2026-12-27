@@ -22,6 +22,12 @@ import {
 } from '@storageos/shared';
 import { Queue } from 'bullmq';
 
+import {
+  deriveLinkKeys,
+  linkSecrets,
+  signingKey,
+  type LinkKeys,
+} from '../../common/crypto/link-keys';
 import { todayInTimezone } from '../../common/format';
 import { platformNewsOptOutsFor } from '../../common/marketing/platform-news-opt-out';
 import {
@@ -51,10 +57,10 @@ type SurveyRow = Prisma.PlatformNpsSurveyGetPayload<{
  */
 @Injectable()
 export class PlatformNpsService {
-  private readonly key: Buffer;
+  private readonly key: LinkKeys;
   private readonly webBaseUrl: string;
   private readonly apiBaseUrl: string;
-  private readonly unsubKey: Buffer;
+  private readonly unsubKey: LinkKeys;
 
   constructor(
     private readonly admin: PrismaAdminService,
@@ -63,12 +69,12 @@ export class PlatformNpsService {
     @InjectQueue(QUEUE_EMAIL) private readonly emailQueue: Queue,
     config: ConfigService<Env, true>,
   ) {
-    this.key = createHash('sha256')
-      .update(`platform-nps:v1:${config.get('MASTER_ENCRYPTION_KEY', { infer: true })}`)
-      .digest();
+    this.key = deriveLinkKeys(linkSecrets(config), (s) =>
+      createHash('sha256').update(`platform-nps:v1:${s}`).digest(),
+    );
     this.webBaseUrl = config.get('WEB_BASE_URL', { infer: true }).replace(/\/+$/, '');
     this.apiBaseUrl = config.get('API_BASE_URL', { infer: true }).replace(/\/+$/, '');
-    this.unsubKey = unsubscribeKey(config.get('MASTER_ENCRYPTION_KEY', { infer: true }));
+    this.unsubKey = unsubscribeKey(linkSecrets(config));
   }
 
   private unsubscribeFooter(userId: string): PlatformUnsubscribeFooter {
@@ -609,7 +615,7 @@ export class PlatformNpsService {
   // ── Ayudantes ─────────────────────────────────────────────────────────────
 
   token(responseId: string): string {
-    const sig = createHmac('sha256', this.key).update(responseId).digest('base64url');
+    const sig = createHmac('sha256', signingKey(this.key)).update(responseId).digest('base64url');
     return `${responseId}.${sig}`;
   }
 

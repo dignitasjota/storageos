@@ -2,6 +2,7 @@ import { Controller, Get, NotFoundException, Param, Res } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Throttle } from '@nestjs/throttler';
 
+import { linkSecrets } from '../../common/crypto/link-keys';
 import { Public } from '../../common/decorators/public.decorator';
 import { readReportFileToken, reportFileKey } from '../../common/report-file-token';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -32,7 +33,7 @@ export class ReportFileDownloadController {
       code: 'link_expired',
       message: 'Este enlace ha caducado: vuelve a generar el informe en TrasterOS',
     });
-    const key = reportFileKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true }));
+    const key = reportFileKey(linkSecrets(this.config));
     const found = readReportFileToken(key, token);
     if (!found) throw gone;
     const run = await this.admin.reportRun.findFirst({

@@ -56,8 +56,9 @@ x-app-env: &app-env
   MINIO_ENDPOINT: minio
   MINIO_PORT: '9000'
   MINIO_USE_SSL: 'false'
-  MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
-  MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+  # Usuario de MinIO limitado a los almacenes de la app, si se ha creado (opcional).
+  MINIO_ACCESS_KEY: ${MINIO_APP_ACCESS_KEY:-${MINIO_ROOT_USER}}
+  MINIO_SECRET_KEY: ${MINIO_APP_SECRET_KEY:-${MINIO_ROOT_PASSWORD}}
   MINIO_BUCKET_UPLOADS: storageos-uploads
   MINIO_BUCKET_INVOICES: storageos-invoices
   MINIO_BUCKET_PLANS: storageos-plans
@@ -82,6 +83,12 @@ x-app-env: &app-env
   PORTAL_JWT_SECRET: ${PORTAL_JWT_SECRET:-}
   JWT_2FA_PENDING_TTL_SECONDS: '300'
   MASTER_ENCRYPTION_KEY: ${MASTER_ENCRYPTION_KEY}
+  # Opcionales, para cambiar de clave sin perder nada (docs/DEPLOYMENT.md). Vacías
+  # = todo con la maestra, como siempre.
+  ENCRYPTION_KEYS: ${ENCRYPTION_KEYS:-}
+  ENCRYPTION_ACTIVE_KEY: ${ENCRYPTION_ACTIVE_KEY:-}
+  LINK_SIGNING_KEYS: ${LINK_SIGNING_KEYS:-}
+  LINK_SIGNING_ACCEPT_MASTER: ${LINK_SIGNING_ACCEPT_MASTER:-}
   COOKIE_DOMAIN: ${COOKIE_DOMAIN:-localhost}
   COOKIE_SECURE: ${COOKIE_SECURE:-true}
   COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}

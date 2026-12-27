@@ -1,20 +1,31 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
+
+import {
+  deriveLinkKeys,
+  signatureMatches,
+  signingKey,
+  type LinkKeys,
+  type LinkSecrets,
+} from '../crypto/link-keys';
 
 /**
  * Firma del enlace de una propuesta en su correo. Al abrirlo se anota cuándo la
  * vio y se le lleva a aceptarla; la firma impide marcar como abierta la de otro.
  */
-export function offerKey(masterKey: string): Buffer {
-  return createHash('sha256').update(`quote-offer-open:v1:${masterKey}`).digest();
+export function offerKey(secrets: LinkSecrets): LinkKeys {
+  return deriveLinkKeys(secrets, (s) =>
+    createHash('sha256').update(`quote-offer-open:v1:${s}`).digest(),
+  );
 }
 
-export function signOffer(key: Buffer, offerId: string): string {
-  return createHmac('sha256', key).update(offerId).digest('base64url').slice(0, 22);
+const sign = (key: Buffer, offerId: string): string =>
+  createHmac('sha256', key).update(offerId).digest('base64url').slice(0, 22);
+
+export function signOffer(keys: LinkKeys, offerId: string): string {
+  return sign(signingKey(keys), offerId);
 }
 
-export function verifyOffer(key: Buffer, offerId: string, sig: string | undefined): boolean {
+export function verifyOffer(keys: LinkKeys, offerId: string, sig: string | undefined): boolean {
   if (!sig) return false;
-  const expected = Buffer.from(signOffer(key, offerId));
-  const given = Buffer.from(sig);
-  return expected.length === given.length && timingSafeEqual(expected, given);
+  return signatureMatches(keys, sig, (key) => sign(key, offerId));
 }

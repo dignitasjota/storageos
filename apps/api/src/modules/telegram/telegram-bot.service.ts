@@ -4,6 +4,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
+import { isSealedSecret, TELEGRAM_WEBHOOK_AAD } from '../../common/crypto/telegram-webhook-secret';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { noticeTelegramDisconnected } from './telegram-disconnected';
@@ -100,7 +101,7 @@ export class TelegramBotService {
       data: {
         botTokenEncrypted: this.crypto.encryptString(botToken, AAD),
         botUsername: username,
-        webhookSecret: secret,
+        webhookSecret: this.crypto.encryptString(secret, TELEGRAM_WEBHOOK_AAD),
         webhookError,
       },
     });
@@ -123,7 +124,7 @@ export class TelegramBotService {
     if (!this.cachedSecret || this.cachedSecret.until < Date.now()) {
       const row = await this.admin.platformTelegramSettings.findFirst();
       this.cachedSecret = {
-        value: row?.webhookSecret ?? null,
+        value: this.openWebhookSecret(row?.webhookSecret ?? null),
         until: Date.now() + SECRET_CACHE_MS,
       };
     }
@@ -135,6 +136,15 @@ export class TelegramBotService {
     // como mucho una vez cada pocos segundos.
     this.cachedSecret.until = Math.min(this.cachedSecret.until, Date.now() + 5_000);
     return false;
+  }
+
+  private openWebhookSecret(stored: string | null): string | null {
+    if (!stored || !isSealedSecret(stored)) return stored;
+    try {
+      return this.crypto.decryptString(stored, TELEGRAM_WEBHOOK_AAD);
+    } catch {
+      return null;
+    }
   }
 
   /** Telegram ya no admite el token: se dice en el panel y se avisa (una vez al día). */
