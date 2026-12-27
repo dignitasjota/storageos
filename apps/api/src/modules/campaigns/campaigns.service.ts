@@ -16,6 +16,7 @@ import {
   type CampaignWhatsappTemplate,
 } from '@storageos/shared';
 
+import { linkSecrets } from '../../common/crypto/link-keys';
 import { type FacilityScope, assertFacilityAllowed } from '../../common/facility-scope';
 import { insensitiveEquals } from '../../common/insensitive-match';
 import { formerCustomerWhere, noDebtWhere } from '../../common/marketing/audience';
@@ -154,7 +155,7 @@ export class CampaignsService {
     const kind = recipient.customerId ? 'c' : recipient.leadId ? 'l' : null;
     const id = recipient.customerId ?? recipient.leadId;
     const byUrl = new Map(links.map((l) => [l.url, l.id]));
-    const key = clickKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true }));
+    const key = clickKey(linkSecrets(this.config));
     const api = this.config.get('API_BASE_URL', { infer: true }).replace(/\/+$/, '');
     return (url) => {
       const linkId = byUrl.get(url);

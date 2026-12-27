@@ -6,6 +6,7 @@ import {
   accountantReportKey,
   readAccountantReportToken,
 } from '../../common/accountant-report-token';
+import { linkSecrets } from '../../common/crypto/link-keys';
 import { Public } from '../../common/decorators/public.decorator';
 import { FilesService } from '../files/files.service';
 
@@ -27,7 +28,7 @@ export class AccountantReportDownloadController {
   @Get(':token')
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   async download(@Param('token') token: string, @Res() res: Response): Promise<void> {
-    const key = accountantReportKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true }));
+    const key = accountantReportKey(linkSecrets(this.config));
     const found = readAccountantReportToken(key, token);
     if (!found) {
       throw new NotFoundException({

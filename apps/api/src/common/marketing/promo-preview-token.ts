@@ -1,4 +1,12 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
+
+import {
+  deriveLinkKeys,
+  signatureMatches,
+  signingKey,
+  type LinkKeys,
+  type LinkSecrets,
+} from '../crypto/link-keys';
 
 /**
  * Enlace de vista previa de una landing de promoción (también en borrador). No
@@ -9,8 +17,10 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
  */
 export const PROMO_PREVIEW_TTL_MS = 30 * 60_000;
 
-export function promoPreviewKey(masterKey: string): Buffer {
-  return createHash('sha256').update(`promo-preview:v1:${masterKey}`).digest();
+export function promoPreviewKey(secrets: LinkSecrets): LinkKeys {
+  return deriveLinkKeys(secrets, (s) =>
+    createHash('sha256').update(`promo-preview:v1:${s}`).digest(),
+  );
 }
 
 function sign(key: Buffer, landingId: string, expires: number): string {
@@ -18,16 +28,16 @@ function sign(key: Buffer, landingId: string, expires: number): string {
 }
 
 export function buildPromoPreviewToken(
-  key: Buffer,
+  keys: LinkKeys,
   landingId: string,
   expires: number = Date.now() + PROMO_PREVIEW_TTL_MS,
 ): string {
-  return `${landingId}.${expires}.${sign(key, landingId, expires)}`;
+  return `${landingId}.${expires}.${sign(signingKey(keys), landingId, expires)}`;
 }
 
 /** La landing del token si la firma es buena y no ha caducado; si no, null. */
 export function verifyPromoPreviewToken(
-  key: Buffer,
+  keys: LinkKeys,
   token: string,
   now: number = Date.now(),
 ): string | null {
@@ -35,8 +45,6 @@ export function verifyPromoPreviewToken(
   if (rest.length > 0 || !landingId || !exp || !sig) return null;
   const expires = Number(exp);
   if (!Number.isFinite(expires) || expires <= now) return null;
-  const expected = Buffer.from(sign(key, landingId, expires));
-  const given = Buffer.from(sig);
-  if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
+  if (!signatureMatches(keys, sig, (key) => sign(key, landingId, expires))) return null;
   return landingId;
 }

@@ -1,4 +1,12 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
+
+import {
+  deriveLinkKeys,
+  signatureMatches,
+  signingKey,
+  type LinkKeys,
+  type LinkSecrets,
+} from '../crypto/link-keys';
 
 /**
  * Token del enlace de baja de las comunicaciones comerciales. No se guarda en
@@ -12,28 +20,28 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 export type UnsubscribeKind = 'c' | 'l' | 'u';
 
 /** Clave propia derivada de la maestra (no reutiliza la de cifrado tal cual). */
-export function unsubscribeKey(masterKey: string): Buffer {
-  return createHash('sha256').update(`unsubscribe:v1:${masterKey}`).digest();
+export function unsubscribeKey(secrets: LinkSecrets): LinkKeys {
+  return deriveLinkKeys(secrets, (s) =>
+    createHash('sha256').update(`unsubscribe:v1:${s}`).digest(),
+  );
 }
 
 function sign(key: Buffer, kind: UnsubscribeKind, id: string): string {
   return createHmac('sha256', key).update(`${kind}:${id}`).digest('base64url');
 }
 
-export function buildUnsubscribeToken(key: Buffer, kind: UnsubscribeKind, id: string): string {
-  return `${kind}.${id}.${sign(key, kind, id)}`;
+export function buildUnsubscribeToken(keys: LinkKeys, kind: UnsubscribeKind, id: string): string {
+  return `${kind}.${id}.${sign(signingKey(keys), kind, id)}`;
 }
 
 export function parseUnsubscribeToken(
-  key: Buffer,
+  keys: LinkKeys,
   token: string,
 ): { kind: UnsubscribeKind; id: string } | null {
   const [kind, id, sig, ...rest] = token.split('.');
   if (rest.length > 0 || (kind !== 'c' && kind !== 'l' && kind !== 'u') || !id || !sig) return null;
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
-  const expected = Buffer.from(sign(key, kind, id));
-  const given = Buffer.from(sig);
-  if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
+  if (!signatureMatches(keys, sig, (key) => sign(key, kind, id))) return null;
   return { kind, id };
 }
 

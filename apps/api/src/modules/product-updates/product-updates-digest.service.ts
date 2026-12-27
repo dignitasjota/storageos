@@ -29,6 +29,7 @@ import {
 } from '@storageos/shared';
 import { Queue } from 'bullmq';
 
+import { deriveLinkKeys, linkSecrets, type LinkKeys } from '../../common/crypto/link-keys';
 import { CSV_BOM, csvCell } from '../../common/csv';
 import { currentMonth } from '../../common/format';
 import { literalStartsWith } from '../../common/insensitive-match';
@@ -132,7 +133,7 @@ export class ProductUpdatesDigestService {
   private readonly logger = new Logger(ProductUpdatesDigestService.name);
   private readonly webBaseUrl: string;
   private readonly apiBaseUrl: string;
-  private readonly tokenKey: Buffer;
+  private readonly tokenKey: LinkKeys;
 
   constructor(
     private readonly admin: PrismaAdminService,
@@ -142,9 +143,9 @@ export class ProductUpdatesDigestService {
     this.webBaseUrl = config.get('WEB_BASE_URL', { infer: true }).replace(/\/+$/, '');
     this.apiBaseUrl = config.get('API_BASE_URL', { infer: true }).replace(/\/+$/, '');
     // Clave propia: un enlace de baja de este resumen no sirve para otras bajas.
-    this.tokenKey = createHash('sha256')
-      .update(`product-updates-digest:v1:${config.get('MASTER_ENCRYPTION_KEY', { infer: true })}`)
-      .digest();
+    this.tokenKey = deriveLinkKeys(linkSecrets(config), (s) =>
+      createHash('sha256').update(`product-updates-digest:v1:${s}`).digest(),
+    );
   }
 
   unsubscribeToken(userId: string): string {

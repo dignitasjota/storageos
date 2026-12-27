@@ -1,6 +1,14 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 
 import { CONTACT_FORM_MIN_SECONDS, type ContactFormTokenState } from '@storageos/shared';
+
+import {
+  deriveLinkKeys,
+  signatureMatches,
+  signingKey,
+  type LinkKeys,
+  type LinkSecrets,
+} from './crypto/link-keys';
 
 /**
  * Sello de los formularios de trasteros.pro: la hora en que se cargó, firmada.
@@ -11,20 +19,22 @@ import { CONTACT_FORM_MIN_SECONDS, type ContactFormTokenState } from '@storageos
  */
 const MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
 
-export function contactFormKey(masterKey: string): Buffer {
-  return createHash('sha256').update(`contact-form:v1:${masterKey}`).digest();
+export function contactFormKey(secrets: LinkSecrets): LinkKeys {
+  return deriveLinkKeys(secrets, (s) =>
+    createHash('sha256').update(`contact-form:v1:${s}`).digest(),
+  );
 }
 
 function sign(key: Buffer, issued: number): string {
   return createHmac('sha256', key).update(String(issued)).digest('base64url');
 }
 
-export function buildContactFormToken(key: Buffer, now: number = Date.now()): string {
-  return `${now}.${sign(key, now)}`;
+export function buildContactFormToken(keys: LinkKeys, now: number = Date.now()): string {
+  return `${now}.${sign(signingKey(keys), now)}`;
 }
 
 export function contactFormTokenState(
-  key: Buffer,
+  keys: LinkKeys,
   token: string | undefined,
   now: number = Date.now(),
 ): ContactFormTokenState {
@@ -32,9 +42,7 @@ export function contactFormTokenState(
   const [at, sig, ...rest] = token.split('.');
   const issued = Number(at);
   if (rest.length > 0 || !sig || !Number.isSafeInteger(issued)) return 'invalid';
-  const expected = Buffer.from(sign(key, issued));
-  const given = Buffer.from(sig);
-  if (expected.length !== given.length || !timingSafeEqual(expected, given)) return 'invalid';
+  if (!signatureMatches(keys, sig, (key) => sign(key, issued))) return 'invalid';
   const age = now - issued;
   if (age > MAX_AGE_MS) return 'invalid';
   return age < CONTACT_FORM_MIN_SECONDS * 1000 ? 'too_fast' : 'ok';

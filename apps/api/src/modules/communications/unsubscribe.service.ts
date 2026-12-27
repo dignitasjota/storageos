@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import { linkSecrets } from '../../common/crypto/link-keys';
 import { applyMarketingOptOutByEmail } from '../../common/marketing/opt-out';
 import {
   optOutPlatformNews,
@@ -102,10 +103,7 @@ export class UnsubscribeService {
     email: string;
     unsubscribed: boolean;
   }> {
-    const parsed = parseUnsubscribeToken(
-      unsubscribeKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true })),
-      token,
-    );
+    const parsed = parseUnsubscribeToken(unsubscribeKey(linkSecrets(this.config)), token);
     const notFound = new NotFoundException({
       code: 'unsubscribe_link_invalid',
       message: 'El enlace de baja no es válido',

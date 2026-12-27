@@ -3,6 +3,12 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import {
+  deriveLinkKeys,
+  linkSecrets,
+  signingKey,
+  type LinkKeys,
+} from '../../../common/crypto/link-keys';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 
 import { SistrixConnectionsService } from './sistrix-connections.service';
@@ -24,7 +30,7 @@ const sha256 = (v: string) => createHash('sha256').update(v).digest('hex');
 @Injectable()
 export class SistrixOAuthService {
   private readonly logger = new Logger(SistrixOAuthService.name);
-  private readonly stateKey: Buffer;
+  private readonly stateKey: LinkKeys;
 
   constructor(
     private readonly admin: PrismaAdminService,
@@ -32,9 +38,9 @@ export class SistrixOAuthService {
     private readonly mcp: SistrixMcpClient,
     private readonly config: ConfigService<Env, true>,
   ) {
-    this.stateKey = createHash('sha256')
-      .update(`seo-sistrix-oauth-state:v1:${config.get('MASTER_ENCRYPTION_KEY', { infer: true })}`)
-      .digest();
+    this.stateKey = deriveLinkKeys(linkSecrets(config), (s) =>
+      createHash('sha256').update(`seo-sistrix-oauth-state:v1:${s}`).digest(),
+    );
   }
 
   /** Dirección de vuelta: la del API (la del panel no sirve: el canje va con secretos). */
@@ -49,9 +55,11 @@ export class SistrixOAuthService {
   }
 
   private sign(nonce: string, superAdminId: string): string {
-    return createHmac('sha256', this.stateKey)
-      .update(`${nonce}.${superAdminId}`)
-      .digest('base64url');
+    return this.signWith(signingKey(this.stateKey), nonce, superAdminId);
+  }
+
+  private signWith(key: Buffer, nonce: string, superAdminId: string): string {
+    return createHmac('sha256', key).update(`${nonce}.${superAdminId}`).digest('base64url');
   }
 
   /** Empieza la autorización: devuelve la dirección de SISTRIX a la que ir. */

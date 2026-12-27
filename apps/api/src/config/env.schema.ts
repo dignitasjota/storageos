@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { MASTER_KEY_ID, parseEncryptionKeys, parseLinkSigningKeys } from '../common/crypto/keyring';
+
 /**
  * Schema Zod del entorno de apps/api. Se valida al arrancar con
  * `@nestjs/config`. Si una variable falta o tiene formato invalido, la
@@ -101,6 +103,15 @@ const envSchemaBase = z.object({
       return false;
     }
   }, 'MASTER_ENCRYPTION_KEY debe ser base64 de 32 bytes'),
+
+  /** Claves de cifrado adicionales (`id:base64,…`) para poder cambiar de clave. */
+  ENCRYPTION_KEYS: z.string().optional(),
+  /** Id de la clave con la que se cifra; vacío o `master` = la maestra. */
+  ENCRYPTION_ACTIVE_KEY: z.string().optional(),
+  /** Claves propias de los enlaces firmados (la primera firma). Vacío = la maestra. */
+  LINK_SIGNING_KEYS: z.string().optional(),
+  /** `false` deja de aceptar los enlaces firmados con la clave maestra. */
+  LINK_SIGNING_ACCEPT_MASTER: z.enum(['true', 'false', '']).optional(),
 
   // --- Cookies ---
   COOKIE_DOMAIN: z.string().default('localhost'),
@@ -457,6 +468,24 @@ const envSchemaBase = z.object({
 });
 
 export const envSchema = envSchemaBase.superRefine((data, ctx) => {
+  // Una variable de claves mal escrita se dice al arrancar, no al primer uso.
+  const issue = (path: string, message: string) =>
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
+  let ids: string[] = [];
+  try {
+    ids = [...parseEncryptionKeys(data.ENCRYPTION_KEYS).keys()];
+  } catch (err) {
+    issue('ENCRYPTION_KEYS', (err as Error).message);
+  }
+  const active = data.ENCRYPTION_ACTIVE_KEY;
+  if (active && active !== MASTER_KEY_ID && !ids.includes(active)) {
+    issue('ENCRYPTION_ACTIVE_KEY', `ENCRYPTION_KEYS no tiene ninguna clave «${active}»`);
+  }
+  try {
+    parseLinkSigningKeys(data.LINK_SIGNING_KEYS);
+  } catch (err) {
+    issue('LINK_SIGNING_KEYS', (err as Error).message);
+  }
   // Con la integración real de WhatsApp activada, el webhook entrante SOLO
   // es seguro si puede verificar la firma de Meta. Sin el secret, el
   // controller cae a modo dev/stub (acepta mensajes sin firmar) — tolerable
