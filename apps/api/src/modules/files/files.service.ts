@@ -505,6 +505,36 @@ export class FilesService implements OnModuleInit {
     );
   }
 
+  /** Bytes que ocupa el objeto, o `null` si no existe. */
+  async objectSize(bucket: PresignArgs['bucket'], key: string): Promise<number | null> {
+    try {
+      const head = await this.s3.send(
+        new HeadObjectCommand({ Bucket: this.bucketMap[bucket], Key: key }),
+      );
+      return head.ContentLength ?? 0;
+    } catch (err) {
+      const name = (err as { name?: string })?.name;
+      if (name === 'NotFound' || name === 'NoSuchKey') return null;
+      throw err;
+    }
+  }
+
+  /** Copia un objeto a otro bucket, sin tocar el original. */
+  async copyToBucket(args: {
+    from: PresignArgs['bucket'];
+    key: string;
+    to: PresignArgs['bucket'];
+    target: string;
+  }): Promise<void> {
+    await this.s3.send(
+      new CopyObjectCommand({
+        Bucket: this.bucketMap[args.to],
+        Key: args.target,
+        CopySource: `${this.bucketMap[args.from]}/${args.key.split('/').map(encodeURIComponent).join('/')}`,
+      }),
+    );
+  }
+
   /**
    * Comprueba que el objeto YA SUBIDO (vía URL presignada) tiene bytes reales
    * de alguno de los `allowedMimeTypes` — defensa contra un `Content-Type`
