@@ -84,7 +84,6 @@ import {
 } from '@/components/ui/select';
 import {
   useCreateCredential,
-  useCreateFacialCredential,
   useResumeCredential,
   useRevokeCredential,
   useRotateCredential,
@@ -93,10 +92,9 @@ import {
   useUpdateCredential,
 } from '@/lib/access/hooks';
 import { ApiError } from '@/lib/auth/api';
-import { useHasFeature, useHasPermission } from '@/lib/auth/hooks';
+import { useHasPermission } from '@/lib/auth/hooks';
 import { useHeaderFacilityId } from '@/lib/facilities/store';
 import { formatDate, formatDateTime } from '@/lib/format';
-import { compressFacePhoto } from '@/lib/images/compress';
 import { useDebouncedSearch, usePagedList } from '@/lib/pagination';
 
 const METHOD_LABELS: Record<AccessMethodValue, { label: string; Icon: React.ElementType }> = {
@@ -160,12 +158,10 @@ function scopePayload(scope: AccessScopeValue): {
 
 export default function CredentialsPage() {
   const canManage = useHasPermission('access:manage');
-  const hasFacial = useHasFeature('facial_access');
   const [status, setStatus] = useState<AccessCredentialStatusValue | 'live' | undefined>('live');
   const [method, setMethod] = useState<AccessMethodValue | undefined>();
   const [customerId, setCustomerId] = useState<string | undefined>();
   const [createOpen, setCreateOpen] = useState(false);
-  const [facialOpen, setFacialOpen] = useState(false);
   const [revealed, setRevealed] = useState<AccessCredentialWithSecretDto | null>(null);
   const [rotateTarget, setRotateTarget] = useState<AccessCredentialDto | null>(null);
   const [suspendTarget, setSuspendTarget] = useState<AccessCredentialDto | null>(null);
@@ -419,11 +415,13 @@ export default function CredentialsPage() {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">Todos los métodos</SelectItem>
-            {(Object.keys(METHOD_LABELS) as AccessMethodValue[]).map((m) => (
-              <SelectItem key={m} value={m}>
-                {METHOD_LABELS[m].label}
-              </SelectItem>
-            ))}
+            {(Object.keys(METHOD_LABELS) as AccessMethodValue[])
+              .filter((m) => m !== 'face')
+              .map((m) => (
+                <SelectItem key={m} value={m}>
+                  {METHOD_LABELS[m].label}
+                </SelectItem>
+              ))}
           </SelectContent>
         </Select>
         <CustomerSearchSelect
@@ -452,11 +450,6 @@ export default function CredentialsPage() {
           toolbarRight={
             canManage ? (
               <div className="flex gap-2">
-                {hasFacial && (
-                  <Button variant="outline" onClick={() => setFacialOpen(true)}>
-                    <ScanFace className="mr-1 h-4 w-4" /> Añadir facial
-                  </Button>
-                )}
                 <Button onClick={() => setCreateOpen(true)}>
                   <Plus className="mr-1 h-4 w-4" /> Nueva credencial
                 </Button>
@@ -476,8 +469,6 @@ export default function CredentialsPage() {
           }}
         />
       )}
-
-      {facialOpen && <FacialCredentialDialog onClose={() => setFacialOpen(false)} />}
 
       {doorsTarget && (
         <Dialog open onOpenChange={(o) => !o && setDoorsTarget(null)}>
@@ -846,118 +837,6 @@ function EditCredentialDialog({
             disabled={update.isPending || !windowsAreValid(windows)}
           >
             {update.isPending ? 'Guardando...' : 'Guardar'}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-// ============================================================================
-// Facial credential (add-on)
-// ============================================================================
-
-function FacialCredentialDialog({ onClose }: { onClose: () => void }) {
-  const create = useCreateFacialCredential();
-  const [customerId, setCustomerId] = useState('');
-  const [label, setLabel] = useState('');
-  const [preview, setPreview] = useState<string | null>(null);
-  const [photo, setPhoto] = useState<{ base64: string; mime: 'image/jpeg' | 'image/png' } | null>(
-    null,
-  );
-  const [fileError, setFileError] = useState<string | null>(null);
-
-  async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
-    setFileError(null);
-    const original = e.target.files?.[0];
-    if (!original) return;
-    if (original.type !== 'image/jpeg' && original.type !== 'image/png') {
-      setFileError('La foto debe ser JPEG o PNG.');
-      return;
-    }
-    // Dahua FaceInfoManager limita la foto a ~100 KB: se reduce aquí mismo.
-    const file = await compressFacePhoto(original);
-    if (file.size > 100_000) {
-      setFileError('No se ha podido reducir la foto. Prueba con otra.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result);
-      const base64 = dataUrl.split(',')[1] ?? '';
-      setPhoto({ base64, mime: file.type as 'image/jpeg' | 'image/png' });
-      setPreview(dataUrl);
-    };
-    reader.readAsDataURL(file);
-  }
-
-  async function submit() {
-    if (!customerId || !photo) return;
-    try {
-      await create.mutateAsync({
-        customerId,
-        ...(label.trim() ? { label: label.trim() } : {}),
-        photoBase64: photo.base64,
-        photoMimeType: photo.mime,
-      });
-      toast.success('Credencial facial creada.');
-      onClose();
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.body.message : 'Error');
-    }
-  }
-
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Acceso por reconocimiento facial</DialogTitle>
-        </DialogHeader>
-        <div className="space-y-4">
-          <p className="text-sm text-muted-foreground">
-            Sube una foto del rostro del inquilino. Las controladoras que lleva el gateway no leen
-            caras: en esas puertas tendrá que entrar con PIN o tarjeta.
-          </p>
-          <div className="space-y-1.5">
-            <Label>Inquilino</Label>
-            <CustomerSearchSelect
-              value={customerId || undefined}
-              onChange={(id) => setCustomerId(id ?? '')}
-              placeholder="Busca el inquilino…"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label>Etiqueta (opcional)</Label>
-            <Input
-              value={label}
-              onChange={(e) => setLabel(e.target.value)}
-              placeholder="Ej: Rostro principal"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label>Foto del rostro (JPEG o PNG)</Label>
-            <Input type="file" accept="image/jpeg,image/png" onChange={(e) => void onFile(e)} />
-            {fileError && <p className="text-sm text-destructive">{fileError}</p>}
-            {preview && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={preview}
-                alt="Vista previa del rostro"
-                className="mt-2 h-32 w-32 rounded-md border object-cover"
-              />
-            )}
-          </div>
-        </div>
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose}>
-            Cancelar
-          </Button>
-          <Button
-            type="button"
-            onClick={() => void submit()}
-            disabled={!customerId || !photo || create.isPending}
-          >
-            {create.isPending ? 'Creando...' : 'Crear credencial facial'}
           </Button>
         </DialogFooter>
       </DialogContent>

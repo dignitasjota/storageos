@@ -39,21 +39,6 @@ export const RfidUidSchema = z
 export const AccessMethodEnum = z.enum(['pin', 'qr', 'rfid', 'face']);
 export type AccessMethodValue = z.infer<typeof AccessMethodEnum>;
 
-/**
- * Alta de una credencial FACIAL. La foto va aparte (base64 JPEG/PNG, ≤100KB por
- * el límite de Dahua `FaceInfoManager`). Feature `facial_access` (add-on).
- */
-export const CreateFacialCredentialSchema = z.object({
-  customerId: z.string().uuid(),
-  label: z.string().trim().max(120).optional(),
-  /** Foto de la cara en base64 (sin el prefijo `data:`). */
-  photoBase64: z.string().min(1).max(200_000),
-  photoMimeType: z.enum(['image/jpeg', 'image/png']).default('image/jpeg'),
-  allowedFacilityIds: z.array(z.string().uuid()).optional(),
-  allowedUnitIds: z.array(z.string().uuid()).optional(),
-});
-export type CreateFacialCredentialInput = z.infer<typeof CreateFacialCredentialSchema>;
-
 export const AccessCredentialStatusEnum = z.enum([
   'pending',
   'active',
@@ -156,7 +141,8 @@ export function isWithinAccessWindows(
 export const CreateCredentialSchema = z
   .object({
     customerId: z.string().uuid(),
-    method: AccessMethodEnum,
+    /** `face` solo existe en credenciales antiguas: el alta facial está cerrada. */
+    method: AccessMethodEnum.exclude(['face']),
     label: optionalText(120),
     /** Solo para method=rfid; UID hex. */
     rfidUid: RfidUidSchema.optional(),

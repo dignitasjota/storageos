@@ -56,7 +56,7 @@ export const SUPPORT_WRITE_ROUTES: Record<
 > = {
   AccessCredentialsController: {
     allow: ['resume', 'revoke', 'suspend', 'update'],
-    access: ['create', 'createFacial', 'rotate'],
+    access: ['create', 'rotate'],
   },
   GatewayCommissioningController: {
     // Abre una puerta de verdad y da de alta un código de prueba.

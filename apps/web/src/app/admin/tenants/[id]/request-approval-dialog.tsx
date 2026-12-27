@@ -7,6 +7,7 @@ import {
   FEATURE_LABELS,
   type TenantFeature,
   TenantFeatures,
+  offerableFeatures,
 } from '@storageos/shared';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -259,7 +260,7 @@ export function RequestApprovalDialog({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {TenantFeatures.map((f) => (
+                    {offerableFeatures().map((f) => (
                       <SelectItem key={f} value={f}>
                         {FEATURE_LABELS[f]}
                       </SelectItem>

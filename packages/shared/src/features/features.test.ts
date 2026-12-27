@@ -4,6 +4,7 @@ import {
   PLAN_FEATURES,
   effectiveFeaturesFromList,
   featuresForPlan,
+  offerableFeatures,
   resolvePlanFeatures,
 } from './index';
 
@@ -58,5 +59,12 @@ describe('effectiveFeaturesFromList', () => {
   it('ningún plan trae SEO Avanzado', () => {
     for (const list of Object.values(PLAN_FEATURES)) expect(list).not.toContain('seo_advanced');
     expect(resolvePlanFeatures({ slug: 'desconocido' })).not.toContain('seo_advanced');
+  });
+});
+
+describe('offerableFeatures', () => {
+  it('no ofrece una función retirada salvo que ya esté puesta', () => {
+    expect(offerableFeatures()).not.toContain('facial_access');
+    expect(offerableFeatures(['facial_access'])).toContain('facial_access');
   });
 });
