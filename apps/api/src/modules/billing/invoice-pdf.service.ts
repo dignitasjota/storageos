@@ -7,6 +7,7 @@ import { BILL_TO_SELECT, billToParty } from '../../common/bill-to';
 import { loadPendingFirstPayment } from '../../common/first-payment';
 import { todayInTimezone } from '../../common/format';
 import { invoiceDownloadKey, invoiceDownloadUrl } from '../../common/invoice-download-token';
+import { frozenIssuer, frozenRecipient, loadIssuer } from '../../common/invoice-parties';
 import { loadInvoicePaymentHint, type InvoicePaymentHint } from '../../common/invoice-payment-hint';
 import { IdlePdfBrowser } from '../../common/puppeteer';
 import { HoldedSyncService } from '../accounting/holded-sync.service';
@@ -77,7 +78,7 @@ export class InvoicePdfService implements OnModuleDestroy {
         await this.holded.downloadIssuedPdf(tenantId, invoiceId),
       );
     }
-    const { tenant, owner, issuer, customer } = await this.parties(tenantId, invoice);
+    const { tenant, issuer, customer } = await this.parties(tenantId, invoice);
 
     // Pagada: fecha y forma del último cobro de verdad (no una compensación).
     const extras = await this.prisma.withTenant(async (tx) => {
@@ -104,8 +105,8 @@ export class InvoicePdfService implements OnModuleDestroy {
       issuer,
       customer,
       // El logo es el del negocio; una factura de un propietario va sin él.
-      logo: owner ? null : await this.logoDataUri(tenant.portalLogoKey),
-      brandColor: owner ? null : tenant.portalBrandColor,
+      logo: invoice.ownerId ? null : await this.logoDataUri(tenant.portalLogoKey),
+      brandColor: invoice.ownerId ? null : tenant.portalBrandColor,
       payment: extras.payment,
       // El día del cobro en la hora del negocio (a las 00:30 ya es el día siguiente).
       paid:
@@ -151,7 +152,7 @@ export class InvoicePdfService implements OnModuleDestroy {
     );
     if (!due) return null;
     const invoice = await this.invoices.detail(tenantId, due.invoiceId);
-    const { tenant, owner, issuer, customer } = await this.parties(tenantId, invoice);
+    const { tenant, issuer, customer } = await this.parties(tenantId, invoice);
     const deadline = due.deadline
       ? `${new Intl.DateTimeFormat('es-ES', {
           day: '2-digit',
@@ -168,8 +169,8 @@ export class InvoicePdfService implements OnModuleDestroy {
       invoice,
       issuer,
       customer,
-      logo: owner ? null : await this.logoDataUri(tenant.portalLogoKey),
-      brandColor: owner ? null : tenant.portalBrandColor,
+      logo: invoice.ownerId ? null : await this.logoDataUri(tenant.portalLogoKey),
+      brandColor: invoice.ownerId ? null : tenant.portalBrandColor,
       pending: { deadline, deposit: due.deposit, total: due.total },
     });
     const { page, release } = await this.pdfBrowser.openPage();
@@ -201,89 +202,44 @@ export class InvoicePdfService implements OnModuleDestroy {
     return invoiceDownloadUrl(this.apiBaseUrl, this.downloadKey, tenantId, invoiceId);
   }
 
-  /** Quién emite (el negocio o, en el plan Administrador, el propietario) y el cliente. */
+  /**
+   * Quién emite (el negocio o, en el plan Administrador, el propietario) y el
+   * cliente: lo congelado al emitir y, en un borrador, los datos de hoy.
+   */
   private async parties(tenantId: string, invoice: InvoiceDto) {
-    const tenant = await this.prisma.withTenant(
-      (tx) =>
-        tx.tenant.findUniqueOrThrow({
-          where: { id: tenantId },
-          select: {
-            name: true,
-            slug: true,
-            taxId: true,
-            country: true,
-            billingEmail: true,
-            billingLegalName: true,
-            billingAddress: true,
-            billingPostalCode: true,
-            billingCity: true,
-            timezone: true,
-            portalLogoKey: true,
-            portalBrandColor: true,
-          },
-        }),
-      tenantId,
-    );
-    // Plan Administrador: emite el propietario (sus datos) por cuenta del tenant.
-    const owner = invoice.ownerId
-      ? await this.prisma.withTenant(
-          (tx) =>
-            tx.owner.findUnique({
-              where: { id: invoice.ownerId ?? '' },
-              select: {
-                legalName: true,
-                taxId: true,
-                email: true,
-                address: true,
-                postalCode: true,
-                city: true,
-              },
-            }),
-          tenantId,
-        )
-      : null;
-    const issuer = owner
-      ? {
-          name: owner.legalName,
-          taxId: owner.taxId,
-          country: tenant.country,
-          billingEmail: owner.email,
-          address: [owner.address, [owner.postalCode, owner.city].filter(Boolean).join(' ')]
-            .filter(Boolean)
-            .join(', '),
-          managedBy: tenant.name,
-        }
-      : {
-          // Nombre comercial arriba; en «Emisor», la razón social y el domicilio
-          // fiscal (obligatorios en la factura, RD 1619/2012 art. 6).
-          name: tenant.name,
-          legalName: tenant.billingLegalName,
-          taxId: tenant.taxId,
-          country: tenant.country,
-          billingEmail: tenant.billingEmail,
-          address: [
-            tenant.billingAddress,
-            [tenant.billingPostalCode, tenant.billingCity].filter(Boolean).join(' '),
-          ]
-            .filter(Boolean)
-            .join(', '),
-        };
-    // En una simplificada puede no haber destinatario (cliente no identificado).
-    const row = invoice.customerId
-      ? await this.prisma.withTenant(
-          (tx) =>
-            tx.customer.findUniqueOrThrow({
-              where: { id: invoice.customerId as string },
-              select: { ...BILL_TO_SELECT, email: true },
-            }),
-          tenantId,
-        )
-      : null;
-    // Con «Facturar a otros datos», la factura va a nombre de esos datos.
-    const party = row ? billToParty(row) : null;
-    const customer =
-      row && party ? { ...party, country: party.country ?? 'ES', email: row.email } : null;
-    return { tenant, owner, issuer, customer };
+    return this.prisma.withTenant(async (tx) => {
+      const tenant = await tx.tenant.findUniqueOrThrow({
+        where: { id: tenantId },
+        select: { timezone: true, portalLogoKey: true, portalBrandColor: true },
+      });
+      const frozen = await tx.invoice.findUniqueOrThrow({
+        where: { id: invoice.id },
+        select: {
+          issuerSnapshot: true,
+          recipientSnapshot: true,
+          customerNameSnapshot: true,
+          customerTaxIdSnapshot: true,
+          customerAddressSnapshot: true,
+        },
+      });
+      const issued = frozenIssuer(frozen.issuerSnapshot);
+      const data = issued ?? (await loadIssuer(tx, tenantId, invoice.ownerId));
+      const issuer = { ...data, managedBy: data.managedBy ?? undefined };
+      // En una simplificada puede no haber destinatario (cliente no identificado).
+      const row = invoice.customerId
+        ? await tx.customer.findUniqueOrThrow({
+            where: { id: invoice.customerId },
+            select: { ...BILL_TO_SELECT, email: true },
+          })
+        : null;
+      if (!row) return { tenant, issuer, customer: null };
+      // Con «Facturar a otros datos», la factura va a nombre de esos datos.
+      const current = billToParty(row);
+      const party = frozenRecipient(frozen, current) ?? current;
+      // El email no se congela (no es un dato fiscal).
+      const customer = { ...party, country: party.country ?? 'ES', email: row.email };
+      return { tenant, issuer, customer };
+    }, tenantId);
   }
 
   /** El logo subido (no una dirección pegada: el servidor no descarga de fuera). */
