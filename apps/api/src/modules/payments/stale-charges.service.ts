@@ -5,16 +5,24 @@ import { formatEur } from '../../common/format';
 import { claimAlert } from '../admin/alert-state';
 import { DOMAIN_EVENTS, type StaffNoticePayload } from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
+import { PrismaService } from '../database/prisma.service';
 
 import { GoCardlessChargeService } from './gocardless/gocardless-charge.service';
 import { PAYMENT_GATEWAY, PaymentGateway } from './payment-gateway.interface';
-import { PaymentsService, paymentIdsFromMetadata } from './payments.service';
+import { PaymentMethodsService } from './payment-methods.service';
+import {
+  PaymentsService,
+  bundledPaymentSiblings,
+  paymentIdsFromMetadata,
+} from './payments.service';
 
 const MINUTE_MS = 60_000;
 /** Margen antes de consultar un cobro sin respuesta (el webhook suele llegar antes). */
 export const STALE_LOOKUP_AFTER_MS = 10 * MINUTE_MS;
 /** Sin rastro en Stripe pasado este tiempo: el cargo no llegó a hacerse. */
 export const STRIPE_NOT_FOUND_AFTER_MS = 60 * MINUTE_MS;
+/** Igual en GoCardless: comprobado que no está, el cargo no llegó a hacerse. */
+export const GOCARDLESS_NOT_FOUND_AFTER_MS = 60 * MINUTE_MS;
 /** Orden de Redsys sin respuesta ni notificación pasado este tiempo: no se cobró. */
 export const REDSYS_EXPIRE_AFTER_MS = 24 * 60 * MINUTE_MS;
 
@@ -42,6 +50,8 @@ export interface StaleChargesResult {
  * - Stripe sin respuesta (corte de red, error del servidor): se busca el cobro
  *   por nuestro id de pago; si existe se aplica su estado y si no aparece en
  *   una hora se da por no hecho.
+ * - GoCardless sin respuesta: igual, buscando entre los cobros del mandato; sin
+ *   poder comprobarlo, sigue en curso.
  * - Pagos `pending` antiguos (pendientes de autenticación): se cancelan.
  * - Redsys con tarjeta guardada sin respuesta del banco: si en 24 h no llega la
  *   notificación, la orden se da por no cobrada (si la notificación llega
@@ -58,12 +68,15 @@ export class StaleChargesService {
     private readonly payments: PaymentsService,
     @Inject(PAYMENT_GATEWAY) private readonly gateway: PaymentGateway,
     private readonly goCardless: GoCardlessChargeService,
+    private readonly paymentMethods: PaymentMethodsService,
+    private readonly prisma: PrismaService,
     private readonly events: EventEmitter2,
   ) {}
 
   async run(now = new Date()): Promise<StaleChargesResult> {
     const result: StaleChargesResult = { resolved: 0, failed: 0, expiredRedsysOrders: 0 };
     await this.resolveStripe(now, result);
+    await this.resolveGoCardless(now, result);
     await this.expireRedsys(now, result);
     return result;
   }
@@ -222,7 +235,7 @@ export class StaleChargesService {
         });
         if (!found) {
           if (now.getTime() - row.createdAt.getTime() < STRIPE_NOT_FOUND_AFTER_MS) continue;
-          await this.markFailed(row, 'stripe_no_charge');
+          await this.markFailed(row, 'stripe', 'stripe_no_charge');
           result.failed += 1;
           continue;
         }
@@ -261,31 +274,110 @@ export class StaleChargesService {
     }
   }
 
+  /** Cobros de GoCardless de los que no se llegó a conocer el identificador. */
+  private async resolveGoCardless(now: Date, result: StaleChargesResult): Promise<void> {
+    const rows = await this.admin.payment.findMany({
+      where: {
+        gateway: 'gocardless',
+        status: 'processing',
+        gatewayPaymentId: null,
+        createdAt: { lt: new Date(now.getTime() - STALE_LOOKUP_AFTER_MS) },
+      },
+      orderBy: { createdAt: 'asc' },
+      select: {
+        id: true,
+        tenantId: true,
+        invoiceId: true,
+        paymentMethodId: true,
+        createdAt: true,
+        invoice: { select: { kind: true } },
+      },
+    });
+    // La fianza cobrada junto a su factura se resuelve con el pago de la factura.
+    rows.sort(
+      (a, b) =>
+        Number(a.invoice?.kind === 'deposit_receipt') -
+        Number(b.invoice?.kind === 'deposit_receipt'),
+    );
+    for (const row of rows) {
+      try {
+        await this.resolveOneGoCardless(row, now, result);
+      } catch (err) {
+        this.logger.warn(
+          `[stale-charges] pago ${row.id} sin resolver: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+  }
+
+  private async resolveOneGoCardless(
+    row: {
+      id: string;
+      tenantId: string;
+      invoiceId: string | null;
+      paymentMethodId: string | null;
+      createdAt: Date;
+    },
+    now: Date,
+    result: StaleChargesResult,
+  ): Promise<void> {
+    const paymentMethodId = row.paymentMethodId;
+    if (!paymentMethodId) return;
+    // Puede que ya lo haya resuelto el aviso o el pago principal de su cargo.
+    const open = await this.admin.payment.count({
+      where: { id: row.id, tenantId: row.tenantId, status: 'processing', gatewayPaymentId: null },
+    });
+    if (open === 0) return;
+    const mandateId = await this.prisma.withTenant(
+      (tx) => this.paymentMethods.decryptToken(tx, paymentMethodId),
+      row.tenantId,
+    );
+    const found = await this.goCardless.findByPaymentId({
+      tenantId: row.tenantId,
+      paymentId: row.id,
+      mandateId,
+      // Margen por si los relojes no coinciden.
+      since: new Date(row.createdAt.getTime() - STALE_LOOKUP_AFTER_MS),
+    });
+    if (!found) {
+      if (now.getTime() - row.createdAt.getTime() < GOCARDLESS_NOT_FOUND_AFTER_MS) return;
+      await this.markFailed(row, 'gocardless', 'gocardless_no_charge');
+      result.failed += 1;
+      return;
+    }
+    const adopted = await this.payments.adoptGoCardlessPayment({
+      tenantId: row.tenantId,
+      paymentId: row.id,
+      gatewayPaymentId: found.gatewayPaymentId,
+    });
+    if (adopted !== 'adopted') return;
+    if (found.status !== 'processing') {
+      await this.payments.syncFromWebhook({
+        tenantId: row.tenantId,
+        gatewayPaymentId: found.gatewayPaymentId,
+        newStatus: found.status === 'succeeded' ? 'succeeded' : 'failed',
+        ...(found.status === 'succeeded' ? { paidAt: new Date() } : {}),
+        ...(found.failureReason ? { failureReason: found.failureReason } : {}),
+      });
+    }
+    if (found.status === 'failed') result.failed += 1;
+    else result.resolved += 1;
+  }
+
   /** Da por no hecho un cargo (y los justificantes que iban en él). */
   private async markFailed(
     row: { id: string; tenantId: string; invoiceId: string | null; createdAt: Date },
+    gateway: 'stripe' | 'gocardless',
     reason: string,
   ): Promise<void> {
-    const siblings = row.invoiceId
-      ? await this.admin.payment.findMany({
-          where: {
-            tenantId: row.tenantId,
-            gateway: 'stripe',
-            status: 'processing',
-            gatewayPaymentId: null,
-            invoice: { kind: 'deposit_receipt', bundledWithInvoiceId: row.invoiceId },
-            createdAt: {
-              gte: new Date(row.createdAt.getTime() - MINUTE_MS),
-              lte: new Date(row.createdAt.getTime() + MINUTE_MS),
-            },
-          },
-          select: { id: true },
-        })
-      : [];
+    const siblings = await bundledPaymentSiblings(this.admin, row.tenantId, gateway, row);
     await this.admin.payment.updateMany({
       where: {
-        id: { in: [row.id, ...siblings.map((s) => s.id)] },
+        tenantId: row.tenantId,
+        id: { in: [row.id, ...siblings] },
         status: { in: ['processing', 'pending'] },
+        // Si entretanto ha llegado su identificador, el cargo existe.
+        ...(gateway === 'gocardless' ? { gatewayPaymentId: null } : {}),
       },
       data: { status: 'failed', failureReason: reason },
     });

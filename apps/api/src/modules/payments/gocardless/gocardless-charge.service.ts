@@ -1,13 +1,15 @@
 import { Injectable, Logger } from '@nestjs/common';
 
-import { GoCardlessClient } from './gocardless-client';
+import { GoCardlessClient, GoCardlessRejectedError } from './gocardless-client';
 import { GoCardlessSettingsService } from './gocardless-settings.service';
 
 import type { GoCardlessPayment } from './gocardless-client';
 import type { ChargeResult, GatewayChargeLookup, RefundResult } from '../payment-gateway.interface';
 
 /**
- * Cobro de una factura por GoCardless: crea un Payment contra el mandato. El
+ * Cobro de una factura por GoCardless: crea un Payment contra el mandato, con
+ * una clave de idempotencia ligada a nuestro pago. Sin respuesta, el resultado
+ * es `unknown`: lo aclaran el webhook o el repaso de cobros sin resolver. El
  * cobro SEPA queda `processing` (liquidación en días); el resultado definitivo
  * (`payments.confirmed`/`failed`) llega por webhook y lo aplica
  * `PaymentsService.syncFromWebhook`.
@@ -47,6 +49,28 @@ export class GoCardlessChargeService {
     return payment ? toLookup(payment) : null;
   }
 
+  /**
+   * Busca el cobro de un pago nuestro del que no se llegó a conocer el id de
+   * GoCardless (por los metadatos). null = comprobado que no se creó: el mandato
+   * está en esta cuenta y ninguno de sus cobros es ese. Lanza si no se puede
+   * comprobar (sin respuesta, otra cuenta u otro entorno).
+   */
+  async findByPaymentId(args: {
+    tenantId: string;
+    paymentId: string;
+    mandateId: string;
+    since: Date;
+  }): Promise<GatewayChargeLookup | null> {
+    const resolved = await this.requireCredentials(args.tenantId);
+    await this.client.getMandate(resolved.accessToken, resolved.environment, args.mandateId);
+    const payments = await this.client.listPayments(resolved.accessToken, resolved.environment, {
+      mandateId: args.mandateId,
+      createdAfter: args.since,
+    });
+    const match = payments.find((p) => p.metadata.paymentId === args.paymentId);
+    return match ? toLookup(match) : null;
+  }
+
   /** Para consultar vale con las credenciales, aunque el cobro esté desactivado. */
   private async requireCredentials(tenantId: string) {
     const resolved = await this.settings.getResolved(tenantId);
@@ -62,14 +86,11 @@ export class GoCardlessChargeService {
     currency: string;
     description: string;
     metadata?: Record<string, string>;
+    idempotencyKey: string;
   }): Promise<ChargeResult> {
     const resolved = await this.settings.getResolved(args.tenantId);
     if (!resolved?.enabled) {
-      return {
-        gatewayPaymentId: `gc_failed_${args.mandateId}`,
-        status: 'failed',
-        failureReason: 'gocardless_not_enabled',
-      };
+      return { gatewayPaymentId: '', status: 'failed', failureReason: 'gocardless_not_enabled' };
     }
     try {
       const res = await this.client.createPayment(resolved.accessToken, resolved.environment, {
@@ -77,6 +98,7 @@ export class GoCardlessChargeService {
         amountCents: args.amountCents,
         currency: args.currency,
         description: args.description,
+        idempotencyKey: args.idempotencyKey,
         ...(args.metadata ? { metadata: args.metadata } : {}),
       });
       return { gatewayPaymentId: res.id, status: chargeStatus(res.status) };
@@ -84,11 +106,11 @@ export class GoCardlessChargeService {
       this.logger.warn(
         `Cobro GoCardless falló (tenant ${args.tenantId}): ${(err as Error).message}`,
       );
-      return {
-        gatewayPaymentId: `gc_failed_${args.mandateId}`,
-        status: 'failed',
-        failureReason: (err as Error).message,
-      };
+      if (err instanceof GoCardlessRejectedError) {
+        return { gatewayPaymentId: '', status: 'failed', failureReason: err.message };
+      }
+      // No se sabe si el cobro se creó: queda en curso hasta aclararlo.
+      return { gatewayPaymentId: '', status: 'unknown' };
     }
   }
 

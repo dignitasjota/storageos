@@ -45,6 +45,8 @@ function build(rows: unknown[], found: unknown, orders: unknown[] = []) {
     payments as unknown as PaymentsService,
     gateway as unknown as PaymentGateway,
     {} as unknown as GoCardlessChargeService,
+    {} as never,
+    {} as never,
     {} as unknown as EventEmitter2,
   );
   return { admin, payments, gateway, service };

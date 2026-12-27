@@ -49,6 +49,12 @@ export interface GoCardlessMandate {
   bankAccountId: string | null;
 }
 
+/**
+ * GoCardless respondió rechazando la petición: no se creó nada. Cualquier otro
+ * error (sin respuesta, 5xx, respuesta ilegible) deja el resultado sin saber.
+ */
+export class GoCardlessRejectedError extends Error {}
+
 /** Cobro leído en GoCardless. */
 export interface GoCardlessPayment {
   id: string;
@@ -89,7 +95,10 @@ export class GoCardlessClient {
   private readonly stubBillingRequestMetadata = new Map<string, Record<string, string>>();
 
   /** Solo modo stub: los cobros creados, para poder leerlos después. */
-  private readonly stubPayments = new Map<string, GoCardlessPayment>();
+  private readonly stubPayments = new Map<
+    string,
+    GoCardlessPayment & { mandateId: string; createdAt: Date }
+  >();
 
   /** Llamada genérica autenticada a la API de GoCardless. */
   async request<T = unknown>(args: {
@@ -115,7 +124,13 @@ export class GoCardlessClient {
       signal: AbortSignal.timeout(15_000),
     });
     const text = await res.text();
-    const data = (text ? JSON.parse(text) : {}) as T;
+    let data = {} as T;
+    try {
+      if (text) data = JSON.parse(text) as T;
+    } catch {
+      // Respuesta que no es JSON (p. ej. la página de error de un intermediario):
+      // cuenta el código HTTP.
+    }
     return { status: res.status, data };
   }
 
@@ -319,18 +334,28 @@ export class GoCardlessClient {
       currency: string;
       description: string;
       metadata?: Record<string, string>;
-      idempotencyKey?: string;
+      /** Ligada a nuestro pago: repetir la petición no crea un segundo cobro. */
+      idempotencyKey: string;
     },
   ): Promise<{ id: string; status: string }> {
     if (this.stub) {
       const id = `PM-stub-${stubSuffix()}`;
       const status = 'pending_submission';
-      this.stubPayments.set(id, { id, status, metadata: args.metadata ?? {} });
+      this.stubPayments.set(id, {
+        id,
+        status,
+        metadata: args.metadata ?? {},
+        mandateId: args.mandateId,
+        createdAt: new Date(),
+      });
       return { id, status };
     }
     const { status, data } = await this.request<{
       payments?: { id: string; status: string };
-      error?: { message?: string };
+      error?: {
+        message?: string;
+        errors?: { reason?: string; links?: { conflicting_resource_id?: string } }[];
+      };
     }>({
       accessToken,
       environment,
@@ -345,11 +370,26 @@ export class GoCardlessClient {
           ...(args.metadata ? { metadata: args.metadata } : {}),
         },
       },
-      idempotencyKey: args.idempotencyKey ?? `payment-${stubSuffix()}`,
+      idempotencyKey: args.idempotencyKey,
     });
+    // La clave ya se usó: GoCardless dice cuál es el cobro que creó con ella.
+    const conflict = data.error?.errors?.find((e) => e.reason === 'idempotent_creation_conflict');
+    if (conflict) {
+      const existingId = conflict.links?.conflicting_resource_id;
+      const existing = existingId
+        ? await this.getPayment(accessToken, environment, existingId)
+        : null;
+      if (!existing) throw new Error('createPayment: cobro ya creado y sin poder leerlo');
+      return { id: existing.id, status: existing.status };
+    }
     const p = data.payments;
     if (status >= 300 || !p) {
-      throw new Error(`createPayment: ${data.error?.message ?? `HTTP ${status}`}`);
+      const message = `createPayment: ${data.error?.message ?? `HTTP ${status}`}`;
+      // Solo es un «no» si GoCardless lo dice: un 4xx con su error.
+      if (status >= 400 && status < 500 && status !== 408 && data.error) {
+        throw new GoCardlessRejectedError(message);
+      }
+      throw new Error(message);
     }
     return { id: p.id, status: p.status };
   }
@@ -376,6 +416,48 @@ export class GoCardlessClient {
       throw new Error(`getPayment: ${data.error?.message ?? `HTTP ${status}`}`);
     }
     return { id: p.id, status: p.status, metadata: p.metadata ?? {} };
+  }
+
+  /** Todos los cobros de un mandato desde una fecha; lanza si no se pueden leer. */
+  async listPayments(
+    accessToken: string,
+    environment: GoCardlessEnvironment,
+    args: { mandateId: string; createdAfter: Date },
+  ): Promise<GoCardlessPayment[]> {
+    if (this.stub) {
+      return [...this.stubPayments.values()].filter(
+        (p) => p.mandateId === args.mandateId && p.createdAt >= args.createdAfter,
+      );
+    }
+    const found: GoCardlessPayment[] = [];
+    let after: string | null = null;
+    do {
+      const query = new URLSearchParams({
+        mandate: args.mandateId,
+        'created_at[gte]': args.createdAfter.toISOString(),
+        limit: '500',
+        ...(after ? { after } : {}),
+      });
+      const res: {
+        status: number;
+        data: {
+          payments?: { id: string; status: string; metadata?: Record<string, string> }[];
+          meta?: { cursors?: { after?: string | null } };
+          error?: { message?: string };
+        };
+      } = await this.request({
+        accessToken,
+        environment,
+        method: 'GET',
+        path: `/payments?${query.toString()}`,
+      });
+      if (res.status >= 300 || !res.data.payments) {
+        throw new Error(`listPayments: ${res.data.error?.message ?? `HTTP ${res.status}`}`);
+      }
+      found.push(...res.data.payments.map((p) => ({ ...p, metadata: p.metadata ?? {} })));
+      after = res.data.meta?.cursors?.after ?? null;
+    } while (after);
+    return found;
   }
 
   /**
