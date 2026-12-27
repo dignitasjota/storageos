@@ -2,6 +2,8 @@ import { Global, Module } from '@nestjs/common';
 
 import { WORKERS_ENABLED_IN_API } from '../../config/workers-enabled';
 
+import { AccountThrottleService } from './account-throttle.service';
+import { RateLimitModule } from './rate-limit.module';
 import { SecurityBlocksService } from './security-blocks.service';
 import { SecurityEventsCleanupService } from './security-events-cleanup.service';
 import { SecurityEventsService } from './security-events.service';
@@ -19,11 +21,13 @@ import { SecurityEventsService } from './security-events.service';
  */
 @Global()
 @Module({
+  imports: [RateLimitModule],
   providers: [
+    AccountThrottleService,
     SecurityEventsService,
     SecurityBlocksService,
     ...(WORKERS_ENABLED_IN_API ? [SecurityEventsCleanupService] : []),
   ],
-  exports: [SecurityEventsService, SecurityBlocksService],
+  exports: [SecurityEventsService, SecurityBlocksService, AccountThrottleService],
 })
 export class SecurityEventsModule {}

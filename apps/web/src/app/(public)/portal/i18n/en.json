@@ -24,6 +24,7 @@
       "forgotLink": "We'll send you a link to set it",
       "noPasswordHint": "No password: we'll send you a single-use access link.",
       "genericError": "Error",
+      "accountLocked": "Too many attempts on this account. Wait 15 minutes, request an access link or reset your password.",
       "wrongCredentials": "Wrong email or password",
       "missingFields": "Enter the company and email.",
       "forgotSuccess": "If that email belongs to a customer, we've sent you a link to set or change your password. Check your spam folder too.",
@@ -42,6 +43,7 @@
       "confirmPasswordLabel": "Repeat the password",
       "submit": "Save and sign in",
       "submitting": "Saving...",
+      "passwordCommon": "That password is too common. Choose another one.",
       "passwordTooShort": "The password must be at least 8 characters.",
       "passwordMismatch": "The passwords don't match.",
       "invalidOrExpired": "The link is invalid or has expired."
@@ -565,6 +567,7 @@
           "confirmPasswordLabel": "Repeat the password",
           "updateButton": "Update password",
           "saveButton": "Save password",
+          "passwordCommon": "That password is too common. Choose another one.",
           "tooShort": "The password must be at least 8 characters.",
           "mismatch": "The passwords don't match.",
           "saved": "Password saved. We signed you out on your other devices; you can now sign in with email and password.",

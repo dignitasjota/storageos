@@ -70,6 +70,10 @@ Comercial (su cartera): `GET /admin/sales/appointments?leadId=&scope=upcoming|pa
 - **Rate limiting:** un `ThrottlerGuard` global aplica un limite "default"
   de 60/min por IP. Los endpoints sensibles lo sobreescriben con presets
   (ver "Rate limiting" abajo).
+- **Freno por cuenta:** en los tres inicios de sesión con contraseña, 10
+  intentos fallidos seguidos sobre un mismo email frenan esa cuenta 15 minutos
+  (429 `account_temporarily_locked`) y se avisa al titular. Restablecer la
+  contraseña lo quita; desde una IP en la que ya se entró se cuenta aparte.
 - **CSRF:** no aplica en la API JSON (Auth header). El refresh cookie usa
   `sameSite=lax` (dev) / `sameSite=strict` (prod).
 

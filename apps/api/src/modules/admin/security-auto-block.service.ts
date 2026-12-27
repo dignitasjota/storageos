@@ -24,8 +24,8 @@ export interface AutoBlockedIp {
 }
 
 /**
- * Bloqueo temporal de las IP que no paran de fallar. Apagado por defecto
- * (Seguridad → Bloqueo automático). Lo ejecuta el escáner de alertas.
+ * Bloqueo temporal de las IP que no paran de fallar. Encendido por defecto
+ * (se apaga en Seguridad → Bloqueo automático). Lo ejecuta el escáner de alertas.
  *
  * Nunca bloquea: una IP interna, una desde la que haya entrado un super admin,
  * una compartida por varias personas, ni una que alguien haya desbloqueado a
@@ -44,9 +44,11 @@ export class SecurityAutoBlockService {
   /** Devuelve las IP que acaba de bloquear. */
   async run(): Promise<AutoBlockedIp[]> {
     const settings = await this.admin.platformSecuritySettings.findFirst();
-    if (!settings?.autoBlockEnabled) return [];
+    // Sin ajustes guardados está encendido, con los mismos valores que la base de datos.
+    if (settings && !settings.autoBlockEnabled) return [];
+    const threshold = settings?.autoBlockThreshold ?? 30;
     const since = new Date(Date.now() - AUTO_BLOCK_WINDOW_MINUTES * 60_000);
-    const failing = await this.events.failingIps(since, settings.autoBlockThreshold);
+    const failing = await this.events.failingIps(since, threshold);
     if (failing.length === 0) return [];
     const adminIps = await this.superAdminIps();
     const blocked: AutoBlockedIp[] = [];
@@ -60,7 +62,7 @@ export class SecurityAutoBlockService {
       }
       if (await this.isShared(ip)) continue;
       const reason = `${candidate.count} fallos en ${AUTO_BLOCK_WINDOW_MINUTES} minutos`;
-      const hours = settings.autoBlockHours;
+      const hours = settings?.autoBlockHours ?? 24;
       if (!(await this.blocks.createAutomaticIpBlock(ip, hours, reason))) continue;
       await this.audit(ip, reason, hours);
       this.logger.warn(`IP bloqueada automáticamente: ${ip} (${reason})`);
