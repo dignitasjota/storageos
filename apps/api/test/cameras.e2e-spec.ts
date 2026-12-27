@@ -205,4 +205,37 @@ describe('Cámaras: ingesta de eventos + snapshots (e2e)', () => {
   it('sin autenticación no se puede listar el feed (401)', async () => {
     await request(app.getHttpServer()).get('/cameras/events').expect(401);
   });
+
+  it('admite capturas grandes solo con el token de un equipo activo', async () => {
+    const owner = await registerVerifiedUser(app, 'cambig');
+    await setTenantPlan(owner.slug, 'pro');
+    const auth = { Authorization: `Bearer ${owner.accessToken}` };
+    const facility = await request(app.getHttpServer())
+      .post('/facilities')
+      .set(auth)
+      .send({ name: 'Local con capturas' });
+    const dev = await request(app.getHttpServer())
+      .post('/cameras/devices')
+      .set(auth)
+      .send({ facilityId: facility.body.id, name: 'Entrada', provider: 'generic' });
+    const push = (token: string, chars: number) =>
+      request(app.getHttpServer())
+        .post('/webhooks/cameras/events')
+        .set('X-Camera-Token', token)
+        .send({ eventType: 'intrusion', kind: 'alarm', imageBase64: 'A'.repeat(chars) });
+    const token = dev.body.revealedIngestToken as string;
+
+    // Casi el máximo del esquema (unos 9 MB de imagen).
+    const ok = await push(token, 11_999_996).expect(200);
+    const feed = await request(app.getHttpServer()).get('/cameras/events').set(auth).expect(200);
+    const event = (feed.body as { id: string; snapshotUrl: string | null }[]).find(
+      (e) => e.id === ok.body.id,
+    );
+    expect(event?.snapshotUrl).toBeTruthy();
+
+    // Sin un token válido el cuerpo grande ni se lee.
+    await push('malo', 300_000).expect(413);
+    // Ni con token válido se pasa del tope de la ruta.
+    await push(token, 14_000_000).expect(413);
+  });
 });

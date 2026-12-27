@@ -54,6 +54,20 @@ export class CameraEventsService {
     private readonly incidents: IncidentsService,
   ) {}
 
+  /** Equipo activo dueño de un token de ingesta (cross-tenant), o null. */
+  private async findActiveDevice(token: string) {
+    const device = await this.admin.cameraDevice.findUnique({
+      where: { ingestTokenHash: hashIngestToken(token) },
+      select: { id: true, tenantId: true, facilityId: true, name: true, isActive: true },
+    });
+    return device?.isActive ? device : null;
+  }
+
+  /** Para el lector del cuerpo: decide si se admite uno grande. */
+  async isKnownToken(token: string): Promise<boolean> {
+    return (await this.findActiveDevice(token)) !== null;
+  }
+
   /**
    * Ingesta de un evento empujado por el equipo/agente/puente. Autenticado por
    * el token de ingesta del dispositivo (cross-tenant: la fuente no conoce el
@@ -62,11 +76,8 @@ export class CameraEventsService {
   async ingest(token: string | undefined, input: IngestCameraEventInput): Promise<{ id: string }> {
     if (!token)
       throw new UnauthorizedException({ code: 'missing_token', message: 'Falta el token' });
-    const device = await this.admin.cameraDevice.findUnique({
-      where: { ingestTokenHash: hashIngestToken(token) },
-      select: { id: true, tenantId: true, facilityId: true, name: true, isActive: true },
-    });
-    if (!device || !device.isActive) {
+    const device = await this.findActiveDevice(token);
+    if (!device) {
       throw new UnauthorizedException({ code: 'invalid_token', message: 'Token inválido' });
     }
 
