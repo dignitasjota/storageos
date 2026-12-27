@@ -15,9 +15,9 @@ import {
   VERSION_NEUTRAL,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { SkipThrottle } from '@nestjs/throttler';
 
 import { Public } from '../../common/decorators/public.decorator';
+import { ThrottleWebhook } from '../../common/decorators/throttle-presets';
 
 import { parseBrevoEvents, parseResendEvent } from './email-events.parse';
 import { EmailEventsService } from './email-events.service';
@@ -34,10 +34,9 @@ import type { Request } from 'express';
  *   `RESEND_WEBHOOK_SECRET` (necesita el cuerpo crudo: middleware en main.ts).
  * Sin la variable correspondiente el endpoint responde 404.
  */
-// Sin el límite general de peticiones: Brevo manda un aviso por correo desde
+// Límite propio en vez del general: Brevo manda un aviso por correo desde
 // pocas IP, y un anuncio o los resúmenes de las 8:00 pasan de 60 por minuto.
-// Los dos endpoints ya van protegidos por token o firma.
-@SkipThrottle()
+@ThrottleWebhook()
 @Controller({ path: 'webhooks/email-events', version: VERSION_NEUTRAL })
 export class EmailEventsController {
   private readonly logger = new Logger(EmailEventsController.name);

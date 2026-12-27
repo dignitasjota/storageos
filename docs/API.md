@@ -2101,6 +2101,12 @@ Cuando se supera, el guard responde `429 Too Many Requests` con
 `message: "Demasiadas peticiones, prueba mas tarde."` y header
 `Retry-After: <segundos>`.
 
+Los avisos de pasarelas y proveedores (`/webhooks/{stripe,stripe-connect,redsys,
+redsys/platform,gocardless,whatsapp,telegram,email-events}`) tienen un límite
+propio de 1.200 por minuto e IP (`ThrottleWebhook`): llegan desde pocas IP para
+todos los negocios. En `/webhooks/email-inbound` el secreto se comprueba antes de
+leer el cuerpo y una IP con más de 60 intentos fallidos por minuto recibe 429.
+
 En tests e2e (`NODE_ENV=test`) el throttler aplica `skipIf: () => true`.
 
 ---

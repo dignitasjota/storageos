@@ -443,13 +443,16 @@ describe('Mejoras de Campañas y Comunicaciones (e2e)', () => {
         channel: 'email',
         status: 'pending',
         recipient: badEmail,
-        subject: 'Programado',
+        subject: '=1+1 Programado',
         bodyText: 'Texto',
         customerId,
         source: 'manual',
         scheduledFor: new Date(Date.now() + 86_400_000),
       },
     });
+    // Un asunto que Excel tomaría por fórmula sale neutralizado.
+    const safeCsv = await http().get('/communications/export').set(auth).expect(200);
+    expect(safeCsv.text).toContain(";'=1+1 Programado;");
     const cancelled = await http()
       .post(`/communications/${pending.id}/cancel`)
       .set(auth)

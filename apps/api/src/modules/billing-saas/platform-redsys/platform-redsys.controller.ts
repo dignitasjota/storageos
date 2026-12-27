@@ -13,7 +13,6 @@ import {
   UseGuards,
   VERSION_NEUTRAL,
 } from '@nestjs/common';
-import { SkipThrottle } from '@nestjs/throttler';
 import {
   PlatformRedsysOrdersQuerySchema,
   RedsysRefundSchema,
@@ -32,6 +31,7 @@ import {
 import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../../common/decorators/public.decorator';
+import { ThrottleWebhook } from '../../../common/decorators/throttle-presets';
 import { AdminAudit } from '../../admin/admin-audit.decorator';
 import { AdminGuard } from '../../admin/admin.guard';
 import {
@@ -206,8 +206,8 @@ export class PlatformRedsysController {
  * en `main.ts`): urlencoded en Redsys, JSON en los tests.
  */
 @Public()
-// Redsys avisa en ráfagas (fin de mes): el límite general cortaba avisos con 429.
-@SkipThrottle()
+// Redsys avisa en ráfagas (fin de mes): límite propio, no el general.
+@ThrottleWebhook()
 @Controller({ path: 'webhooks/redsys/platform', version: VERSION_NEUTRAL })
 export class PlatformRedsysWebhookController {
   constructor(private readonly redsys: PlatformRedsysService) {}

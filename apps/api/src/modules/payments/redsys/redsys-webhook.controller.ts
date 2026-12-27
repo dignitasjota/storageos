@@ -1,6 +1,7 @@
 import { Controller, HttpCode, HttpStatus, Post, Req, VERSION_NEUTRAL } from '@nestjs/common';
 
 import { Public } from '../../../common/decorators/public.decorator';
+import { ThrottleWebhook } from '../../../common/decorators/throttle-presets';
 
 import { RedsysService } from './redsys.service';
 
@@ -38,6 +39,7 @@ export class RedsysWebhookController {
   constructor(private readonly redsys: RedsysService) {}
 
   @Post()
+  @ThrottleWebhook()
   @HttpCode(HttpStatus.OK)
   async handle(@Req() req: Request): Promise<{ received: true }> {
     const body = req.body as Buffer | Record<string, unknown>;

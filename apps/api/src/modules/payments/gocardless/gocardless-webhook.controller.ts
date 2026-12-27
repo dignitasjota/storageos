@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 
 import { Public } from '../../../common/decorators/public.decorator';
+import { ThrottleWebhook } from '../../../common/decorators/throttle-presets';
 import { PaymentsService } from '../payments.service';
 
 import { verifyGoCardlessSignature } from './gocardless-client';
@@ -49,6 +50,7 @@ export class GoCardlessWebhookController {
 
   @Public()
   @Post('gocardless/:tenantId')
+  @ThrottleWebhook()
   @HttpCode(HttpStatus.OK)
   async handle(
     @Param('tenantId', new ParseUUIDPipe()) tenantId: string,

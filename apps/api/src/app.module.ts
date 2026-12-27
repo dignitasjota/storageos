@@ -16,7 +16,7 @@ import { SecurityThrottlerGuard } from './common/guards/security-throttler.guard
 import { TenantStatusGuard } from './common/guards/tenant-status.guard';
 import { isInternalWebRequest } from './common/http/internal-request';
 import { ImpersonationContextInterceptor } from './common/interceptors/impersonation-context.interceptor';
-import { serializeRequestForLog } from './common/logging/sanitize';
+import { serializeRequestForLog, serializeResponseForLog } from './common/logging/sanitize';
 import { AppConfigModule } from './config/env.config';
 import { AccessModule } from './modules/access/access.module';
 import { AccountingModule } from './modules/accounting/accounting.module';
@@ -142,7 +142,7 @@ import type { Options as PinoHttpOptions } from 'pino-http';
           // URL/query/cabeceras con secretos (device key + PIN de
           // /access/verify, tokens de firma/NPS/invitación en la ruta…) se
           // enmascaran antes de salir hacia Loki — ver common/logging/sanitize.ts.
-          serializers: { req: serializeRequestForLog },
+          serializers: { req: serializeRequestForLog, res: serializeResponseForLog },
           redact: {
             paths: [
               'req.headers.authorization',

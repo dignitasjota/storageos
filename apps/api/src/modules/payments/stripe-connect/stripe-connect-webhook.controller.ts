@@ -12,6 +12,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 
 import { Public } from '../../../common/decorators/public.decorator';
+import { ThrottleWebhook } from '../../../common/decorators/throttle-presets';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { PaymentsService, paymentIdsFromMetadata } from '../payments.service';
 import { StripeEventsService } from '../stripe-events.service';
@@ -56,6 +57,7 @@ export class StripeConnectWebhookController {
 
   @Public()
   @Post('stripe-connect')
+  @ThrottleWebhook()
   @HttpCode(HttpStatus.OK)
   async handle(@Req() req: Request): Promise<{ received: true }> {
     if (!this.secret) throw new NotFoundException();
