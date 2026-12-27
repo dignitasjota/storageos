@@ -5,6 +5,10 @@
  */
 import request from 'supertest';
 
+import { PrismaAdminService } from '../src/modules/database/prisma-admin.service';
+import { ApiKeysService } from '../src/modules/integrations/api-keys.service';
+import { ConfigHealthService } from '../src/modules/users/config-health.service';
+
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -244,5 +248,116 @@ describe('API keys (e2e)', () => {
         .set('Authorization', `Bearer ${create.body.keyPlaintext}`);
       expect(whoami.status).toBe(200);
     });
+  });
+
+  async function newKey(token: string, extra: Record<string, unknown> = {}) {
+    const res = await request(app.getHttpServer())
+      .post('/settings/api-keys')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: 'Caducidad', scopes: ['invoices:read'], ...extra });
+    expect(res.status).toBe(201);
+    return res.body as { id: string; keyPlaintext: string; expiresAt: string | null };
+  }
+
+  function whoami(key: string) {
+    return request(app.getHttpServer())
+      .get('/integrations/whoami')
+      .set('Authorization', `Bearer ${key}`);
+  }
+
+  async function db() {
+    return app.get(PrismaAdminService);
+  }
+
+  it('la clave de un negocio borrado o dado de baja no vale; la del suspendido sí', async () => {
+    const owner = await registerVerifiedUser(app, 'apikey-tenant');
+    const key = await newKey(owner.accessToken);
+    const admin = await db();
+    const setTenant = (data: { status?: 'active' | 'suspended' | 'cancelled'; deletedAt?: Date }) =>
+      admin.tenant.update({ where: { id: owner.tenantId }, data });
+
+    await setTenant({ status: 'suspended' });
+    expect((await whoami(key.keyPlaintext)).status).toBe(200);
+    await setTenant({ status: 'cancelled' });
+    expect((await whoami(key.keyPlaintext)).status).toBe(401);
+    await setTenant({ status: 'active', deletedAt: new Date() });
+    expect((await whoami(key.keyPlaintext)).status).toBe(401);
+  });
+
+  it('una clave caducada no vale y sin caducidad no cambia nada', async () => {
+    const owner = await registerVerifiedUser(app, 'apikey-expiry');
+    const forever = await newKey(owner.accessToken);
+    expect(forever.expiresAt).toBeNull();
+    const short = await newKey(owner.accessToken, { expiresInDays: 30 });
+    expect(new Date(short.expiresAt!).getTime()).toBeGreaterThan(Date.now() + 29 * 86_400_000);
+    expect((await whoami(short.keyPlaintext)).status).toBe(200);
+
+    await (
+      await db()
+    ).apiKey.update({
+      where: { id: short.id },
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    });
+    expect((await whoami(short.keyPlaintext)).status).toBe(401);
+    expect((await whoami(forever.keyPlaintext)).status).toBe(200);
+  });
+
+  it('rotar da una clave nueva y la anterior vale 24 h, una sola vez', async () => {
+    const owner = await registerVerifiedUser(app, 'apikey-rotate');
+    const old = await newKey(owner.accessToken, { expiresInDays: 90 });
+    const rotate = (id: string) =>
+      request(app.getHttpServer())
+        .post(`/settings/api-keys/${id}/rotate`)
+        .set('Authorization', `Bearer ${owner.accessToken}`);
+
+    const rotated = await rotate(old.id);
+    expect(rotated.status).toBe(201);
+    expect(rotated.body.id).not.toBe(old.id);
+    expect(rotated.body.scopes).toEqual(['invoices:read']);
+    const lifetime = new Date(rotated.body.expiresAt).getTime() - Date.now();
+    expect(lifetime).toBeGreaterThan(89 * 86_400_000);
+    expect((await whoami(old.keyPlaintext)).status).toBe(200);
+    expect((await whoami(rotated.body.keyPlaintext)).status).toBe(200);
+
+    const row = await (await db()).apiKey.findUniqueOrThrow({ where: { id: old.id } });
+    const overlap = row.expiresAt!.getTime() - Date.now();
+    expect(overlap).toBeGreaterThan(23 * 3_600_000);
+    expect(overlap).toBeLessThanOrEqual(24 * 3_600_000);
+
+    const again = await rotate(old.id);
+    expect(again.status).toBe(409);
+    expect(again.body.code).toBe('api_key_rotated');
+  });
+
+  it('avisa una vez antes de caducar y sale en «Conviene revisar»', async () => {
+    const owner = await registerVerifiedUser(app, 'apikey-notice');
+    await newKey(owner.accessToken);
+    await newKey(owner.accessToken, { expiresInDays: 5 });
+    const service = app.get(ApiKeysService);
+    await service.notifyExpiring();
+    await service.notifyExpiring();
+    const notices = await (
+      await db()
+    ).notification.findMany({
+      where: { tenantId: owner.tenantId, type: 'api_key.expiring' },
+    });
+    expect(notices).toHaveLength(1);
+
+    const health = await request(app.getHttpServer())
+      .get('/settings/tenant/health')
+      .set('Authorization', `Bearer ${owner.accessToken}`);
+    expect(health.status).toBe(200);
+    const items = JSON.stringify(health.body);
+    expect(items).toContain('api_keys_expiring');
+    expect(items).not.toContain('api_keys_inactive_creator');
+
+    await (
+      await db()
+    ).user.updateMany({
+      where: { tenantId: owner.tenantId },
+      data: { isActive: false },
+    });
+    const found = await app.get(ConfigHealthService).check(owner.tenantId);
+    expect(found.map((i) => i.key)).toContain('api_keys_inactive_creator');
   });
 });

@@ -6,6 +6,7 @@ import { AuthModule } from '../auth/auth.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 
 import { ApiKeyRateLimitService } from './api-key-rate-limit.service';
+import { ApiKeysExpiryCron } from './api-keys-expiry.cron';
 import { ApiKeysService } from './api-keys.service';
 import { IntegrationsApiController } from './integrations-api.controller';
 import { IntegrationsReadService } from './integrations-read.service';
@@ -39,7 +40,9 @@ import { WebhooksService } from './webhooks.service';
     WebhookHealthService,
     WebhooksService,
     WebhooksDispatcherService,
-    ...(WORKERS_ENABLED_IN_API ? [WebhooksProcessor, WebhooksCleanupService] : []),
+    ...(WORKERS_ENABLED_IN_API
+      ? [WebhooksProcessor, WebhooksCleanupService, ApiKeysExpiryCron]
+      : []),
   ],
   exports: [ApiKeysService, WebhooksService],
 })

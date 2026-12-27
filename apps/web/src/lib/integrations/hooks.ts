@@ -45,6 +45,15 @@ export function useRevokeApiKey() {
   });
 }
 
+export function useRotateApiKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<ApiKeyWithPlaintextDto>(`/settings/api-keys/${id}/rotate`, { method: 'POST' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: apiKeysKey }),
+  });
+}
+
 // -------------------- Webhooks --------------------
 
 export const webhooksKey = ['settings', 'webhooks'] as const;

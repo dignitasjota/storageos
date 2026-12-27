@@ -1,6 +1,6 @@
 'use client';
 
-import { WEBHOOK_EVENT_LABELS } from '@storageos/shared';
+import { API_KEY_ROTATION_OVERLAP_HOURS, WEBHOOK_EVENT_LABELS } from '@storageos/shared';
 import Link from 'next/link';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -46,6 +46,7 @@ import {
   useCreateWebhook,
   useRevokeApiKey,
   useRevokeWebhook,
+  useRotateApiKey,
   useRotateWebhookSecret,
   useWebhooks,
 } from '@/lib/integrations/hooks';
@@ -102,9 +103,24 @@ export default function SettingsIntegrationsPage() {
 function ApiKeysSection() {
   const { data, isLoading, isError, refetch } = useApiKeys();
   const revoke = useRevokeApiKey();
+  const rotate = useRotateApiKey();
   const ask = useConfirm();
   const [creating, setCreating] = useState(false);
   const [revealed, setRevealed] = useState<ApiKeyWithPlaintextDto | null>(null);
+
+  async function onRotate(k: ApiKeyDto) {
+    const ok = await ask({
+      title: `¿Rotar la clave «${k.name}»?`,
+      description: `Se crea una clave nueva con los mismos permisos. La actual sigue funcionando ${API_KEY_ROTATION_OVERLAP_HOURS} horas como mucho: cambia la clave en el programa que la usa antes de que pasen.`,
+      confirmLabel: 'Rotar',
+    });
+    if (!ok) return;
+    try {
+      setRevealed(await rotate.mutateAsync(k.id));
+    } catch (err) {
+      toast.error(errorMessage(err, 'No se pudo rotar la clave.'));
+    }
+  }
 
   async function onRevoke(k: ApiKeyDto) {
     const ok = await ask({
@@ -144,7 +160,12 @@ function ApiKeysSection() {
           ) : data && data.length > 0 ? (
             <div className="space-y-2">
               {data.map((k) => (
-                <ApiKeyRow key={k.id} item={k} onRevoke={() => void onRevoke(k)} />
+                <ApiKeyRow
+                  key={k.id}
+                  item={k}
+                  onRotate={() => void onRotate(k)}
+                  onRevoke={() => void onRevoke(k)}
+                />
               ))}
             </div>
           ) : (
@@ -236,14 +257,29 @@ function ApiDocsCard() {
   );
 }
 
-function ApiKeyRow({ item, onRevoke }: { item: ApiKeyDto; onRevoke: () => void }) {
+function ApiKeyRow({
+  item,
+  onRotate,
+  onRevoke,
+}: {
+  item: ApiKeyDto;
+  onRotate: () => void;
+  onRevoke: () => void;
+}) {
   const revoked = !!item.revokedAt;
+  const expired = !!item.expiresAt && new Date(item.expiresAt).getTime() <= Date.now();
   return (
     <div className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm">
       <div className="flex min-w-0 flex-col gap-1">
         <div className="flex items-center gap-2">
           <span className="font-medium">{item.name}</span>
-          {revoked ? <Badge variant="outline">Revocada</Badge> : <Badge>Activa</Badge>}
+          {revoked ? (
+            <Badge variant="outline">Revocada</Badge>
+          ) : expired ? (
+            <Badge variant="outline">Caducada</Badge>
+          ) : (
+            <Badge>Activa</Badge>
+          )}
         </div>
         <code className="truncate text-xs text-muted-foreground">{item.keyPrefix}…</code>
         {item.scopes.length > 0 ? (
@@ -258,12 +294,25 @@ function ApiKeyRow({ item, onRevoke }: { item: ApiKeyDto; onRevoke: () => void }
         <span className="text-xs text-muted-foreground">
           Creada {formatDateTime(item.createdAt)}
           {item.lastUsedAt ? ` · usada ${formatDateTime(item.lastUsedAt)}` : ' · sin uso'}
+          {revoked
+            ? ''
+            : item.expiresAt
+              ? ` · ${expired ? 'caducó' : 'caduca'} ${formatDateTime(item.expiresAt)}`
+              : ' · no caduca'}
+          {!revoked && !expired && item.rotatedAt ? ' (rotada)' : ''}
         </span>
       </div>
-      {!revoked ? (
-        <Button variant="outline" size="sm" onClick={onRevoke}>
-          Revocar
-        </Button>
+      {!revoked && !expired ? (
+        <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
+          {!item.rotatedAt ? (
+            <Button variant="outline" size="sm" onClick={onRotate}>
+              Rotar
+            </Button>
+          ) : null}
+          <Button variant="outline" size="sm" onClick={onRevoke}>
+            Revocar
+          </Button>
+        </div>
       ) : null}
     </div>
   );
@@ -283,14 +332,20 @@ function CreateApiKeyDialog({
   // Hay que marcar al menos un permiso (el servidor rechaza una clave sin
   // ninguno). Por defecto, solo leer facturas.
   const [scopes, setScopes] = useState<ApiKeyScope[]>(['invoices:read']);
+  const [expiresInDays, setExpiresInDays] = useState('');
 
   const submit = async () => {
     if (!name.trim() || scopes.length === 0) return;
     try {
-      const k = await create.mutateAsync({ name: name.trim(), scopes });
+      const k = await create.mutateAsync({
+        name: name.trim(),
+        scopes,
+        ...(expiresInDays ? { expiresInDays: Number(expiresInDays) } : {}),
+      });
       onCreated(k);
       setName('');
       setScopes(['invoices:read']);
+      setExpiresInDays('');
       onOpenChange(false);
     } catch (err) {
       toast.error(errorMessage(err, 'No se pudo crear la clave.'));
@@ -335,6 +390,20 @@ function CreateApiKeyDialog({
             <p className="text-xs text-muted-foreground">
               Marca solo lo que vaya a necesitar el otro programa (al menos uno).
             </p>
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="api-key-expiry">Caducidad</Label>
+            <select
+              id="api-key-expiry"
+              className="h-10 w-full rounded-md border border-input bg-background px-3 text-base sm:text-sm"
+              value={expiresInDays}
+              onChange={(e) => setExpiresInDays(e.target.value)}
+            >
+              <option value="">No caduca</option>
+              <option value="30">30 días</option>
+              <option value="90">90 días</option>
+              <option value="365">1 año</option>
+            </select>
           </div>
         </div>
         <DialogFooter>
