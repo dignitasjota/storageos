@@ -108,6 +108,21 @@ export class IntegrationsController {
     });
   }
 
+  @Post('api-keys/:id/rotate')
+  @RequirePermission('integrations:manage')
+  rotateApiKey(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Req() req: Request,
+  ): Promise<ApiKeyWithPlaintextDto> {
+    return this.apiKeys.rotate({
+      tenantId: user.tenantId,
+      userId: user.sub,
+      id,
+      meta: extractMeta(req),
+    });
+  }
+
   // ---------------------- Webhooks ----------------------
 
   @Get('webhooks')

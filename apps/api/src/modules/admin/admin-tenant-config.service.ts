@@ -97,7 +97,13 @@ export class AdminTenantConfigService {
       this.admin.facility.count({
         where: { tenantId, deletedAt: null, accessCurfewEnabled: true },
       }),
-      this.admin.apiKey.count({ where: { tenantId, revokedAt: null } }),
+      this.admin.apiKey.count({
+        where: {
+          tenantId,
+          revokedAt: null,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+        },
+      }),
       this.admin.webhook.count({ where: { tenantId, isActive: true, revokedAt: null } }),
       this.admin.user.count({ where: { tenantId, isActive: true, twoFactorEnabled: true } }),
       this.admin.user.count({

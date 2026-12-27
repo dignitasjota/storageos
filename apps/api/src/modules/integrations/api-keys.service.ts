@@ -1,11 +1,19 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
+import { API_KEY_EXPIRY_NOTICE_DAYS, API_KEY_ROTATION_OVERLAP_HOURS } from '@storageos/shared';
 
+import { formatDateLong } from '../../common/format';
 import { AuditService } from '../auth/audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 import { API_KEY_SCOPES, API_KEY_WILDCARD_SCOPE, isKnownApiKeyScope } from './api-key-scopes';
 
@@ -31,6 +39,13 @@ const API_KEY_PREFIX = 'sk_live_';
 /** Como mucho se prueban estas claves antiguas por token (argon2 es caro). */
 const LEGACY_CANDIDATES = 5;
 const KEY_ID_RE = /^([0-9a-f]{32})_(.{10,})$/;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+
+/** Ni revocada ni caducada. */
+function usableKey(now: Date): Prisma.ApiKeyWhereInput {
+  return { revokedAt: null, AND: [{ OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }] };
+}
 
 function generateSecret(): string {
   return randomBytes(32).toString('base64url');
@@ -85,6 +100,7 @@ export class ApiKeysService {
     private readonly prisma: PrismaService,
     private readonly admin: PrismaAdminService,
     private readonly audit: AuditService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async list(tenantId: string): Promise<ApiKeyDto[]> {
@@ -104,26 +120,105 @@ export class ApiKeysService {
     input: CreateApiKeyInput;
     meta: RequestMeta;
   }): Promise<ApiKeyWithPlaintextDto> {
-    const normalizedScopes = this.normalizeScopes(args.input.scopes);
-    const id = randomUUID();
-    const secret = generateSecret();
-    const keyHash = await argonHash(secret);
-    const keyPrefix = buildKeyPrefix(args.tenantId, id);
-    const data: Prisma.ApiKeyUncheckedCreateInput = {
-      id,
-      tenantId: args.tenantId,
+    const scopes = this.normalizeScopes(args.input.scopes);
+    const { data, plaintext } = await this.newKey(args.tenantId, {
       name: args.input.name,
-      keyPrefix,
-      keyHash,
-      scopes: normalizedScopes,
+      scopes,
       createdByUserId: args.userId,
-    };
+      expiresAt: args.input.expiresInDays
+        ? new Date(Date.now() + args.input.expiresInDays * DAY_MS)
+        : null,
+    });
     const created = await this.prisma.withTenant((tx) => tx.apiKey.create({ data }), args.tenantId);
     await this.writeAudit('integration.api_key_created', args, created.id);
-    return {
-      ...this.toDto(created),
-      keyPlaintext: buildPlaintext(args.tenantId, id, secret),
+    return { ...this.toDto(created), keyPlaintext: plaintext };
+  }
+
+  /**
+   * Clave nueva con el mismo nombre y permisos; la anterior sigue valiendo 24 h
+   * (o menos, si caducaba antes) para cambiarla sin cortar la integración. La
+   * nueva dura lo mismo que duraba la anterior, contando desde hoy.
+   */
+  async rotate(args: {
+    tenantId: string;
+    userId: string;
+    id: string;
+    meta: RequestMeta;
+  }): Promise<ApiKeyWithPlaintextDto> {
+    const old = await this.findOrThrow(args.tenantId, args.id);
+    const now = new Date();
+    this.assertRotatable(old, now);
+    const overlapEnd = new Date(now.getTime() + API_KEY_ROTATION_OVERLAP_HOURS * HOUR_MS);
+    const { data, plaintext } = await this.newKey(args.tenantId, {
+      name: old.name,
+      scopes: old.scopes,
+      createdByUserId: args.userId,
+      expiresAt: old.expiresAt
+        ? new Date(now.getTime() + (old.expiresAt.getTime() - old.createdAt.getTime()))
+        : null,
+    });
+    const created = await this.prisma.withTenant(async (tx) => {
+      // Reserva atómica: dos rotaciones a la vez no dejan dos claves nuevas.
+      const claimed = await tx.apiKey.updateMany({
+        where: { id: old.id, rotatedAt: null, ...usableKey(now) },
+        data: {
+          rotatedAt: now,
+          expiresAt: old.expiresAt && old.expiresAt < overlapEnd ? old.expiresAt : overlapEnd,
+        },
+      });
+      if (claimed.count === 0) {
+        throw new ConflictException({
+          code: 'api_key_rotated',
+          message: 'La clave ha cambiado mientras tanto. Recarga la página.',
+        });
+      }
+      return tx.apiKey.create({ data });
+    }, args.tenantId);
+    await this.writeAudit('integration.api_key_rotated', args, old.id);
+    return { ...this.toDto(created), keyPlaintext: plaintext };
+  }
+
+  /**
+   * Avisa a quien gestiona las integraciones de las claves que caducan en los
+   * próximos días. Una vez por clave.
+   */
+  async notifyExpiring(now = new Date()): Promise<number> {
+    const due: Prisma.ApiKeyWhereInput = {
+      revokedAt: null,
+      rotatedAt: null,
+      expiryNotifiedAt: null,
+      expiresAt: { gt: now, lte: new Date(now.getTime() + API_KEY_EXPIRY_NOTICE_DAYS * DAY_MS) },
     };
+    const tenants = await this.admin.tenant.findMany({
+      where: { deletedAt: null, status: { not: 'cancelled' }, apiKeys: { some: due } },
+      select: { id: true },
+    });
+    let notified = 0;
+    for (const { id: tenantId } of tenants) {
+      const keys = await this.prisma.withTenant(
+        (tx) => tx.apiKey.findMany({ where: due }),
+        tenantId,
+      );
+      for (const key of keys) {
+        const claimed = await this.prisma.withTenant(
+          (tx) =>
+            tx.apiKey.updateMany({
+              where: { id: key.id, expiryNotifiedAt: null },
+              data: { expiryNotifiedAt: now },
+            }),
+          tenantId,
+        );
+        if (claimed.count === 0) continue;
+        await this.notifications.createForPermission(tenantId, 'integrations:manage', {
+          type: 'api_key.expiring',
+          title: `La clave de API «${key.name}» caduca pronto`,
+          body: `Deja de funcionar el ${formatDateLong(key.expiresAt!)}. Rótala y cambia la clave en el programa que la usa.`,
+          link: '/settings/integrations',
+        });
+        notified += 1;
+      }
+    }
+    return notified;
   }
 
   async revoke(args: {
@@ -156,12 +251,13 @@ export class ApiKeysService {
     if (!parsed) return null;
     const withId = KEY_ID_RE.exec(parsed.secret);
     let secret = parsed.secret;
+    const now = new Date();
     let candidates: ApiKey[];
     if (withId) {
       // Clave nueva: una sola fila, una sola comprobación.
       secret = withId[2]!;
       const row = await this.admin.apiKey.findFirst({
-        where: { id: expandId(withId[1]!), tenantId: parsed.tenantId, revokedAt: null },
+        where: { id: expandId(withId[1]!), tenantId: parsed.tenantId, ...usableKey(now) },
       });
       candidates = row ? [row] : [];
     } else {
@@ -169,7 +265,7 @@ export class ApiKeysService {
       candidates = await this.admin.apiKey.findMany({
         where: {
           tenantId: parsed.tenantId,
-          revokedAt: null,
+          ...usableKey(now),
           keyPrefix: legacyKeyPrefix(parsed.tenantId),
         },
         orderBy: { lastUsedAt: { sort: 'desc', nulls: 'last' } },
@@ -180,6 +276,7 @@ export class ApiKeysService {
       try {
         const ok = await argonVerify(candidate.keyHash, secret);
         if (!ok) continue;
+        if (!(await this.tenantAllowsApi(candidate.tenantId))) return null;
         // best-effort: si falla, no bloqueamos la auth.
         this.admin.apiKey
           .update({ where: { id: candidate.id }, data: { lastUsedAt: new Date() } })
@@ -194,6 +291,51 @@ export class ApiKeysService {
       }
     }
     return null;
+  }
+
+  /**
+   * Un negocio borrado o dado de baja ya no se lee por la API. El suspendido o
+   * en solo lectura sí: como en el panel, puede consultar (la API solo lee).
+   */
+  private async tenantAllowsApi(tenantId: string): Promise<boolean> {
+    const tenant = await this.admin.tenant.findUnique({
+      where: { id: tenantId },
+      select: { deletedAt: true, status: true },
+    });
+    return !!tenant && !tenant.deletedAt && tenant.status !== 'cancelled';
+  }
+
+  private assertRotatable(key: ApiKey, now: Date): void {
+    if (key.revokedAt || (key.expiresAt && key.expiresAt <= now)) {
+      throw new ConflictException({
+        code: 'api_key_inactive',
+        message: 'La clave está revocada o caducada: crea una nueva.',
+      });
+    }
+    if (key.rotatedAt) {
+      throw new ConflictException({
+        code: 'api_key_rotated',
+        message: 'Esta clave ya se rotó: rota la nueva.',
+      });
+    }
+  }
+
+  private async newKey(
+    tenantId: string,
+    args: { name: string; scopes: string[]; createdByUserId: string; expiresAt: Date | null },
+  ): Promise<{ data: Prisma.ApiKeyUncheckedCreateInput; plaintext: string }> {
+    const id = randomUUID();
+    const secret = generateSecret();
+    return {
+      data: {
+        id,
+        tenantId,
+        ...args,
+        keyPrefix: buildKeyPrefix(tenantId, id),
+        keyHash: await argonHash(secret),
+      },
+      plaintext: buildPlaintext(tenantId, id, secret),
+    };
   }
 
   private async findOrThrow(tenantId: string, id: string): Promise<ApiKey> {
@@ -237,6 +379,8 @@ export class ApiKeysService {
       scopes: k.scopes as ApiKeyScope[],
       lastUsedAt: k.lastUsedAt?.toISOString() ?? null,
       revokedAt: k.revokedAt?.toISOString() ?? null,
+      expiresAt: k.expiresAt?.toISOString() ?? null,
+      rotatedAt: k.rotatedAt?.toISOString() ?? null,
       createdAt: k.createdAt.toISOString(),
       createdByUserId: k.createdByUserId,
     };

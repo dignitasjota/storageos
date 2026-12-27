@@ -671,6 +671,11 @@ export const ADMIN_CRON_INFO: Record<string, AdminCronInfo> = {
     'Webhooks atascados',
     'Vuelve a poner en cola los envíos que se quedaron pendientes.',
   ),
+  'api-keys.expiry-notice': cron(
+    'system',
+    'Claves de API por caducar',
+    'Avisa al negocio de las claves de API que caducan pronto.',
+  ),
   'help-topics.orphan-images': cron(
     'system',
     'Imágenes sueltas de las guías',

@@ -530,6 +530,7 @@ export const SUPPORT_WRITE_ROUTES: Record<
       'createWebhook',
       'revokeApiKey',
       'revokeWebhook',
+      'rotateApiKey',
       'rotateWebhookSecret',
       'updateWebhook',
     ],

@@ -1956,11 +1956,14 @@ backoff: exponential 60s`. Si HTTP retorna 2xx → `status='success'`.
 
 ### Endpoints — API keys
 
-| Metodo | Ruta                     | Auth | Roles          | Descripcion                                                                                       |
-| ------ | ------------------------ | ---- | -------------- | ------------------------------------------------------------------------------------------------- |
-| GET    | `/settings/api-keys`     | SI   | owner, manager | Lista las API keys del tenant (sin secret; solo `keyPrefix`, `scopes`, `lastUsedAt`, `revokedAt`) |
-| POST   | `/settings/api-keys`     | SI   | owner          | Body `{name, scopes}`. Devuelve `{apiKey}` plaintext **una sola vez**                             |
-| DELETE | `/settings/api-keys/:id` | SI   | owner          | Revoca (soft, `revoked_at`)                                                                       |
+| Metodo | Ruta                            | Auth | Roles          | Descripcion                                                                                       |
+| ------ | ------------------------------- | ---- | -------------- | ------------------------------------------------------------------------------------------------- |
+| GET    | `/settings/api-keys`            | SI   | owner, manager | Lista las API keys del tenant (sin secret; solo `keyPrefix`, `scopes`, `lastUsedAt`, `revokedAt`) |
+| POST   | `/settings/api-keys`            | SI   | owner          | Body `{name, scopes}`. Devuelve `{apiKey}` plaintext **una sola vez**                             |
+| DELETE | `/settings/api-keys/:id`        | SI   | owner          | Revoca (soft, `revoked_at`)                                                                       |
+| POST   | `/settings/api-keys/:id/rotate` | SI   | owner          | Clave nueva; la anterior vale 24 h más                                                            |
+
+Caducidad: `POST /settings/api-keys` admite `expiresInDays` (1-730; sin él, no caduca) y la respuesta trae `expiresAt` y `rotatedAt`. Una clave caducada o de un negocio borrado o dado de baja responde 401 `api_key_invalid`. Rotar una clave revocada o caducada → 409 `api_key_inactive`; una ya rotada → 409 `api_key_rotated`. Aviso al negocio 14 días antes de caducar.
 
 ### Endpoints — Webhooks salientes
 
