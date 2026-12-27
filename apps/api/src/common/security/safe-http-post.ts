@@ -116,14 +116,27 @@ export interface SafePostResult {
  * respuesta), no solo de inactividad: un servidor que responde un byte cada
  * pocos segundos no retiene al worker indefinidamente.
  */
-export function safePostJson(args: {
+export function safePostJson(args: SafeRequestArgs & { body: string }): Promise<SafePostResult> {
+  return safeRequest({ ...args, method: 'POST' });
+}
+
+export interface SafeRequestArgs {
   url: string;
   headers: Record<string, string>;
-  body: string;
   timeoutMs: number;
   maxResponseBytes?: number;
+  /**
+   * Basta con el código de respuesta: no espera al cuerpo (hay controladores que
+   * responden y dejan la conexión abierta).
+   */
+  statusOnly?: boolean;
   resolve?: Resolver;
-}): Promise<SafePostResult> {
+}
+
+/** Como `safePostJson`, también para un `HEAD` sin cuerpo. */
+export function safeRequest(
+  args: SafeRequestArgs & { method: 'POST' | 'HEAD'; body?: string },
+): Promise<SafePostResult> {
   const check = checkOutboundUrlShape(args.url);
   if (!check.ok) return Promise.reject(new UnsafeDestinationError(check.reason));
   const { url } = check;
@@ -151,12 +164,21 @@ export function safePostJson(args: {
     const req = client.request(
       url,
       {
-        method: 'POST',
-        headers: { ...args.headers, 'content-length': Buffer.byteLength(args.body).toString() },
+        method: args.method,
+        headers:
+          args.body === undefined
+            ? args.headers
+            : { ...args.headers, 'content-length': Buffer.byteLength(args.body).toString() },
         lookup: createSafeLookup(args.resolve) as unknown as http.RequestOptions['lookup'],
         timeout: args.timeoutMs,
       },
       (res) => {
+        if (args.statusOnly) {
+          const status = res.statusCode ?? 0;
+          resolve({ status, text: '' });
+          res.destroy();
+          return;
+        }
         const chunks: Buffer[] = [];
         let size = 0;
         res.on('data', (chunk: Buffer) => {
