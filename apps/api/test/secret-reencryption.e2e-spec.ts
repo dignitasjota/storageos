@@ -154,6 +154,12 @@ describe('Cambio de clave de cifrado (e2e)', () => {
 
     await reencryptSecrets(db, back, { apply: true });
     expect((await secret()).split('.')).toHaveLength(3);
+    // Telegram sigue mandando el que ya tenía registrado.
+    await request(app.getHttpServer())
+      .post('/webhooks/telegram')
+      .set('x-telegram-bot-api-secret-token', 'en-claro')
+      .send({ update_id: 1 })
+      .expect(200);
     await reencryptSecrets(db, back, { apply: true, forPreviousVersion: true });
     expect(await secret()).toBe('en-claro');
     await db.platformTelegramSettings.deleteMany();
