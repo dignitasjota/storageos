@@ -4,7 +4,7 @@ import {
   ADDON_ONLY_FEATURES,
   FEATURE_LABELS,
   OVERRIDE_ONLY_FEATURES,
-  TenantFeatures,
+  offerableFeatures,
   UpsertSubscriptionPlanSchema,
   expandIncludedFeatures,
   type PlanImpactDto,
@@ -569,7 +569,7 @@ export default function PlansPage() {
             <div className="col-span-2 space-y-1.5">
               <Label>Features premium incluidas</Label>
               <div className="grid grid-cols-2 gap-1.5">
-                {TenantFeatures.map((feat) => {
+                {offerableFeatures(form.tenantFeatures).map((feat) => {
                   const checked = form.tenantFeatures.includes(feat);
                   const note = ADDON_ONLY_FEATURES.includes(feat)
                     ? 'se vende como extra'
@@ -783,7 +783,7 @@ function FeatureMatrix({ plans }: { plans: SubscriptionPlanDto[] }) {
             </tr>
           </thead>
           <tbody>
-            {TenantFeatures.map((f) => (
+            {offerableFeatures(plans.flatMap((p) => p.tenantFeatures)).map((f) => (
               <tr key={f} className="border-t">
                 <td className="py-1 pr-3">{FEATURE_LABELS[f]}</td>
                 {plans.map((p) => (

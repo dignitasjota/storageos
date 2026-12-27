@@ -469,7 +469,7 @@ export class FilesService implements OnModuleInit {
     return args.key;
   }
 
-  /** Descarga un objeto a memoria (bytes). Para procesar server-side (p. ej. foto facial). */
+  /** Descarga un objeto a memoria (bytes). Para procesar server-side. */
   async getObject(args: { bucket: PresignArgs['bucket']; key: string }): Promise<Buffer> {
     const res = await this.s3.send(
       new GetObjectCommand({ Bucket: this.bucketMap[args.bucket], Key: args.key }),
@@ -698,6 +698,11 @@ export class FilesService implements OnModuleInit {
   /** Borra objetos (p. ej. archivos de conversaciones anonimizadas); best-effort. */
   async deleteObjects(bucket: PresignArgs['bucket'], keys: string[]): Promise<void> {
     for (const key of keys) await this.deleteObjectQuietly(bucket, key);
+  }
+
+  /** Borra un objeto y avisa si no se pudo (cuando hay que garantizar el borrado). */
+  async deleteObjectStrict(bucket: PresignArgs['bucket'], key: string): Promise<void> {
+    await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucketMap[bucket], Key: key }));
   }
 
   /** Borra un objeto rechazado; best-effort (no enmascara el error original). */

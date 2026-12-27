@@ -11,6 +11,7 @@ import {
 } from '@storageos/shared';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
+import { linkSecrets } from '../../common/crypto/link-keys';
 import {
   contractPurchase,
   ga4TransactionKey,
@@ -85,7 +86,7 @@ export class Ga4MeasurementService {
     @Inject(GA4_MP_CLIENT) private readonly client: Ga4MpClient,
     config: ConfigService<Env, true>,
   ) {
-    this.transactionKey = ga4TransactionKey(config.get('MASTER_ENCRYPTION_KEY', { infer: true }));
+    this.transactionKey = ga4TransactionKey(linkSecrets(config));
   }
 
   // ---------------------------------------------------------------------------

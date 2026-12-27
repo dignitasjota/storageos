@@ -3,6 +3,7 @@ import {
   FEATURE_LABELS,
   resolvePlanFeatures,
   TenantFeatures,
+  offerableFeatures,
   type AdminAdoptionInsightsDto,
   type AdminBulkFollowupsInput,
   type AdminBulkFollowupsResultDto,
@@ -253,7 +254,7 @@ export class AdminHealthInsightsService {
       loadFeatureIntensity(this.admin, null, now, windowStart),
     ]);
 
-    const matrix: AdminFeatureMatrixRowDto[] = TenantFeatures.map((ft) => {
+    const matrix: AdminFeatureMatrixRowDto[] = offerableFeatures().map((ft) => {
       const byPlan: AdminFeatureMatrixRowDto['byPlan'] = {};
       for (const p of plans) byPlan[p.slug] = { using: 0, withAccess: 0 };
       let using = 0;
@@ -283,7 +284,7 @@ export class AdminHealthInsightsService {
       population.filter((p) => p.churnedAt && p.churnedAt >= windowStart).map((p) => p.tenantId),
     );
     const pct = (num: number, den: number) => (den > 0 ? round2((num / den) * 100) : null);
-    const retention: AdminFeatureRetentionDto[] = TenantFeatures.map((ft) => {
+    const retention: AdminFeatureRetentionDto[] = offerableFeatures().map((ft) => {
       if (!INTENSITY_UNITS[ft]) {
         return {
           feature: ft,

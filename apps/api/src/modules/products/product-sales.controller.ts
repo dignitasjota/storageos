@@ -24,6 +24,7 @@ import {
 } from '../../common/decorators/current-user.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { assertFacilityAllowed } from '../../common/facility-scope';
+import { userCan } from '../../common/guards/permissions.guard';
 
 import { ProductSalesService } from './product-sales.service';
 
@@ -108,6 +109,8 @@ export class ProductSalesController {
       ...(input.reason ? { reason: input.reason } : {}),
       meta: extractMeta(req),
       facilityScope: user.facilityScope ?? null,
+      // Cancelar una venta cobrada devuelve el dinero.
+      canRefund: userCan(user, 'invoices:refund'),
     });
   }
 }

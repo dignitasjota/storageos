@@ -1,4 +1,4 @@
-import { randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 
 import {
   BadRequestException,
@@ -49,7 +49,6 @@ import type {
   AccessCredentialWithSecretDto,
   AccessMethodValue,
   CreateCredentialInput,
-  CreateFacialCredentialInput,
   NightPassListDto,
   PortalAccessCredentialDto,
   PortalAccessLogDto,
@@ -704,60 +703,6 @@ export class AccessCredentialsService {
       revealedSecret,
       keypad: await this.keypadOf(args.tenantId, created),
     };
-  }
-
-  /**
-   * Alta de una credencial FACIAL («tu cara es la llave»). La foto se guarda en
-   * MinIO (bucket privado); el terminal (Patrón B) hace el matching offline con
-   * la plantilla que le sincronizamos. Feature `facial_access` (add-on). Sin
-   * scope explícito, se acota a los contratos vivos del inquilino (como el resto
-   * de auto-emitidas — evita el bug de scope vacío = acceso a todo).
-   */
-  async createFacial(args: {
-    tenantId: string;
-    userId: string | null;
-    input: CreateFacialCredentialInput;
-    meta: RequestMeta;
-    facilityScope?: string[] | null;
-  }): Promise<AccessCredentialDto> {
-    const input = args.input;
-    await this.assertCustomerInScope(args.tenantId, input.customerId, args.facilityScope);
-    const scope =
-      input.allowedFacilityIds || input.allowedUnitIds
-        ? {
-            allowedFacilityIds: input.allowedFacilityIds ?? [],
-            allowedUnitIds: input.allowedUnitIds ?? [],
-          }
-        : await this.customerScope(args.tenantId, input.customerId);
-
-    // Guarda la foto en MinIO (bucket privado); en BD solo la key.
-    const ext = input.photoMimeType === 'image/png' ? 'png' : 'jpg';
-    const key = `${args.tenantId}/customers/${input.customerId}/face/${randomUUID()}.${ext}`;
-    await this.files.putObject({
-      bucket: 'uploads',
-      key,
-      body: Buffer.from(input.photoBase64, 'base64'),
-      contentType: input.photoMimeType,
-    });
-
-    const data: Prisma.AccessCredentialUncheckedCreateInput = {
-      tenantId: args.tenantId,
-      customerId: input.customerId,
-      method: 'face' as AccessMethod,
-      status: 'active' as AccessCredentialStatus,
-      label: input.label?.trim() || 'Reconocimiento facial',
-      facePhotoKey: key,
-      allowedFacilityIds: scope.allowedFacilityIds,
-      allowedUnitIds: scope.allowedUnitIds,
-      activatedAt: new Date(),
-    };
-    const created = await this.prisma.withTenant(
-      (tx) => tx.accessCredential.create({ data, include: CUSTOMER_SELECT }),
-      args.tenantId,
-    );
-    await this.writeAudit('access.credential_created', args, created.id);
-    this.gateways.wake(args.tenantId);
-    return this.toDto(created);
   }
 
   async update(args: {

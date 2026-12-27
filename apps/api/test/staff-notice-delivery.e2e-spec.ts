@@ -1,5 +1,7 @@
 import request from 'supertest';
 
+import { CryptoService } from '../src/common/crypto/crypto.service';
+import { TELEGRAM_WEBHOOK_AAD } from '../src/common/crypto/telegram-webhook-secret';
 import { DailySummaryService } from '../src/modules/dashboard/daily-summary.service';
 import { PrismaAdminService } from '../src/modules/database/prisma-admin.service';
 import { NoticeDigestService } from '../src/modules/notifications/notice-digest.service';
@@ -50,9 +52,10 @@ describe('Silencio, agrupado, pruebas y /hoy (e2e)', () => {
 
   async function botMessage(text: string, chat: { id: number; type: string; title?: string }) {
     const row = await db.platformTelegramSettings.findFirstOrThrow();
+    const secret = app.get(CryptoService).decryptString(row.webhookSecret!, TELEGRAM_WEBHOOK_AAD);
     await http()
       .post('/webhooks/telegram')
-      .set('x-telegram-bot-api-secret-token', row.webhookSecret!)
+      .set('x-telegram-bot-api-secret-token', secret)
       .send({ message: { text, chat: { ...chat, first_name: 'Ana' }, from: { id: 1 } } })
       .expect(200);
   }

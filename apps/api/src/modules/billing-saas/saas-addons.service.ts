@@ -22,6 +22,7 @@ import {
   extraUnitsFor,
   SELF_ADDON_TRIAL_DAYS,
   TenantFeatures,
+  isRetiredFeature,
   SEPA_ADDON_SLUG,
   SEPA_MANDATES_ADDON_SLUG,
   parseSepaMandateBands,
@@ -524,6 +525,7 @@ export class SaasAddonsService {
     superAdminId: string | null = null,
   ): Promise<SaasAddonDto> {
     this.validateFeature(input.feature);
+    this.assertNotRetiredOnSale(input.feature, input.isActive);
     const exists = await this.admin.subscriptionAddon.findUnique({ where: { slug: input.slug } });
     if (exists) {
       throw new BadRequestException({ code: 'slug_taken', message: 'Ese slug ya existe' });
@@ -586,6 +588,7 @@ export class SaasAddonsService {
         isActive: true,
       };
     }
+    this.assertNotRetiredOnSale(input.feature, input.isActive);
     // Los extras de serie se buscan por su identificador al desplegar (el
     // bootstrap los crea si no existen): cambiarlo duplicaría el extra.
     if (input.slug !== current.slug && SEEDED_ADDON_SLUGS.has(current.slug)) {
@@ -3085,6 +3088,16 @@ export class SaasAddonsService {
   private validateFeature(feature: string | undefined): void {
     if (feature && feature !== '' && !(TenantFeatures as readonly string[]).includes(feature)) {
       throw new BadRequestException({ code: 'invalid_feature', message: 'Feature desconocida' });
+    }
+  }
+
+  /** Un extra de una función retirada no se puede tener a la venta. */
+  private assertNotRetiredOnSale(feature: string | undefined, isActive: boolean | undefined): void {
+    if (isActive !== false && isRetiredFeature(feature)) {
+      throw new BadRequestException({
+        code: 'feature_retired',
+        message: 'Esa función está retirada: su extra no se puede poner a la venta.',
+      });
     }
   }
 

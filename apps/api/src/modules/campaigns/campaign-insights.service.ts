@@ -14,6 +14,7 @@ import {
   campaignTemplateVariables,
 } from '@storageos/shared';
 
+import { linkSecrets } from '../../common/crypto/link-keys';
 import { type FacilityScope } from '../../common/facility-scope';
 import { insensitiveEquals } from '../../common/insensitive-match';
 import { clickKey, parseClickToken } from '../../common/marketing/click-token';
@@ -283,10 +284,7 @@ export class CampaignInsightsService {
    * devuelve a dónde redirigir. Un token inválido no redirige a ningún sitio.
    */
   async recordClick(token: string): Promise<string | null> {
-    const parsed = parseClickToken(
-      clickKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true })),
-      token,
-    );
+    const parsed = parseClickToken(clickKey(linkSecrets(this.config)), token);
     if (!parsed) return null;
     const link = await this.admin.campaignLink.findUnique({
       where: { id: parsed.linkId },

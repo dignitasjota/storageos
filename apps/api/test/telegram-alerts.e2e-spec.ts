@@ -1,5 +1,7 @@
 import request from 'supertest';
 
+import { CryptoService } from '../src/common/crypto/crypto.service';
+import { TELEGRAM_WEBHOOK_AAD } from '../src/common/crypto/telegram-webhook-secret';
 import { PrismaAdminService } from '../src/modules/database/prisma-admin.service';
 import { NotificationsService } from '../src/modules/notifications/notifications.service';
 import { TelegramClient } from '../src/modules/telegram/telegram.client';
@@ -47,15 +49,35 @@ describe('Avisos por Telegram (e2e)', () => {
   }
 
   async function botMessage(text: string, chat: { id: number; type: string; title?: string }) {
-    const row = await db.platformTelegramSettings.findFirstOrThrow();
     await http()
       .post('/webhooks/telegram')
-      .set('x-telegram-bot-api-secret-token', row.webhookSecret!)
+      .set('x-telegram-bot-api-secret-token', await webhookSecret())
       .send({ message: { text, chat: { ...chat, first_name: 'Ana' } } })
       .expect(200);
   }
 
+  /** El secreto que se le dio a Telegram (en la base va cifrado). */
+  async function webhookSecret(): Promise<string> {
+    const row = await db.platformTelegramSettings.findFirstOrThrow();
+    expect(row.webhookSecret).toContain('.');
+    return app.get(CryptoService).decryptString(row.webhookSecret!, TELEGRAM_WEBHOOK_AAD);
+  }
+
   const tokenOf = (url: string) => url.split('=')[1]!;
+
+  it('el secreto guardado en claro por la versión anterior sigue valiendo', async () => {
+    await db.platformTelegramSettings.deleteMany();
+    await db.platformTelegramSettings.create({
+      data: { webhookSecret: 'secreto-antiguo-en-claro' },
+    });
+    const post = (secret: string) =>
+      http()
+        .post('/webhooks/telegram')
+        .set('x-telegram-bot-api-secret-token', secret)
+        .send({ update_id: 1 });
+    expect((await post('secreto-antiguo-en-claro')).status).toBe(200);
+    expect((await post('otro')).status).toBeGreaterThanOrEqual(400);
+  });
 
   it('conectar, recibir, elegir y desconectar', async () => {
     const sa = await seedSuperAdmin('tg');
@@ -209,7 +231,7 @@ describe('Avisos por Telegram (e2e)', () => {
     const auth = { Authorization: `Bearer ${owner.accessToken}` };
     await setTenantPlan(owner.slug, 'pro');
     await http().put('/settings/telegram').set(auth).send({ enabled: true }).expect(200);
-    const secret = (await db.platformTelegramSettings.findFirstOrThrow()).webhookSecret!;
+    const secret = await webhookSecret();
     const update = (body: object) =>
       http()
         .post('/webhooks/telegram')

@@ -13,6 +13,7 @@ import {
 } from '@storageos/shared';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
+import { linkSecrets } from '../../common/crypto/link-keys';
 import { paymentHeadId } from '../../common/first-payment';
 import {
   loadFirstPayment,
@@ -1217,7 +1218,7 @@ export class CustomerEmailsService {
   private pdfUrl(tenantId: string, invoiceId: string): string {
     return invoiceDownloadUrl(
       this.config.get('API_BASE_URL', { infer: true }),
-      invoiceDownloadKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true })),
+      invoiceDownloadKey(linkSecrets(this.config)),
       tenantId,
       invoiceId,
     );

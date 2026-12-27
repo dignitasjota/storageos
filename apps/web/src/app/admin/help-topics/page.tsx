@@ -7,7 +7,7 @@ import {
   HELP_TOPIC_GROUPS,
   HELP_TOPIC_ID_RE,
   HelpTopicContentSchema,
-  TenantFeatures,
+  offerableFeatures,
   helpStepParts,
   searchHelpTopics,
   toEmbedVideoUrl,
@@ -898,7 +898,7 @@ function TopicDialog({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value={NO_FEATURE}>Ninguna (todos los planes)</SelectItem>
-                  {TenantFeatures.map((f) => (
+                  {offerableFeatures([form.feature]).map((f) => (
                     <SelectItem key={f} value={f}>
                       {FEATURE_LABELS[f]}
                     </SelectItem>

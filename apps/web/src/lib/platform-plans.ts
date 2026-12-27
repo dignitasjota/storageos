@@ -1,6 +1,7 @@
 import {
   DEFAULT_SEPA_MANDATE_BANDS,
   FEATURE_LABELS,
+  isRetiredFeature,
   expandIncludedFeatures,
   planLimitsLine,
   sepaPlanFeatureLine,
@@ -159,7 +160,7 @@ function genericCard(
       planLimitsLine(live),
       // La domiciliación con su asterisco (incluida o como extra).
       ...expandIncludedFeatures(live.tenantFeatures)
-        .filter((f) => f !== 'sepa')
+        .filter((f) => f !== 'sepa' && !isRetiredFeature(f))
         .map((f) => FEATURE_LABELS[f]),
       sepa.line,
     ].filter((f): f is string => !!f),
