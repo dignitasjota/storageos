@@ -21,6 +21,7 @@ import { FilesService } from '../files/files.service';
 import { PlanLimitsService } from '../plan-limits/plan-limits.service';
 
 import { FacilityFloorsService } from './facility-floors.service';
+import { deleteUnitPhotos, unitPhotoUrl } from './unit-photos';
 
 import type { RequestMeta } from '../auth/auth.service';
 import type { Prisma, Unit, UnitStatus } from '@storageos/database';
@@ -173,7 +174,7 @@ export class UnitsService {
     const hasMore = rows.length > limit;
     const slice = hasMore ? rows.slice(0, limit) : rows;
     return {
-      items: slice.map((r) => this.toDto(r)),
+      items: await Promise.all(slice.map((r) => this.toDto(r))),
       nextCursor: hasMore ? (slice[slice.length - 1]?.id ?? null) : null,
     };
   }
@@ -520,9 +521,7 @@ export class UnitsService {
       await tx.unitStatusHistory.deleteMany({ where: { unitId: args.unitId } });
       await tx.unit.delete({ where: { id: args.unitId } });
     }, args.tenantId);
-    if (existing.images.length > 0) {
-      await this.files.deleteObjects('public', existing.images).catch(() => undefined);
-    }
+    await deleteUnitPhotos(this.files, existing.images).catch(() => undefined);
     await this.audit.write({
       tenantId: args.tenantId,
       userId: args.userId,
@@ -625,7 +624,7 @@ export class UnitsService {
       userAgent: args.meta.userAgent ?? null,
     });
 
-    return [this.toDto(updatedA), this.toDto(updatedB)];
+    return Promise.all([this.toDto(updatedA), this.toDto(updatedB)]);
   }
 
   /**
@@ -698,7 +697,7 @@ export class UnitsService {
       userAgent: args.meta.userAgent ?? null,
     });
 
-    return updated.map((u) => this.toDto(u));
+    return Promise.all(updated.map((u) => this.toDto(u)));
   }
 
   async changeStatus(args: {
@@ -965,14 +964,14 @@ export class UnitsService {
     }
   }
 
-  toDto(
+  async toDto(
     row: Unit & {
       facility: { name: string; timezone?: string };
       floor: { name: string };
       unitType: { name: string; color: string; propertyKind: string };
       cessions?: LiveCessionRow[];
     },
-  ): UnitDto {
+  ): Promise<UnitDto> {
     const liveCession = row.status === 'ceded' ? row.cessions?.[0] : undefined;
     return {
       id: row.id,
@@ -1003,7 +1002,9 @@ export class UnitsService {
       stackLevel: row.stackLevel,
       notes: row.notes,
       features: row.features,
-      images: row.images.map((key) => ({ key, url: this.files.buildPublicUrl('public', key) })),
+      images: await Promise.all(
+        row.images.map(async (key) => ({ key, url: await unitPhotoUrl(this.files, key) })),
+      ),
       maintenanceUntil: row.maintenanceUntil
         ? row.maintenanceUntil.toISOString().slice(0, 10)
         : null,

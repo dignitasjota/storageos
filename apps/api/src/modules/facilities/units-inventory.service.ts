@@ -9,6 +9,13 @@ import { AuditService } from '../auth/audit.service';
 import { PrismaService } from '../database/prisma.service';
 import { FilesService } from '../files/files.service';
 
+import {
+  deleteUnitPhotos,
+  isUnitPhotoKey,
+  newUnitPhotoKey,
+  unitPhotoBucket,
+  unitPhotoName,
+} from './unit-photos';
 import { UNIT_INCLUDE, UnitsService } from './units.service';
 
 import type { RequestMeta } from '../auth/auth.service';
@@ -210,9 +217,9 @@ export class UnitsInventoryService {
   ): Promise<FacilityImageUploadResponseDto> {
     await this.units.detail(tenantId, unitId, facilityScope);
     const ext = input.mimeType.split('/')[1] ?? 'jpg';
-    const key = `${tenantId}/units/${unitId}/images/${randomUUID()}.${ext}`;
+    const key = newUnitPhotoKey(tenantId, unitId, `${randomUUID()}.${ext}`);
     const { uploadUrl, expiresIn, formFields } = await this.files.getPresignedUpload({
-      bucket: 'public',
+      bucket: 'uploads',
       key,
       contentType: input.mimeType,
     });
@@ -236,15 +243,17 @@ export class UnitsInventoryService {
   }): Promise<UnitDto> {
     const before = await this.units.detail(args.tenantId, args.unitId, args.facilityScope);
     // Cada clave debe ser de la carpeta de este trastero.
-    const prefix = `${args.tenantId}/units/${args.unitId}/images/`;
-    if (args.images.some((k) => !k.startsWith(prefix))) {
+    if (args.images.some((k) => !isUnitPhotoKey(args.tenantId, args.unitId, k))) {
       throw new BadRequestException({
         code: 'invalid_image_key',
         message: 'Una de las fotos no es de este trastero',
       });
     }
-    for (const key of args.images) {
-      await this.files.assertObjectMimeType('public', key, [
+    // Si la foto se ha copiado de sitio con la ficha abierta, manda lo guardado.
+    const saved = new Map(before.images.map((i) => [unitPhotoName(i.key), i.key]));
+    const images = args.images.map((k) => saved.get(unitPhotoName(k)) ?? k);
+    for (const key of images) {
+      await this.files.assertObjectMimeType(unitPhotoBucket(key), key, [
         'image/jpeg',
         'image/png',
         'image/webp',
@@ -254,22 +263,20 @@ export class UnitsInventoryService {
       (tx) =>
         tx.unit.update({
           where: { id: args.unitId },
-          data: { images: args.images },
+          data: { images },
           include: UNIT_INCLUDE,
         }),
       args.tenantId,
     );
-    const removed = before.images.map((i) => i.key).filter((k) => !args.images.includes(k));
-    if (removed.length > 0) {
-      await this.files.deleteObjects('public', removed).catch(() => undefined);
-    }
+    const removed = before.images.map((i) => i.key).filter((k) => !images.includes(k));
+    await deleteUnitPhotos(this.files, removed).catch(() => undefined);
     await this.audit.write({
       tenantId: args.tenantId,
       userId: args.userId,
       action: 'unit.images_updated',
       entityType: 'Unit',
       entityId: args.unitId,
-      changes: { count: args.images.length },
+      changes: { count: images.length },
       ipAddress: args.meta.ipAddress ?? null,
       userAgent: args.meta.userAgent ?? null,
     });

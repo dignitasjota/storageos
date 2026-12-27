@@ -200,6 +200,13 @@ describe('Mejoras de Trasteros (e2e)', () => {
       .expect(200);
     expect(saved.body.images[0].key).toBe(up.body.key);
     expect(saved.body.images[0].url).toContain(up.body.key);
+    // Solo se ven con URL firmada: sin firma, el almacén no la sirve.
+    const url = new URL(saved.body.images[0].url as string);
+    expect(url.searchParams.get('X-Amz-Signature')).toBeTruthy();
+    expect((await fetch(url)).status).toBe(200);
+    expect((await fetch(`${url.origin}${url.pathname}`)).status).toBe(403);
+    const listed = await http().get('/units').set(s.auth).expect(200);
+    expect(listed.body.items[0].images[0].url).toContain('X-Amz-Signature');
 
     const foreign = await http()
       .put(`/units/${unitId}/images`)
