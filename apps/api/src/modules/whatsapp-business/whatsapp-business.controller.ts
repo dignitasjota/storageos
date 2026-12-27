@@ -218,6 +218,7 @@ export class WhatsappConversationsController {
     return this.inbox.listTemplates(user.tenantId);
   }
 
+  @RequirePermission('communications:read')
   @Get('unread-count')
   async unreadCount(@CurrentUser() user: AuthenticatedUser): Promise<{ count: number }> {
     return { count: await this.inbox.unreadCount(user.tenantId, user.facilityScope) };
