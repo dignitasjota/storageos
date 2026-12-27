@@ -127,7 +127,15 @@ export class CameraDevicesService {
     }
     if (i.facilityId !== undefined) {
       assertFacilityAllowed(args.facilityScope, i.facilityId);
-      data.facilityId = i.facilityId;
+      const facilityId = i.facilityId;
+      const found = await this.prisma.withTenant(
+        (tx) => tx.facility.count({ where: { id: facilityId, deletedAt: null } }),
+        args.tenantId,
+      );
+      if (found === 0) {
+        throw new NotFoundException({ code: 'facility_not_found', message: 'Local no encontrado' });
+      }
+      data.facilityId = facilityId;
     }
     if (i.isActive !== undefined) data.isActive = i.isActive;
     if (i.metadata !== undefined) data.metadata = i.metadata as Prisma.InputJsonValue;
