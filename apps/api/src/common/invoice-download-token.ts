@@ -1,4 +1,12 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
+
+import {
+  deriveLinkKeys,
+  signatureMatches,
+  signingKey,
+  type LinkKeys,
+  type LinkSecrets,
+} from './crypto/link-keys';
 
 /**
  * Enlace para descargar el PDF de una factura sin iniciar sesión: va en el
@@ -10,8 +18,10 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
  */
 
 /** Clave propia derivada de la maestra (no reutiliza la de cifrado tal cual). */
-export function invoiceDownloadKey(masterKey: string): Buffer {
-  return createHash('sha256').update(`invoice-download:v1:${masterKey}`).digest();
+export function invoiceDownloadKey(secrets: LinkSecrets): LinkKeys {
+  return deriveLinkKeys(secrets, (s) =>
+    createHash('sha256').update(`invoice-download:v1:${s}`).digest(),
+  );
 }
 
 function sign(key: Buffer, tenantId: string, invoiceId: string): string {
@@ -19,11 +29,11 @@ function sign(key: Buffer, tenantId: string, invoiceId: string): string {
 }
 
 export function buildInvoiceDownloadToken(
-  key: Buffer,
+  keys: LinkKeys,
   tenantId: string,
   invoiceId: string,
 ): string {
-  return `${invoiceId}.${sign(key, tenantId, invoiceId)}`;
+  return `${invoiceId}.${sign(signingKey(keys), tenantId, invoiceId)}`;
 }
 
 /** El id de la factura del enlace, sin comprobar aún la firma (falta saber su tenant). */
@@ -33,21 +43,23 @@ export function invoiceIdFromDownloadToken(token: string): string | null {
   return id;
 }
 
-export function verifyInvoiceDownloadToken(key: Buffer, token: string, tenantId: string): boolean {
+export function verifyInvoiceDownloadToken(
+  keys: LinkKeys,
+  token: string,
+  tenantId: string,
+): boolean {
   const [id, sig] = token.split('.');
   if (!id || !sig) return false;
-  const expected = Buffer.from(sign(key, tenantId, id));
-  const given = Buffer.from(sig);
-  return expected.length === given.length && timingSafeEqual(expected, given);
+  return signatureMatches(keys, sig, (key) => sign(key, tenantId, id));
 }
 
 /** Dirección pública del PDF (en el API, bajo `/v1/public/invoices`). */
 export function invoiceDownloadUrl(
   apiBaseUrl: string,
-  key: Buffer,
+  keys: LinkKeys,
   tenantId: string,
   invoiceId: string,
 ): string {
-  const token = buildInvoiceDownloadToken(key, tenantId, invoiceId);
+  const token = buildInvoiceDownloadToken(keys, tenantId, invoiceId);
   return `${apiBaseUrl.replace(/\/+$/, '')}/v1/public/invoices/${token}/pdf`;
 }

@@ -2,6 +2,7 @@ import { Controller, Get, NotFoundException, Param, Res } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Throttle } from '@nestjs/throttler';
 
+import { linkSecrets } from '../../common/crypto/link-keys';
 import { Public } from '../../common/decorators/public.decorator';
 import {
   invoiceDownloadKey,
@@ -41,7 +42,7 @@ export class InvoiceDownloadController {
           select: { id: true, tenantId: true, status: true, pdfUrl: true },
         })
       : null;
-    const key = invoiceDownloadKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true }));
+    const key = invoiceDownloadKey(linkSecrets(this.config));
     if (
       !invoice ||
       !verifyInvoiceDownloadToken(key, token, invoice.tenantId) ||

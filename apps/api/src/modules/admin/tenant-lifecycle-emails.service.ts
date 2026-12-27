@@ -19,6 +19,7 @@ import {
 } from '@storageos/shared';
 import { Queue } from 'bullmq';
 
+import { linkSecrets, type LinkKeys } from '../../common/crypto/link-keys';
 import { formatDateLong, formatEur, todayInTimezone } from '../../common/format';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { platformNewsOptOutsFor } from '../../common/marketing/platform-news-opt-out';
@@ -119,7 +120,7 @@ export class TenantLifecycleEmailsService {
   private readonly billingUrl: string;
   private readonly webBaseUrl: string;
   private readonly apiBaseUrl: string;
-  private readonly unsubscribeKey: Buffer;
+  private readonly unsubscribeKey: LinkKeys;
 
   constructor(
     private readonly admin: PrismaAdminService,
@@ -133,7 +134,7 @@ export class TenantLifecycleEmailsService {
     this.billingUrl = `${config.get('WEB_BASE_URL', { infer: true })}/settings/saas-billing`;
     this.webBaseUrl = config.get('WEB_BASE_URL', { infer: true }).replace(/\/+$/, '');
     this.apiBaseUrl = config.get('API_BASE_URL', { infer: true }).replace(/\/+$/, '');
-    this.unsubscribeKey = unsubscribeKey(config.get('MASTER_ENCRYPTION_KEY', { infer: true }));
+    this.unsubscribeKey = unsubscribeKey(linkSecrets(config));
   }
 
   /**

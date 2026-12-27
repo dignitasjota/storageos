@@ -40,6 +40,7 @@ import {
   waMeNumber,
 } from '@storageos/shared';
 
+import { linkSecrets } from '../../common/crypto/link-keys';
 import { tenantServerConversionActive } from '../../common/ga4-server-conversion';
 import { insensitiveEquals } from '../../common/insensitive-match';
 import { adConversionsEnabled } from '../../common/marketing/ad-conversions-enabled';
@@ -162,10 +163,7 @@ export class LandingService {
     // Un enlace de vista previa abre también los borradores (y fuera de fechas).
     const preview =
       !!previewToken &&
-      verifyPromoPreviewToken(
-        promoPreviewKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true })),
-        previewToken,
-      ) === promo.id;
+      verifyPromoPreviewToken(promoPreviewKey(linkSecrets(this.config)), previewToken) === promo.id;
     if (!preview && !promoLandingIsLive(promo)) {
       throw new NotFoundException({ code: 'promo_not_available', message: 'No encontrado' });
     }
