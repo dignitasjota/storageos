@@ -185,6 +185,8 @@ export interface ProductSaleDto {
   invoiceNumber: string | null;
   status: ProductSaleStatusValue;
   total: number;
+  /** Lo cobrado sin devolver: cancelar la venta lo devuelve (`invoices:refund`). */
+  refundableAmount: number;
   notes: string | null;
   soldByUserId: string | null;
   soldByName: string | null;

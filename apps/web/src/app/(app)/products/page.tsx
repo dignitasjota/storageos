@@ -422,6 +422,8 @@ function SalesTab() {
   const sales = useProductSales();
   const cancel = useCancelProductSale();
   const canSell = useHasPermission('products:write');
+  // Cancelar una venta cobrada devuelve el dinero.
+  const canRefund = useHasPermission('invoices:refund');
   const [createOpen, setCreateOpen] = useState(false);
 
   async function handleCancel(id: string) {
@@ -484,11 +486,16 @@ function SalesTab() {
       header: '',
       cell: ({ row }) =>
         row.original.status !== 'cancelled' &&
-        canSell && (
+        canSell &&
+        (row.original.refundableAmount > 0 && !canRefund ? (
+          <span className="block max-w-48 text-xs text-muted-foreground">
+            Ya cobrada: para cancelarla y devolver el dinero, pídeselo al propietario.
+          </span>
+        ) : (
           <Button variant="ghost" size="sm" onClick={() => handleCancel(row.original.id)}>
             Cancelar
           </Button>
-        ),
+        )),
     },
   ];
 

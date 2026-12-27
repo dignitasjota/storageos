@@ -2,11 +2,13 @@
 
 import {
   PERMISSION_ACTION_LABELS,
+  PERMISSION_HINTS,
   PERMISSION_RESOURCE_LABELS,
   Permissions,
   permissionsForRole,
   ROLE_TEMPLATES,
   summarizePermissions,
+  UNUSED_PERMISSIONS,
   type Permission,
   type TenantRoleDto,
 } from '@storageos/shared';
@@ -57,6 +59,7 @@ import {
 const PERMISSION_GROUPS: { resource: string; items: Permission[] }[] = (() => {
   const map = new Map<string, Permission[]>();
   for (const p of Permissions) {
+    if (UNUSED_PERMISSIONS.includes(p)) continue;
     const resource = p.split(':')[0] ?? p;
     const list = map.get(resource) ?? [];
     list.push(p);
@@ -123,6 +126,11 @@ export default function RolesPage() {
           <h1 className="text-2xl font-semibold tracking-tight">Roles personalizados</h1>
           <p className="text-sm text-muted-foreground">
             Crea roles con los permisos que elijas y asígnalos a tu equipo desde «Usuarios».
+          </p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            «Contratos · Gestionar» (lo tiene el rol Gestor) incluye devolver dinero en dos casos
+            que exige la ley: registrar un desistimiento y cancelar una reserva anticipada. Cancelar
+            una venta de la tienda ya cobrada requiere «Facturas · Devolver dinero».
           </p>
         </div>
         {isOwner && (
@@ -455,10 +463,19 @@ function RoleDialog({ role, onClose }: { role: TenantRoleDto | null; onClose: ()
                 </div>
                 <div className="grid gap-2 sm:grid-cols-2">
                   {group.items.map((p) => (
-                    <label key={p} className="flex items-center gap-2 text-sm">
-                      <Checkbox checked={perms.has(p)} onCheckedChange={() => toggle(p)} />
+                    <label key={p} className="flex items-start gap-2 text-sm">
+                      <Checkbox
+                        className="mt-0.5"
+                        checked={perms.has(p)}
+                        onCheckedChange={() => toggle(p)}
+                      />
                       <span title={p}>
                         {PERMISSION_ACTION_LABELS[p.split(':')[1] ?? ''] ?? p.split(':')[1]}
+                        {PERMISSION_HINTS[p] && (
+                          <span className="block text-xs text-muted-foreground">
+                            {PERMISSION_HINTS[p]}
+                          </span>
+                        )}
                       </span>
                     </label>
                   ))}
