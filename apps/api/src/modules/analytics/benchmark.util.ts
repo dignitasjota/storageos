@@ -33,19 +33,31 @@ export function percentileRank(values: number[], value: number): number {
   return (below / values.length) * 100;
 }
 
+/** Tramos en los que se publica el tamaño de la muestra («al menos N»). */
+const SAMPLE_BRACKETS = [10, 20, 30, 50, 75, 100, 150, 200, 300, 500, 750, 1000];
+
+/** Tramo (por abajo) de la muestra; 0 si no llega al primero. */
+export function sampleBracket(n: number): number {
+  return SAMPLE_BRACKETS.reduce((found, bracket) => (n >= bracket ? bracket : found), 0);
+}
+
+/** Múltiplo de `step` más cercano a `value`, con 2 decimales como mucho. */
+export function roundTo(value: number, step: number): number {
+  return Math.round(Math.round(value / step) * step * 100) / 100;
+}
+
 /**
- * Construye el DTO de una métrica: ordena el vector, calcula p25/mediana/p75 y
- * el percentil del propio tenant (`mine`). Redondea a 2 decimales para evitar
- * ruido de coma flotante en la respuesta.
+ * Construye el DTO de una métrica. Los valores del sector se redondean a
+ * múltiplos de `step` y el percentil propio baja a la decena: con las cifras
+ * exactas se podrían reconstruir las de otro operador.
  */
-export function computeMetric(values: number[], mine: number): BenchmarkMetricDto {
+export function computeMetric(values: number[], mine: number, step: number): BenchmarkMetricDto {
   const sorted = [...values].sort((a, b) => a - b);
-  const round2 = (n: number): number => Math.round(n * 100) / 100;
   return {
-    median: round2(percentile(sorted, 50)),
-    p25: round2(percentile(sorted, 25)),
-    p75: round2(percentile(sorted, 75)),
-    mine: round2(mine),
-    myPercentile: Math.round(percentileRank(sorted, mine)),
+    median: roundTo(percentile(sorted, 50), step),
+    p25: roundTo(percentile(sorted, 25), step),
+    p75: roundTo(percentile(sorted, 75), step),
+    mine: Math.round(mine * 100) / 100,
+    myPercentile: Math.floor(percentileRank(sorted, mine) / 10) * 10,
   };
 }

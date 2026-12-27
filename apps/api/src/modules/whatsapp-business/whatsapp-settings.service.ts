@@ -9,6 +9,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@storageos/database';
 
+import { notifyClaimConflict } from '../../common/claim-conflict';
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { AuditService } from '../auth/audit.service';
@@ -205,9 +206,14 @@ export class WhatsappSettingsService {
       );
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        await notifyClaimConflict(this.admin, {
+          tenantId,
+          kind: 'whatsapp_number',
+          value: String(data.phoneNumberId ?? ''),
+        });
         throw new ConflictException({
           code: 'whatsapp_number_taken',
-          message: 'Ese número de WhatsApp ya está conectado a otra cuenta',
+          message: 'No se puede usar ese número de WhatsApp. Escríbenos a soporte.',
         });
       }
       throw err;

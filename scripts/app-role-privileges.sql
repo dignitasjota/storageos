@@ -13,6 +13,7 @@
 DO $restore$
 DECLARE
   revoked_tables text[] := ARRAY[
+    '_prisma_migrations',
     'admin_approval_requests',
     'admin_reviewed_jobs',
     'admin_today_assignments',
@@ -162,6 +163,11 @@ DECLARE
     'tenant_storage_usage',
     'tenant_storage_usage_history'
   ];
+  -- El rol las lee, pero no escribe en ellas.
+  read_only_tables text[] := ARRAY[
+    'subscription_addons',
+    'subscription_plans'
+  ];
   revoked_functions text[] := ARRAY[
     'seo_migrate_search_console()'
   ];
@@ -172,6 +178,12 @@ BEGIN
     -- Una copia antigua puede no tener todavía alguna tabla.
     IF to_regclass(format('public.%I', item)) IS NOT NULL THEN
       EXECUTE format('REVOKE ALL ON TABLE public.%I FROM storageos_app', item);
+    END IF;
+  END LOOP;
+
+  FOREACH item IN ARRAY read_only_tables LOOP
+    IF to_regclass(format('public.%I', item)) IS NOT NULL THEN
+      EXECUTE format('REVOKE INSERT, UPDATE, DELETE ON TABLE public.%I FROM storageos_app', item);
     END IF;
   END LOOP;
 
@@ -188,6 +200,15 @@ BEGIN
            'storageos_app', to_regclass(format('public.%I', name)), 'SELECT,INSERT,UPDATE,DELETE');
   IF granted IS NOT NULL THEN
     RAISE EXCEPTION 'storageos_app conserva privilegios sobre: %', granted;
+  END IF;
+
+  SELECT string_agg(name, ', ') INTO granted
+    FROM unnest(read_only_tables) AS name
+   WHERE to_regclass(format('public.%I', name)) IS NOT NULL
+     AND has_table_privilege(
+           'storageos_app', to_regclass(format('public.%I', name)), 'INSERT,UPDATE,DELETE');
+  IF granted IS NOT NULL THEN
+    RAISE EXCEPTION 'storageos_app conserva la escritura sobre: %', granted;
   END IF;
 END
 $restore$;

@@ -33,6 +33,7 @@ import {
 } from '@storageos/shared';
 import { Queue } from 'bullmq';
 
+import { notifyClaimConflict } from '../../../common/claim-conflict';
 import {
   googleUnavailable,
   isGoogleTransient,
@@ -224,9 +225,19 @@ export class SeoGa4Service {
       }),
     ]);
     if (tenantUse || projectUse) {
+      // Un proyecto de la plataforma lo lleva el super admin: se le dice tal cual.
+      if (p.tenantId) {
+        await notifyClaimConflict(this.admin, {
+          tenantId: p.tenantId,
+          kind: 'ga4_property',
+          value: propertyId,
+        });
+      }
       throw new ConflictException({
         code: 'seo_ga4_property_taken',
-        message: 'Esa propiedad de Google Analytics ya está conectada en otra cuenta de TrasterOS.',
+        message: p.tenantId
+          ? 'No se puede conectar esa propiedad de Google Analytics. Si es tuya, escríbenos a soporte.'
+          : 'Esa propiedad de Google Analytics ya está conectada en otra cuenta de TrasterOS.',
       });
     }
   }

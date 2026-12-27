@@ -1,6 +1,7 @@
 import { ConflictException } from '@nestjs/common';
 import { normalizeTaxId } from '@storageos/shared';
 
+import { notifyClaimConflict } from './claim-conflict';
 import { insensitiveEquals } from './insensitive-match';
 
 import type { PrismaAdminService } from '../modules/database/prisma-admin.service';
@@ -15,6 +16,8 @@ export async function assertTaxIdFree(
   admin: PrismaAdminService,
   tenantId: string,
   taxId: string | null | undefined,
+  /** Solo para el super admin: el error dice qué empresa lo tiene. */
+  options: { revealOwner?: boolean } = {},
 ): Promise<void> {
   if (!taxId) return;
   const normalized = normalizeTaxId(taxId);
@@ -27,10 +30,14 @@ export async function assertTaxIdFree(
     },
     select: { name: true },
   });
-  if (other) {
-    throw new ConflictException({
-      code: 'tax_id_in_use',
-      message: `El NIF ${normalized} ya lo usa otra empresa de la plataforma (${other.name}). Cada NIF solo puede tener una cuenta: si es la misma empresa, usa su cuenta y añade allí los locales.`,
-    });
+  if (!other) return;
+  if (!options.revealOwner) {
+    await notifyClaimConflict(admin, { tenantId, kind: 'tax_id', value: normalized });
   }
+  throw new ConflictException({
+    code: 'tax_id_in_use',
+    message: options.revealOwner
+      ? `El NIF ${normalized} ya lo usa otra empresa de la plataforma (${other.name}). Cada NIF solo puede tener una cuenta.`
+      : `No se puede usar el NIF ${normalized} en esta cuenta. Si tu empresa ya tiene otra, añade allí los locales; si no, escríbenos a soporte.`,
+  });
 }

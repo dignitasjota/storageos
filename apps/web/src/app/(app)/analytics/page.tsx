@@ -1887,8 +1887,9 @@ function BenchmarkPanel() {
             <CardHeader>
               <CardTitle className="text-base">Comparativa del sector</CardTitle>
               <CardDescription>
-                Tu posición frente a {d.sampleSize} negocios de trasteros. Son datos de conjunto y
-                anónimos: nunca se enseña lo de un negocio concreto. Precios sin IVA.
+                Tu posición frente a al menos {d.sampleSize} negocios de trasteros. Son datos de
+                conjunto, anónimos y redondeados, y se actualizan una vez al día: nunca se enseña lo
+                de un negocio concreto. Precios sin IVA.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">

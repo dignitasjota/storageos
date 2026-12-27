@@ -62,13 +62,14 @@ async function restrictedFunctions(db: Client): Promise<string[]> {
   return rows.map((row) => row.name);
 }
 
-const expectedTables = () =>
-  listedNames('revoked_tables')
-    .sort()
-    .map((name) => ({ name, privileges: '' }));
-const expectedFunctions = () => listedNames('revoked_functions').sort();
-
 const byName = (a: { name: string }, b: { name: string }) => (a.name < b.name ? -1 : 1);
+
+const expectedTables = () =>
+  [
+    ...listedNames('revoked_tables').map((name) => ({ name, privileges: '' })),
+    ...listedNames('read_only_tables').map((name) => ({ name, privileges: 'SELECT' })),
+  ].sort(byName);
+const expectedFunctions = () => listedNames('revoked_functions').sort();
 
 describe('privilegios del rol de la aplicación', () => {
   it('las tablas y funciones retiradas son las de scripts/app-role-privileges.sql', async () => {
