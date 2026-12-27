@@ -1,5 +1,7 @@
 import { buildUnsubscribeToken } from './unsubscribe-token';
 
+import type { LinkKeys } from '../crypto/link-keys';
+
 /** Pie y cabeceras de baja de una comunicación comercial de TrasterOS a un usuario. */
 export interface PlatformUnsubscribeFooter {
   footerHtml: string;
@@ -13,7 +15,7 @@ export interface PlatformUnsubscribeFooter {
  * clic (RFC 8058).
  */
 export function platformUnsubscribeFooter(args: {
-  key: Buffer;
+  key: LinkKeys;
   webBaseUrl: string;
   apiBaseUrl: string;
   userId: string;

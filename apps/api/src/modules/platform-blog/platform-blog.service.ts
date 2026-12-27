@@ -19,6 +19,7 @@ import {
   blogSlugify,
 } from '@storageos/shared';
 
+import { linkSecrets, type LinkKeys } from '../../common/crypto/link-keys';
 import { insensitiveEquals } from '../../common/insensitive-match';
 import {
   PROMO_PREVIEW_TTL_MS,
@@ -494,8 +495,8 @@ export class PlatformBlogService {
     };
   }
 
-  private previewKey(): Buffer {
-    return platformBlogPreviewKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true }));
+  private previewKey(): LinkKeys {
+    return platformBlogPreviewKey(linkSecrets(this.config));
   }
 
   async remove(id: string): Promise<void> {

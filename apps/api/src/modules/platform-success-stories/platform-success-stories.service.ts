@@ -35,6 +35,12 @@ import {
   type SuccessStoryStatsPeriod,
 } from '@storageos/shared';
 
+import {
+  deriveLinkKeys,
+  linkSecrets,
+  type LinkKeys,
+  type LinkSecrets,
+} from '../../common/crypto/link-keys';
 import { todayInTimezone } from '../../common/format';
 import {
   PROMO_PREVIEW_TTL_MS,
@@ -96,8 +102,10 @@ function imagePrefix(id: string): string {
  * Clave de los enlaces de vista previa de los casos: el mismo formato que las
  * landings y el blog, con otra clave derivada (un enlace no abre otra cosa).
  */
-function previewKey(masterKey: string): Buffer {
-  return createHash('sha256').update(`platform-success-story-preview:v1:${masterKey}`).digest();
+function previewKey(secrets: LinkSecrets): LinkKeys {
+  return deriveLinkKeys(secrets, (s) =>
+    createHash('sha256').update(`platform-success-story-preview:v1:${s}`).digest(),
+  );
 }
 
 /** Bloques guardados: los que no se pueden leer se descartan (nunca rompen la página). */
@@ -674,8 +682,8 @@ export class PlatformSuccessStoriesService {
     return this.toDto(row, await this.tenantNames([row.tenantId]));
   }
 
-  private previewKey(): Buffer {
-    return previewKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true }));
+  private previewKey(): LinkKeys {
+    return previewKey(linkSecrets(this.config));
   }
 
   private async findOrThrow(id: string): Promise<PlatformSuccessStory> {

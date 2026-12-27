@@ -13,6 +13,7 @@ import {
   type OwnerStatementPaymentLine,
 } from '@storageos/shared';
 
+import { linkSecrets } from '../../common/crypto/link-keys';
 import { formatEur, zonedDayStart, zonedNextDayStart } from '../../common/format';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { addAmounts, subtractAmounts, toCents } from '../../common/money';
@@ -345,7 +346,7 @@ export class OwnerStatementsService {
       // El correo no admite adjuntos: lleva un enlace firmado al PDF.
       const pdfUrl = ownerStatementPdfUrl(
         this.config.get('API_BASE_URL', { infer: true }),
-        ownerStatementKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true })),
+        ownerStatementKey(linkSecrets(this.config)),
         args.tenantId,
         row.id,
       );

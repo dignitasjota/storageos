@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, Logger } from '@nes
 import { ConfigService } from '@nestjs/config';
 import { OWNER_FEE_VAT_PCT, type OwnerStatementDto } from '@storageos/shared';
 
+import { linkSecrets } from '../../common/crypto/link-keys';
 import { formatEur } from '../../common/format';
 import { invoiceDownloadKey, invoiceDownloadUrl } from '../../common/invoice-download-token';
 import { isUniqueViolation } from '../../common/prisma-errors';
@@ -281,7 +282,7 @@ export class OwnerFeeInvoiceService {
       );
       const url = invoiceDownloadUrl(
         this.config.get('API_BASE_URL', { infer: true }),
-        invoiceDownloadKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true })),
+        invoiceDownloadKey(linkSecrets(this.config)),
         args.tenantId,
         invoice.id,
       );

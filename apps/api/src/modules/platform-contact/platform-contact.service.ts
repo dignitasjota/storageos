@@ -20,6 +20,7 @@ import {
   contactFormKey,
   contactFormTokenState,
 } from '../../common/contact-form-token';
+import { linkSecrets, type LinkKeys } from '../../common/crypto/link-keys';
 import { csvLineCell } from '../../common/csv';
 import { emailEquals, insensitiveContains } from '../../common/insensitive-match';
 import {
@@ -101,8 +102,8 @@ export class PlatformContactService {
     return buildContactFormToken(this.formKey());
   }
 
-  private formKey(): Buffer {
-    return contactFormKey(this.config.get<string>('MASTER_ENCRYPTION_KEY') ?? '');
+  private formKey(): LinkKeys {
+    return contactFormKey(linkSecrets(this.config));
   }
 
   /**

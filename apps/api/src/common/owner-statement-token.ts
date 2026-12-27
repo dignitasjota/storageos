@@ -1,4 +1,12 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
+
+import {
+  deriveLinkKeys,
+  signatureMatches,
+  signingKey,
+  type LinkKeys,
+  type LinkSecrets,
+} from './crypto/link-keys';
 
 /**
  * Enlace para descargar el PDF de una liquidación al propietario sin iniciar
@@ -11,8 +19,10 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
  */
 
 /** Clave propia derivada de la maestra (no reutiliza la de cifrado tal cual). */
-export function ownerStatementKey(masterKey: string): Buffer {
-  return createHash('sha256').update(`owner-statement:v1:${masterKey}`).digest();
+export function ownerStatementKey(secrets: LinkSecrets): LinkKeys {
+  return deriveLinkKeys(secrets, (s) =>
+    createHash('sha256').update(`owner-statement:v1:${s}`).digest(),
+  );
 }
 
 function sign(key: Buffer, tenantId: string, statementId: string): string {
@@ -20,11 +30,11 @@ function sign(key: Buffer, tenantId: string, statementId: string): string {
 }
 
 export function buildOwnerStatementToken(
-  key: Buffer,
+  keys: LinkKeys,
   tenantId: string,
   statementId: string,
 ): string {
-  return `${statementId}.${sign(key, tenantId, statementId)}`;
+  return `${statementId}.${sign(signingKey(keys), tenantId, statementId)}`;
 }
 
 /** El id de la liquidación del enlace, sin comprobar aún la firma (falta su tenant). */
@@ -34,21 +44,23 @@ export function statementIdFromToken(token: string): string | null {
   return id;
 }
 
-export function verifyOwnerStatementToken(key: Buffer, token: string, tenantId: string): boolean {
+export function verifyOwnerStatementToken(
+  keys: LinkKeys,
+  token: string,
+  tenantId: string,
+): boolean {
   const [id, sig] = token.split('.');
   if (!id || !sig) return false;
-  const expected = Buffer.from(sign(key, tenantId, id));
-  const given = Buffer.from(sig);
-  return expected.length === given.length && timingSafeEqual(expected, given);
+  return signatureMatches(keys, sig, (key) => sign(key, tenantId, id));
 }
 
 /** Dirección pública del PDF (en el API, bajo `/v1/public/owner-statements`). */
 export function ownerStatementPdfUrl(
   apiBaseUrl: string,
-  key: Buffer,
+  keys: LinkKeys,
   tenantId: string,
   statementId: string,
 ): string {
-  const token = buildOwnerStatementToken(key, tenantId, statementId);
+  const token = buildOwnerStatementToken(keys, tenantId, statementId);
   return `${apiBaseUrl.replace(/\/+$/, '')}/v1/public/owner-statements/${token}/pdf`;
 }

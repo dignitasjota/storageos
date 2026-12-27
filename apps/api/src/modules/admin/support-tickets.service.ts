@@ -37,6 +37,7 @@ import {
   type UpdateSupportTicketInput,
 } from '@storageos/shared';
 
+import { linkSecrets, type LinkKeys } from '../../common/crypto/link-keys';
 import { emailEquals, insensitiveContains, sameEmail } from '../../common/insensitive-match';
 import {
   assertAttachments,
@@ -279,7 +280,7 @@ export class SupportTicketsService {
   private readonly logger = new Logger(SupportTicketsService.name);
   private readonly webBaseUrl: string;
   private readonly inboundDomain: string | undefined;
-  private readonly ratingKey: Buffer;
+  private readonly ratingKey: LinkKeys;
 
   constructor(
     private readonly admin: PrismaAdminService,
@@ -295,7 +296,7 @@ export class SupportTicketsService {
   ) {
     this.webBaseUrl = config.get('WEB_BASE_URL', { infer: true });
     this.inboundDomain = config.get('INBOUND_EMAIL_DOMAIN', { infer: true });
-    this.ratingKey = supportRatingKey(config.get('MASTER_ENCRYPTION_KEY', { infer: true }));
+    this.ratingKey = supportRatingKey(linkSecrets(config));
   }
 
   /** Avisa en vivo al panel del negocio y al del admin de que algo ha cambiado. */

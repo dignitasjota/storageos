@@ -31,6 +31,7 @@ import {
   type TenantFeature,
 } from '@storageos/shared';
 
+import { linkSecrets } from '../../common/crypto/link-keys';
 import { formatEur } from '../../common/format';
 import { offerKey, signOffer, verifyOffer } from '../../common/sales/offer-token';
 import { billableUnits } from '../billing-saas/billable-units';
@@ -660,7 +661,7 @@ export class AdminQuoteService {
 
   /** Enlace del correo: anota que la ha abierto y lleva a aceptarla. */
   trackedUrl(offerId: string): string {
-    const key = offerKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true }));
+    const key = offerKey(linkSecrets(this.config));
     return `${this.config.get('API_BASE_URL', { infer: true })}/v1/public/offers/${offerId}/open?sig=${signOffer(key, offerId)}`;
   }
 
@@ -678,7 +679,7 @@ export class AdminQuoteService {
     ctx: { method?: string; userAgent?: string | undefined } = {},
   ): Promise<string> {
     const web = this.config.get('WEB_BASE_URL', { infer: true });
-    const key = offerKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true }));
+    const key = offerKey(linkSecrets(this.config));
     if (!/^[0-9a-f-]{36}$/i.test(offerId) || !verifyOffer(key, offerId, sig)) return web;
     await this.expireStale({ id: offerId });
     const row = await this.admin.platformQuoteOffer.findUnique({

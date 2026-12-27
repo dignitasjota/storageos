@@ -8,6 +8,7 @@ import {
   accountantReportKey,
   buildAccountantReportToken,
 } from '../../common/accountant-report-token';
+import { linkSecrets } from '../../common/crypto/link-keys';
 import { todayInTimezone } from '../../common/format';
 import { escapeHtml, tenantEmailShell } from '../../common/tenant-email-layout';
 import { AuditService } from '../auth/audit.service';
@@ -197,7 +198,7 @@ export class AccountantReportService {
       contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     });
     const expiresAt = new Date(Date.now() + ACCOUNTANT_REPORT_LINK_DAYS * 86_400_000);
-    const key = accountantReportKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true }));
+    const key = accountantReportKey(linkSecrets(this.config));
     const token = buildAccountantReportToken(key, tenantId, fileName, expiresAt);
     const apiBase = this.config.get('API_BASE_URL', { infer: true }).replace(/\/+$/, '');
     const url = `${apiBase}/v1/public/accountant-reports/${token}`;

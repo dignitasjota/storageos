@@ -19,6 +19,7 @@ import {
 import { Queue } from 'bullmq';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
+import { linkSecrets } from '../../common/crypto/link-keys';
 import { CSV_BOM, csvLineCell } from '../../common/csv';
 import { customerScopeWhere } from '../../common/customer-scope';
 import { assertFacilityAllowed, type FacilityScope } from '../../common/facility-scope';
@@ -224,11 +225,7 @@ export class CommunicationsService {
     const kind = comm.customerId ? 'c' : comm.leadId ? 'l' : null;
     const id = comm.customerId ?? comm.leadId;
     if (!kind || !id) return null;
-    const token = buildUnsubscribeToken(
-      unsubscribeKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true })),
-      kind,
-      id,
-    );
+    const token = buildUnsubscribeToken(unsubscribeKey(linkSecrets(this.config)), kind, id);
     const tenant = await this.admin.tenant.findUnique({
       where: { id: comm.tenantId },
       select: { name: true },

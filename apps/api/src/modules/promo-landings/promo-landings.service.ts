@@ -24,6 +24,7 @@ import {
   type UpdatePromoLandingInput,
 } from '@storageos/shared';
 
+import { linkSecrets } from '../../common/crypto/link-keys';
 import {
   PROMO_PREVIEW_TTL_MS,
   buildPromoPreviewToken,
@@ -168,7 +169,7 @@ export class PromoLandingsService {
     );
     const expires = Date.now() + PROMO_PREVIEW_TTL_MS;
     const token = buildPromoPreviewToken(
-      promoPreviewKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true })),
+      promoPreviewKey(linkSecrets(this.config)),
       landing.id,
       expires,
     );

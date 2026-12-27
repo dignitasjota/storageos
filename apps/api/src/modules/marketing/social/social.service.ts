@@ -19,6 +19,7 @@ import {
 import { Queue } from 'bullmq';
 
 import { CryptoService } from '../../../common/crypto/crypto.service';
+import { linkSecrets, type LinkKeys } from '../../../common/crypto/link-keys';
 import { noteConnectionResult } from '../../../common/marketing/connection-alert';
 import {
   buildOauthState,
@@ -110,8 +111,8 @@ export class SocialService {
     return `${base}/v1/marketing/social/oauth/callback`;
   }
 
-  private get stateKey(): Buffer {
-    return oauthStateKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true }));
+  private get stateKey(): LinkKeys {
+    return oauthStateKey(linkSecrets(this.config));
   }
 
   /** Dirección de Meta para «Conectar con Facebook». */

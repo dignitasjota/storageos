@@ -9,14 +9,17 @@ import {
   type TenantPurchase,
 } from '@storageos/shared';
 
+import { deriveLinkKeys, signingKey, type LinkSecrets } from './crypto/link-keys';
 import { tenantServerConversionActive } from './ga4-server-conversion';
 import { toCents } from './money';
 
 import type { PrismaAdminService } from '../modules/database/prisma-admin.service';
 
 /** Clave del `transaction_id` (HMAC), derivada de la maestra sin reutilizarla tal cual. */
-export function ga4TransactionKey(masterKey: string): Buffer {
-  return createHash('sha256').update(`ga4-transaction:v1:${masterKey}`).digest();
+export function ga4TransactionKey(secrets: LinkSecrets): Buffer {
+  return signingKey(
+    deriveLinkKeys(secrets, (s) => createHash('sha256').update(`ga4-transaction:v1:${s}`).digest()),
+  );
 }
 
 /**
@@ -158,7 +161,7 @@ export async function contractPurchase(
  */
 export async function browserPurchase(
   admin: PrismaAdminService,
-  masterKey: string,
+  secrets: LinkSecrets,
   args: { tenantId: string; invoiceId: string },
 ): Promise<BrowserPurchaseDto | null> {
   try {
@@ -179,7 +182,7 @@ export async function browserPurchase(
     if (await tenantServerConversionActive(admin, tenant)) {
       return null;
     }
-    const found = await contractPurchase(admin, ga4TransactionKey(masterKey), args);
+    const found = await contractPurchase(admin, ga4TransactionKey(secrets), args);
     return found ? { tenantSlug: tenant.slug, purchase: found.purchase } : null;
   } catch {
     return null;
