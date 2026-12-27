@@ -30,6 +30,7 @@ import {
 } from '@storageos/shared';
 import { Queue } from 'bullmq';
 
+import { linkSecrets } from '../../common/crypto/link-keys';
 import { customerScopeWhere } from '../../common/customer-scope';
 import { paymentHeadId } from '../../common/first-payment';
 import { emailLocale, todayInTimezone } from '../../common/format';
@@ -2458,7 +2459,7 @@ export class PortalService {
 
   /** Lo que cuenta Google Analytics desde el navegador, si es el primer pago. */
   private purchaseOf(tenantId: string, invoiceId: string): Promise<BrowserPurchaseDto | null> {
-    return browserPurchase(this.admin, this.config.get('MASTER_ENCRYPTION_KEY', { infer: true }), {
+    return browserPurchase(this.admin, linkSecrets(this.config), {
       tenantId,
       invoiceId,
     });

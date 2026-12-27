@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import { linkSecrets } from '../../../common/crypto/link-keys';
 import { browserPurchase } from '../../../common/ga4-purchase';
 import { toCents } from '../../../common/money';
 import { wildcardSubdomainsActive } from '../../../common/platform-subdomains';
@@ -367,11 +368,10 @@ export class RedsysService {
       // (null si lo manda el servidor o el negocio no lo usa).
       ...(pendingDraft && opts?.returnTo !== 'staff'
         ? {
-            purchase: await browserPurchase(
-              this.admin,
-              this.config.get('MASTER_ENCRYPTION_KEY', { infer: true }),
-              { tenantId, invoiceId },
-            ),
+            purchase: await browserPurchase(this.admin, linkSecrets(this.config), {
+              tenantId,
+              invoiceId,
+            }),
           }
         : {}),
     };

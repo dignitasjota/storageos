@@ -1,4 +1,12 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
+
+import {
+  deriveLinkKeys,
+  signatureMatches,
+  signingKey,
+  type LinkKeys,
+  type LinkSecrets,
+} from '../crypto/link-keys';
 
 /**
  * Token del enlace con seguimiento de una campaña. No se guarda en BD: lleva el
@@ -7,8 +15,10 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
  *
  * Formato: `<linkId>.<c|l><recipientId>.<firma base64url>`.
  */
-export function clickKey(masterKey: string): Buffer {
-  return createHash('sha256').update(`campaign-click:v1:${masterKey}`).digest();
+export function clickKey(secrets: LinkSecrets): LinkKeys {
+  return deriveLinkKeys(secrets, (s) =>
+    createHash('sha256').update(`campaign-click:v1:${s}`).digest(),
+  );
 }
 
 function sign(key: Buffer, linkId: string, recipient: string): string {
@@ -19,19 +29,19 @@ function sign(key: Buffer, linkId: string, recipient: string): string {
 }
 
 export function buildClickToken(
-  key: Buffer,
+  keys: LinkKeys,
   linkId: string,
   kind: 'c' | 'l',
   recipientId: string,
 ): string {
   const recipient = `${kind}${recipientId}`;
-  return `${linkId}.${recipient}.${sign(key, linkId, recipient)}`;
+  return `${linkId}.${recipient}.${sign(signingKey(keys), linkId, recipient)}`;
 }
 
 const UUID = /^[0-9a-f-]{36}$/i;
 
 export function parseClickToken(
-  key: Buffer,
+  keys: LinkKeys,
   token: string,
 ): { linkId: string; recipientKey: string } | null {
   const [linkId, recipient, sig, ...rest] = token.split('.');
@@ -40,9 +50,7 @@ export function parseClickToken(
   const kind = recipient[0];
   const id = recipient.slice(1);
   if ((kind !== 'c' && kind !== 'l') || !UUID.test(id)) return null;
-  const expected = Buffer.from(sign(key, linkId, recipient));
-  const given = Buffer.from(sig);
-  if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
+  if (!signatureMatches(keys, sig, (key) => sign(key, linkId, recipient))) return null;
   return { linkId, recipientKey: `${kind}:${id}` };
 }
 

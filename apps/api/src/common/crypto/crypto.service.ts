@@ -3,7 +3,12 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import { MASTER_KEY_ID, parseEncryptionKeys } from './keyring';
+
 import type { Env } from '../../config/env.schema';
+
+/** Primer campo del sobre de una clave distinta de la maestra. */
+const VERSION = 'v2';
 
 /**
  * Cifrado simetrico para secrets sensibles guardados en BD (TOTP secret de
@@ -11,7 +16,13 @@ import type { Env } from '../../config/env.schema';
  * `MASTER_ENCRYPTION_KEY` (32 bytes en base64).
  *
  * Formato del ciphertext (todo en base64url, separado por puntos):
- *   `<iv>.<authTag>.<encrypted>`
+ *   `<iv>.<authTag>.<encrypted>`            con `MASTER_ENCRYPTION_KEY`
+ *   `v2.<id>.<iv>.<authTag>.<encrypted>`    con una clave de `ENCRYPTION_KEYS`
+ *
+ * **Anillo de claves**: se descifra con la que diga el sobre y se cifra con la
+ * de `ENCRYPTION_ACTIVE_KEY` (por defecto la maestra, con el formato de
+ * siempre, que una versión anterior de la app también lee). Lo ya guardado se
+ * pasa a la clave activa con `scripts/reencrypt-secrets`.
  *
  * Nunca se loguea ni el plaintext ni el key. El RLS protege la fila a nivel
  * de BD; el cifrado anyade defensa en profundidad ante dumps o backups.
@@ -36,13 +47,20 @@ import type { Env } from '../../config/env.schema';
  */
 @Injectable()
 export class CryptoService {
-  private readonly key: Buffer;
+  private readonly keys: Map<string, Buffer>;
+  private readonly activeId: string;
 
   constructor(config: ConfigService<Env, true>) {
     const b64 = config.get('MASTER_ENCRYPTION_KEY', { infer: true });
-    this.key = Buffer.from(b64, 'base64');
-    if (this.key.length !== 32) {
+    const master = Buffer.from(b64, 'base64');
+    if (master.length !== 32) {
       throw new Error('MASTER_ENCRYPTION_KEY debe ser base64 de 32 bytes');
+    }
+    this.keys = parseEncryptionKeys(config.get('ENCRYPTION_KEYS', { infer: true }));
+    this.keys.set(MASTER_KEY_ID, master);
+    this.activeId = config.get('ENCRYPTION_ACTIVE_KEY', { infer: true }) || MASTER_KEY_ID;
+    if (!this.keys.has(this.activeId)) {
+      throw new Error(`ENCRYPTION_ACTIVE_KEY: no hay ninguna clave «${this.activeId}»`);
     }
   }
 
@@ -53,11 +71,14 @@ export class CryptoService {
    */
   encryptString(plaintext: string, aad?: string): string {
     const iv = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', this.key, iv);
+    const cipher = createCipheriv('aes-256-gcm', this.key(this.activeId), iv, {
+      authTagLength: 16,
+    });
     if (aad) cipher.setAAD(Buffer.from(aad, 'utf8'));
     const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
     const authTag = cipher.getAuthTag();
     return [
+      ...(this.activeId === MASTER_KEY_ID ? [] : [VERSION, this.activeId]),
       iv.toString('base64url'),
       authTag.toString('base64url'),
       encrypted.toString('base64url'),
@@ -83,11 +104,41 @@ export class CryptoService {
     return this.decryptWithAad(envelope, undefined);
   }
 
-  private decryptWithAad(envelope: string, aad: string | undefined): string {
-    const parts = envelope.split('.');
-    if (parts.length !== 3) {
-      throw new Error('Formato de ciphertext invalido');
+  /** ¿Está cifrado con la clave activa? */
+  isCurrent(envelope: string): boolean {
+    return this.open(envelope).keyId === this.activeId;
+  }
+
+  /**
+   * El mismo contenido cifrado con la clave activa. Conserva el contexto con el
+   * que estaba cifrado (un dato antiguo sin AAD sigue sin él), así que un `aad`
+   * equivocado hace fallar la llamada y nunca deja el dato ilegible.
+   */
+  reencryptString(envelope: string, aad: string): string {
+    try {
+      return this.encryptString(this.decryptWithAad(envelope, aad), aad);
+    } catch {
+      return this.encryptString(this.decryptWithAad(envelope, undefined));
     }
+  }
+
+  private key(id: string): Buffer {
+    const key = this.keys.get(id);
+    if (!key) throw new Error(`No hay ninguna clave de cifrado «${id}»`);
+    return key;
+  }
+
+  private open(envelope: string): { keyId: string; parts: string[] } {
+    const parts = envelope.split('.');
+    if (parts.length === 3) return { keyId: MASTER_KEY_ID, parts };
+    if (parts.length === 5 && parts[0] === VERSION && parts[1]) {
+      return { keyId: parts[1], parts: parts.slice(2) };
+    }
+    throw new Error('Formato de ciphertext invalido');
+  }
+
+  private decryptWithAad(envelope: string, aad: string | undefined): string {
+    const { keyId, parts } = this.open(envelope);
     const [ivPart, tagPart, ctPart] = parts;
     if (!ivPart || !tagPart || !ctPart) {
       throw new Error('Formato de ciphertext invalido');
@@ -95,7 +146,7 @@ export class CryptoService {
     const iv = Buffer.from(ivPart, 'base64url');
     const authTag = Buffer.from(tagPart, 'base64url');
     const ciphertext = Buffer.from(ctPart, 'base64url');
-    const decipher = createDecipheriv('aes-256-gcm', this.key, iv);
+    const decipher = createDecipheriv('aes-256-gcm', this.key(keyId), iv, { authTagLength: 16 });
     if (aad) decipher.setAAD(Buffer.from(aad, 'utf8'));
     decipher.setAuthTag(authTag);
     return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');

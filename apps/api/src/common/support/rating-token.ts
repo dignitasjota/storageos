@@ -1,22 +1,30 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac } from 'node:crypto';
+
+import {
+  deriveLinkKeys,
+  signatureMatches,
+  signingKey,
+  type LinkKeys,
+  type LinkSecrets,
+} from '../crypto/link-keys';
 
 /** Enlace para valorar un ticket desde el correo, sin iniciar sesión. */
-export function supportRatingKey(masterKey: string): Buffer {
-  return createHmac('sha256', Buffer.from(masterKey, 'utf8')).update('support-rating').digest();
+export function supportRatingKey(secrets: LinkSecrets): LinkKeys {
+  return deriveLinkKeys(secrets, (s) =>
+    createHmac('sha256', Buffer.from(s, 'utf8')).update('support-rating').digest(),
+  );
 }
 
 function sign(key: Buffer, ticketId: string): string {
   return createHmac('sha256', key).update(ticketId).digest('base64url').slice(0, 32);
 }
 
-export function buildRatingToken(key: Buffer, ticketId: string): string {
-  return `${ticketId}.${sign(key, ticketId)}`;
+export function buildRatingToken(keys: LinkKeys, ticketId: string): string {
+  return `${ticketId}.${sign(signingKey(keys), ticketId)}`;
 }
 
-export function parseRatingToken(key: Buffer, token: string): string | null {
+export function parseRatingToken(keys: LinkKeys, token: string): string | null {
   const [ticketId, signature] = token.split('.');
   if (!ticketId || !signature || !/^[0-9a-f-]{36}$/i.test(ticketId)) return null;
-  const expected = Buffer.from(sign(key, ticketId));
-  const given = Buffer.from(signature);
-  return expected.length === given.length && timingSafeEqual(expected, given) ? ticketId : null;
+  return signatureMatches(keys, signature, (key) => sign(key, ticketId)) ? ticketId : null;
 }
