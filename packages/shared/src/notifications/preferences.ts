@@ -119,7 +119,7 @@ export const NOTICE_GROUP_INFO: Record<NoticeGroup, NoticeGroupInfo> = {
   billing: {
     label: 'Problemas de facturación',
     description:
-      'Facturas que no se pudieron emitir, cobros duplicados, remesas SEPA y avisos de Veri*Factu.',
+      'Facturas que no se pudieron emitir, cobros duplicados o sin confirmar, remesas SEPA y avisos de Veri*Factu.',
     defaultOn: false,
     permission: 'invoices:read',
     types: [
@@ -128,6 +128,7 @@ export const NOTICE_GROUP_INFO: Record<NoticeGroup, NoticeGroupInfo> = {
       'invoice.issue_after_payment_failed',
       'invoice.refund_credit_note_failed',
       'payment.overpaid',
+      'payment.stuck',
       'payment.dispute_won_unapplied',
       'reservation.signal_not_issued',
       'reservation.signal_credit_pending',

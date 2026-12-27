@@ -1,8 +1,10 @@
-import { StaleChargesService } from '../stale-charges.service';
+import { StaleChargesService, businessDaysBetween } from '../stale-charges.service';
 
 import type { PrismaAdminService } from '../../database/prisma-admin.service';
+import type { GoCardlessChargeService } from '../gocardless/gocardless-charge.service';
 import type { PaymentGateway } from '../payment-gateway.interface';
 import type { PaymentsService } from '../payments.service';
+import type { EventEmitter2 } from '@nestjs/event-emitter';
 
 const NOW = new Date('2026-10-17T12:00:00.000Z');
 const P1 = '019e3d20-1111-7c2f-bf37-6511065b9fc5';
@@ -42,6 +44,8 @@ function build(rows: unknown[], found: unknown, orders: unknown[] = []) {
     admin as unknown as PrismaAdminService,
     payments as unknown as PaymentsService,
     gateway as unknown as PaymentGateway,
+    {} as unknown as GoCardlessChargeService,
+    {} as unknown as EventEmitter2,
   );
   return { admin, payments, gateway, service };
 }
@@ -97,6 +101,39 @@ describe('StaleChargesService', () => {
     expect(payments.syncFromWebhook).toHaveBeenCalledWith(
       expect.objectContaining({ gatewayPaymentId: 'pi_3ds', newStatus: 'failed' }),
     );
+  });
+
+  it('en curso desde hace días: el adeudo de Stripe devuelto se cancela y queda fallido', async () => {
+    const { payments, gateway, service } = build(
+      [row(60 * 24 * 4, { gatewayPaymentId: 'pi_sepa', amount: 50, gateway: 'stripe' })],
+      { gatewayPaymentId: 'pi_sepa', status: 'requires_action', metadata: {} },
+    );
+    const r = await service.reviewInProgress(NOW);
+    expect(gateway.cancelCharge).toHaveBeenCalledWith({
+      gatewayPaymentId: 'pi_sepa',
+      stripeAccount: 'acct_1',
+    });
+    expect(payments.syncFromWebhook).toHaveBeenCalledWith(
+      expect.objectContaining({ gatewayPaymentId: 'pi_sepa', newStatus: 'failed' }),
+    );
+    expect(r).toMatchObject({ failed: 1, noticed: 0 });
+  });
+
+  it('si Stripe no deja cancelarlo, sigue en curso (todavía podría completarse)', async () => {
+    const { payments, gateway, service } = build(
+      [row(60 * 24 * 4, { gatewayPaymentId: 'pi_sepa', gateway: 'stripe' })],
+      { gatewayPaymentId: 'pi_sepa', status: 'requires_action', metadata: {} },
+    );
+    gateway.cancelCharge.mockRejectedValue(new Error('no se puede'));
+    await service.reviewInProgress(NOW);
+    expect(payments.syncFromWebhook).not.toHaveBeenCalled();
+  });
+
+  it('los días hábiles no cuentan sábados ni domingos', () => {
+    // Del viernes 2 al viernes 16 de octubre de 2026: diez.
+    const from = new Date('2026-10-02T12:00:00.000Z');
+    expect(businessDaysBetween(from, new Date('2026-10-16T12:00:00.000Z'))).toBe(10);
+    expect(businessDaysBetween(from, new Date('2026-10-04T12:00:00.000Z'))).toBe(0);
   });
 
   it('orden de Redsys sin respuesta en 24 h: caduca y su pago queda fallido', async () => {

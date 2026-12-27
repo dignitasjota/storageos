@@ -49,6 +49,13 @@ export interface GoCardlessMandate {
   bankAccountId: string | null;
 }
 
+/** Cobro leído en GoCardless. */
+export interface GoCardlessPayment {
+  id: string;
+  status: string;
+  metadata: Record<string, string>;
+}
+
 /** Cuenta bancaria del cliente (para mostrar los últimos 4 del IBAN). */
 export interface GoCardlessBankAccount {
   id: string;
@@ -80,6 +87,9 @@ export class GoCardlessClient {
    * ejercitar el flujo completo (crear con metadata → leer con esa metadata).
    */
   private readonly stubBillingRequestMetadata = new Map<string, Record<string, string>>();
+
+  /** Solo modo stub: los cobros creados, para poder leerlos después. */
+  private readonly stubPayments = new Map<string, GoCardlessPayment>();
 
   /** Llamada genérica autenticada a la API de GoCardless. */
   async request<T = unknown>(args: {
@@ -313,7 +323,10 @@ export class GoCardlessClient {
     },
   ): Promise<{ id: string; status: string }> {
     if (this.stub) {
-      return { id: `PM-stub-${stubSuffix()}`, status: 'pending_submission' };
+      const id = `PM-stub-${stubSuffix()}`;
+      const status = 'pending_submission';
+      this.stubPayments.set(id, { id, status, metadata: args.metadata ?? {} });
+      return { id, status };
     }
     const { status, data } = await this.request<{
       payments?: { id: string; status: string };
@@ -339,6 +352,30 @@ export class GoCardlessClient {
       throw new Error(`createPayment: ${data.error?.message ?? `HTTP ${status}`}`);
     }
     return { id: p.id, status: p.status };
+  }
+
+  /** Lee un cobro. null si GoCardless no lo conoce; lanza si no se pudo saber. */
+  async getPayment(
+    accessToken: string,
+    environment: GoCardlessEnvironment,
+    paymentId: string,
+  ): Promise<GoCardlessPayment | null> {
+    if (this.stub) return this.stubPayments.get(paymentId) ?? null;
+    const { status, data } = await this.request<{
+      payments?: { id: string; status: string; metadata?: Record<string, string> };
+      error?: { message?: string };
+    }>({
+      accessToken,
+      environment,
+      method: 'GET',
+      path: `/payments/${encodeURIComponent(paymentId)}`,
+    });
+    if (status === 404) return null;
+    const p = data.payments;
+    if (status >= 300 || !p) {
+      throw new Error(`getPayment: ${data.error?.message ?? `HTTP ${status}`}`);
+    }
+    return { id: p.id, status: p.status, metadata: p.metadata ?? {} };
   }
 
   /**

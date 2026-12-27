@@ -3,7 +3,8 @@ import { Injectable, Logger } from '@nestjs/common';
 import { GoCardlessClient } from './gocardless-client';
 import { GoCardlessSettingsService } from './gocardless-settings.service';
 
-import type { ChargeResult, RefundResult } from '../payment-gateway.interface';
+import type { GoCardlessPayment } from './gocardless-client';
+import type { ChargeResult, GatewayChargeLookup, RefundResult } from '../payment-gateway.interface';
 
 /**
  * Cobro de una factura por GoCardless: crea un Payment contra el mandato. El
@@ -27,6 +28,30 @@ export class GoCardlessChargeService {
   async available(tenantId: string): Promise<boolean> {
     const resolved = await this.settings.getResolved(tenantId);
     return !!resolved?.enabled;
+  }
+
+  /**
+   * Estado de un cobro en GoCardless. null si no lo conoce; lanza si no se pudo
+   * consultar (sin credenciales o sin respuesta): entonces no se sabe nada.
+   */
+  async findCharge(args: {
+    tenantId: string;
+    gatewayPaymentId: string;
+  }): Promise<GatewayChargeLookup | null> {
+    const resolved = await this.requireCredentials(args.tenantId);
+    const payment = await this.client.getPayment(
+      resolved.accessToken,
+      resolved.environment,
+      args.gatewayPaymentId,
+    );
+    return payment ? toLookup(payment) : null;
+  }
+
+  /** Para consultar vale con las credenciales, aunque el cobro esté desactivado. */
+  private async requireCredentials(tenantId: string) {
+    const resolved = await this.settings.getResolved(tenantId);
+    if (!resolved) throw new Error('gocardless_not_configured');
+    return resolved;
   }
 
   async charge(args: {
@@ -54,17 +79,7 @@ export class GoCardlessChargeService {
         description: args.description,
         ...(args.metadata ? { metadata: args.metadata } : {}),
       });
-      // pending_submission/submitted → processing; los estados terminales
-      // (raros tan pronto) se mapean directamente.
-      const status: ChargeResult['status'] =
-        res.status === 'confirmed' || res.status === 'paid_out'
-          ? 'succeeded'
-          : res.status === 'failed' ||
-              res.status === 'cancelled' ||
-              res.status === 'customer_approval_denied'
-            ? 'failed'
-            : 'processing';
-      return { gatewayPaymentId: res.id, status };
+      return { gatewayPaymentId: res.id, status: chargeStatus(res.status) };
     } catch (err) {
       this.logger.warn(
         `Cobro GoCardless falló (tenant ${args.tenantId}): ${(err as Error).message}`,
@@ -120,4 +135,25 @@ export class GoCardlessChargeService {
       return { gatewayRefundId: `gc_refund_failed_${args.paymentId}`, status: 'failed' };
     }
   }
+}
+
+/**
+ * `pending_submission`/`submitted` y cualquier otro estado → en curso; solo los
+ * terminales dan el cobro por hecho o por no hecho.
+ */
+function chargeStatus(status: string): 'succeeded' | 'failed' | 'processing' {
+  if (status === 'confirmed' || status === 'paid_out') return 'succeeded';
+  return ['failed', 'cancelled', 'customer_approval_denied', 'charged_back'].includes(status)
+    ? 'failed'
+    : 'processing';
+}
+
+function toLookup(payment: GoCardlessPayment): GatewayChargeLookup {
+  const status = chargeStatus(payment.status);
+  return {
+    gatewayPaymentId: payment.id,
+    status,
+    ...(status === 'failed' ? { failureReason: `gocardless:${payment.status}` } : {}),
+    metadata: payment.metadata,
+  };
 }
