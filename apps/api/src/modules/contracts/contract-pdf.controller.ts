@@ -36,6 +36,7 @@ export class ContractPdfController {
       tenantId: user.tenantId,
       userId: user.sub,
       contractId: id,
+      facilityScope: user.facilityScope ?? null,
       meta: extractMeta(req),
     });
   }

@@ -82,10 +82,11 @@ export class ContractPdfService implements OnModuleDestroy {
     tenantId: string;
     userId: string | null;
     contractId: string;
+    facilityScope?: string[] | null;
     meta: RequestMeta;
   }): Promise<{ pdfUrl: string }> {
-    // Comprueba que el contrato existe en el tenant (y el alcance por local en el controller).
-    await this.contracts.detail(args.tenantId, args.contractId);
+    // Comprueba que el contrato existe en el tenant y está en los locales del usuario.
+    await this.contracts.detail(args.tenantId, args.contractId, args.facilityScope);
     const input = await this.prisma.withTenant(async (tx) => {
       const [contract, tenant, signatures] = await Promise.all([
         tx.contract.findUniqueOrThrow({

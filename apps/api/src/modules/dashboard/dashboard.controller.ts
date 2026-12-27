@@ -11,6 +11,7 @@ import {
   Put,
   Query,
   Req,
+  UseGuards,
 } from '@nestjs/common';
 import {
   CreateTenantTodaySnoozeSchema,
@@ -23,6 +24,7 @@ import {
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
 
+import { CustomerScopeGuard } from '../../common/customer-scope';
 import {
   type AuthenticatedUser,
   CurrentUser,
@@ -283,6 +285,7 @@ export class DashboardController {
 
   /** El código de acceso de un inquilino para dárselo en el mostrador (queda registrado). */
   @Get('today/desk/customers/:customerId/access')
+  @UseGuards(CustomerScopeGuard)
   @RequirePermission('access:manage')
   @RequireFeature('access_control')
   async deskAccess(
@@ -290,7 +293,11 @@ export class DashboardController {
     @Param('customerId', ParseUUIDPipe) customerId: string,
     @Req() req: Request,
   ): Promise<TodayDeskAccessDto> {
-    const rows = await this.credentials.listForCustomer(user.tenantId, customerId);
+    const rows = await this.credentials.listForCustomer(
+      user.tenantId,
+      customerId,
+      user.facilityScope ?? null,
+    );
     await this.audit.write({
       tenantId: user.tenantId,
       userId: user.sub,

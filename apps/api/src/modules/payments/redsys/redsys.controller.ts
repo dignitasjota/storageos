@@ -31,6 +31,7 @@ import {
 } from '../../../common/decorators/require-permission.decorator';
 import { settingsChanges } from '../../../common/settings-audit';
 import { AuditService } from '../../auth/audit.service';
+import { InvoicesService } from '../../billing/invoices.service';
 
 import { RedsysChargeService } from './redsys-charge.service';
 import { RedsysSettingsService } from './redsys-settings.service';
@@ -49,6 +50,7 @@ export class RedsysController {
     private readonly redsys: RedsysService,
     private readonly audit: AuditService,
     private readonly charge: RedsysChargeService,
+    private readonly invoices: InvoicesService,
   ) {}
 
   @RequireAnyPermission('settings:read', 'billing:configure')
@@ -111,11 +113,13 @@ export class RedsysController {
   @RequirePermission('payments:charge')
   @Post('invoices/:id/redirect')
   @HttpCode(HttpStatus.OK)
-  redirect(
+  async redirect(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() body: RedsysRedirectBody,
   ): Promise<RedsysRedirectDto> {
+    // 403 si la factura es de un local fuera de su alcance.
+    await this.invoices.detail(user.tenantId, id, user.facilityScope ?? null);
     // Cobro lanzado por el equipo desde el panel: vuelve a la factura (no a la
     // web del negocio ni cuenta como pago de un cliente en su Google Analytics).
     return this.redsys.createRedirect(user.tenantId, id, {
