@@ -18,12 +18,14 @@ import { AppModule } from './app.module';
 import { createCorsDelegate, createTenantHostCheck } from './common/cors-origin';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { bankFileJsonParser } from './common/http/bank-file-body';
+import { cameraEventBodyParser } from './common/http/camera-event-body';
 import { importFileJsonParser } from './common/http/import-file-body';
 import { inboundEmailBodyParser } from './common/http/inbound-email-body';
 import { signatureJsonParser } from './common/http/signature-body';
 import { configureTrustProxy } from './common/http/trust-proxy';
 import { legacyRedirectHandler } from './common/middleware/legacy-redirect.middleware';
 import { logOriginPolicy, resolveOriginPolicy } from './common/security/origin-policy';
+import { CameraEventsService } from './modules/cameras/camera-events.service';
 import { PrismaAdminService } from './modules/database/prisma-admin.service';
 import { RedisThrottlerStorage } from './modules/security-events/redis-throttler-storage';
 
@@ -68,6 +70,12 @@ async function bootstrap() {
   app.use(bankFileJsonParser());
   // Ficheros de importación (CSV o Excel) y entradas de blog: hasta 8 MB.
   app.use(importFileJsonParser());
+  // Cámaras y alarma: capturas grandes, solo con el token de un equipo activo.
+  const cameraEvents = app.get(CameraEventsService);
+  app.use(
+    '/webhooks/cameras/events',
+    cameraEventBodyParser((token) => cameraEvents.isKnownToken(token)),
+  );
   app.use('/webhooks/stripe', raw({ type: 'application/json' }));
   app.use('/webhooks/stripe-connect', raw({ type: 'application/json' }));
   // GoCardless firma el raw body; la URL lleva el :tenantId.
