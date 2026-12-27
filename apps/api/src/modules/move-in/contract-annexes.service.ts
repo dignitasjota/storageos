@@ -128,7 +128,7 @@ export class ContractAnnexesService {
     const secret = randomBytes(32).toString('hex');
     const expiresAt = new Date(Date.now() + ANNEX_LINK_TTL_MS);
     const tokenHash = await argonHash(secret);
-    const annex = await this.admin.$transaction(async (tx) => {
+    const annex = await this.admin.forTenant(args.tenantId).$transaction(async (tx) => {
       // Numeración por contrato sin huecos ni repetidos.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${args.contractId}))`;
       const last = await tx.contractAnnex.aggregate({
@@ -199,7 +199,7 @@ export class ContractAnnexesService {
   ): Promise<ContractAnnexSentDto> {
     const contract = await this.loadContract(tenantId, contractId, scope);
     const annex = await this.findPending(tenantId, contractId, annexId);
-    const { token, expiresAt } = await this.newToken(annex.id);
+    const { token, expiresAt } = await this.newToken(annex.tenantId, annex.id);
     return this.send(annex, token, expiresAt, contract);
   }
 
@@ -213,7 +213,7 @@ export class ContractAnnexesService {
   }): Promise<ContractAnnexDto> {
     await this.loadContract(args.tenantId, args.contractId, args.scope);
     const annex = await this.findPending(args.tenantId, args.contractId, args.annexId);
-    const updated = await this.admin.contractAnnex.updateMany({
+    const updated = await this.admin.forTenant(args.tenantId).contractAnnex.updateMany({
       where: { id: annex.id, status: 'pending' },
       data: {
         status: 'cancelled',
@@ -242,7 +242,9 @@ export class ContractAnnexesService {
       ipAddress: args.meta.ipAddress ?? null,
       userAgent: args.meta.userAgent ?? null,
     });
-    const row = await this.admin.contractAnnex.findUniqueOrThrow({ where: { id: annex.id } });
+    const row = await this.admin
+      .forTenant(args.tenantId)
+      .contractAnnex.findUniqueOrThrow({ where: { id: annex.id } });
     return this.toDto(row);
   }
 
@@ -265,7 +267,7 @@ export class ContractAnnexesService {
 
   async view(token: string): Promise<AnnexSignViewDto> {
     const { annex } = await this.resolveToken(token);
-    const contract = await this.admin.contract.findUniqueOrThrow({
+    const contract = await this.admin.forTenant(annex.tenantId).contract.findUniqueOrThrow({
       where: { id: annex.contractId },
       select: {
         contractNumber: true,
@@ -319,7 +321,7 @@ export class ContractAnnexesService {
       });
     }
     const signedAt = new Date();
-    const updated = await this.admin.contractAnnex.updateMany({
+    const updated = await this.admin.forTenant(annex.tenantId).contractAnnex.updateMany({
       where: { id: annex.id, status: 'pending' },
       data: {
         status: 'signed',
@@ -339,7 +341,7 @@ export class ContractAnnexesService {
         message: 'Este anexo ya está firmado.',
       });
     }
-    const contract = await this.admin.contract.findUniqueOrThrow({
+    const contract = await this.admin.forTenant(annex.tenantId).contract.findUniqueOrThrow({
       where: { id: annex.contractId },
       select: { contractNumber: true, customerId: true },
     });
@@ -419,7 +421,7 @@ export class ContractAnnexesService {
             : String(err);
       this.logger.warn(`[annex] renovación ${annex.id} no aplicada: ${error}`);
     }
-    await this.admin.contractAnnex.update({
+    await this.admin.forTenant(annex.tenantId).contractAnnex.update({
       where: { id: annex.id },
       data: error ? { actionError: error.slice(0, 500) } : { actionAppliedAt: new Date() },
     });
@@ -468,7 +470,7 @@ export class ContractAnnexesService {
   ): Promise<PortalSignLinkDto> {
     const annex = await this.customerAnnex(tenantId, customerId, annexId);
     if (annex.status !== 'pending') throw this.notPending();
-    const { token } = await this.newToken(annex.id);
+    const { token } = await this.newToken(annex.tenantId, annex.id);
     return { token };
   }
 
@@ -548,10 +550,13 @@ export class ContractAnnexesService {
     return annex;
   }
 
-  private async newToken(annexId: string): Promise<{ token: string; expiresAt: Date }> {
+  private async newToken(
+    tenantId: string,
+    annexId: string,
+  ): Promise<{ token: string; expiresAt: Date }> {
     const secret = randomBytes(32).toString('hex');
     const expiresAt = new Date(Date.now() + ANNEX_LINK_TTL_MS);
-    await this.admin.contractAnnex.update({
+    await this.admin.forTenant(tenantId).contractAnnex.update({
       where: { id: annexId },
       data: { signingTokenHash: await argonHash(secret), signingTokenExpiresAt: expiresAt },
     });
@@ -631,7 +636,7 @@ export class ContractAnnexesService {
           contractId: annex.contractId,
         });
         emailed = true;
-        await this.admin.contractAnnex.update({
+        await this.admin.forTenant(annex.tenantId).contractAnnex.update({
           where: { id: annex.id },
           data: { sentTo: email },
         });
@@ -639,7 +644,9 @@ export class ContractAnnexesService {
         this.logger.warn(`[annex] no se pudo enviar el enlace: ${(err as Error).message}`);
       }
     }
-    const row = await this.admin.contractAnnex.findUniqueOrThrow({ where: { id: annex.id } });
+    const row = await this.admin
+      .forTenant(annex.tenantId)
+      .contractAnnex.findUniqueOrThrow({ where: { id: annex.id } });
     return { annex: this.toDto(row), signingUrl, emailed };
   }
 
@@ -661,7 +668,9 @@ export class ContractAnnexesService {
         body,
         contentType: 'application/pdf',
       });
-      await this.admin.contractAnnex.update({ where: { id: annex.id }, data: { pdfKey: key } });
+      await this.admin
+        .forTenant(annex.tenantId)
+        .contractAnnex.update({ where: { id: annex.id }, data: { pdfKey: key } });
     }
     return this.files.getPresignedGetUrl('uploads', key, 300);
   }

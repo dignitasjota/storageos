@@ -613,7 +613,7 @@ export class PortalService {
 
     // No emitir sesión si el inquilino o el tenant se borraron/suspendieron
     // entre la creación del enlace y su uso (el enlace del staff vive 7 días).
-    const customer = await this.admin.customer.findFirst({
+    const customer = await this.admin.forTenant(entry.tenantId).customer.findFirst({
       where: { id: entry.customerId, deletedAt: null },
     });
     const tenant = await this.admin.tenant.findFirst({
@@ -745,7 +745,7 @@ export class PortalService {
     await this.requireCustomer(tenantId, customerId);
     // Cambiar una contraseña ya puesta exige la actual: si no, quien abriera un
     // enlace de acceso reenviado (válido 7 días) podría dejarse una permanente.
-    const current = await this.admin.customer.findUniqueOrThrow({
+    const current = await this.admin.forTenant(tenantId).customer.findUniqueOrThrow({
       where: { id: customerId },
       select: { portalPasswordHash: true },
     });
@@ -761,7 +761,7 @@ export class PortalService {
       }
     }
     const portalPasswordHash = await argonHash(password);
-    const updated = await this.admin.customer.update({
+    const updated = await this.admin.forTenant(tenantId).customer.update({
       where: { id: customerId },
       data: {
         portalPasswordHash,
@@ -783,7 +783,9 @@ export class PortalService {
     installedApp = false,
   ): Promise<PortalSessionDto> {
     await this.requireCustomer(tenantId, customerId);
-    const customer = await this.admin.customer.findUniqueOrThrow({ where: { id: customerId } });
+    const customer = await this.admin
+      .forTenant(tenantId)
+      .customer.findUniqueOrThrow({ where: { id: customerId } });
     const tenant = await this.admin.tenant.findUniqueOrThrow({ where: { id: tenantId } });
     return this.buildSession(customer, tenant, installedApp);
   }
@@ -860,7 +862,7 @@ export class PortalService {
     if (!ok) {
       throw new UnauthorizedException({ code: 'portal_token_invalid', message: 'Enlace invalido' });
     }
-    const customer = await this.admin.customer.findFirst({
+    const customer = await this.admin.forTenant(entry.tenantId).customer.findFirst({
       where: { id: entry.customerId, deletedAt: null },
     });
     const tenant = await this.admin.tenant.findFirst({
@@ -878,7 +880,7 @@ export class PortalService {
       error: invalidPortalLink(),
     });
     const portalPasswordHash = await argonHash(password);
-    const updated = await this.admin.customer.update({
+    const updated = await this.admin.forTenant(customer.tenantId).customer.update({
       where: { id: customer.id },
       // Restablecer la contraseña cierra todas las sesiones previas del portal
       // (la nueva sesión nace ya con la versión incrementada).
@@ -1009,7 +1011,7 @@ export class PortalService {
     if (!customer) {
       throw new NotFoundException({ code: 'customer_not_found', message: 'Cliente no encontrado' });
     }
-    await this.admin.customer.update({
+    await this.admin.forTenant(tenantId).customer.update({
       where: { id: customerId },
       data: {
         portalAccessEnabled: false,
@@ -1066,7 +1068,7 @@ export class PortalService {
   async requestEmailChange(tenantId: string, customerId: string, email: string): Promise<void> {
     await this.requireCustomer(tenantId, customerId);
     const [customer, tenant, taken] = await Promise.all([
-      this.admin.customer.findUniqueOrThrow({
+      this.admin.forTenant(tenantId).customer.findUniqueOrThrow({
         where: { id: customerId },
         select: { email: true, firstName: true, locale: true },
       }),
@@ -1704,7 +1706,7 @@ export class PortalService {
         where: { id: tenantId },
         select: { contactPhone: true, contactEmail: true },
       }),
-      this.admin.facility.findMany({
+      this.admin.forTenant(tenantId).facility.findMany({
         where: { id: { in: facilityIds }, deletedAt: null },
         orderBy: { name: 'asc' },
       }),
@@ -1846,7 +1848,7 @@ export class PortalService {
     const [profile, contracts, invoices, documents, contacts, messages, incidents] =
       await Promise.all([
         this.getMyProfile(tenantId, customerId),
-        this.admin.contract.findMany({
+        this.admin.forTenant(tenantId).contract.findMany({
           where: { ...where, deletedAt: null },
           select: {
             contractNumber: true,
@@ -1861,7 +1863,7 @@ export class PortalService {
           },
           orderBy: { startDate: 'asc' },
         }),
-        this.admin.invoice.findMany({
+        this.admin.forTenant(tenantId).invoice.findMany({
           where: { ...where, deletedAt: null, status: { not: 'draft' } },
           select: {
             invoiceNumber: true,
@@ -1874,17 +1876,17 @@ export class PortalService {
           },
           orderBy: { issueDate: 'asc' },
         }),
-        this.admin.customerDocument.findMany({
+        this.admin.forTenant(tenantId).customerDocument.findMany({
           where,
           select: { type: true, fileName: true, createdAt: true },
         }),
-        this.admin.customerContact.findMany({ where }),
-        this.admin.customerMessage.findMany({
+        this.admin.forTenant(tenantId).customerContact.findMany({ where }),
+        this.admin.forTenant(tenantId).customerMessage.findMany({
           where: { ...where, isInternal: false },
           select: { senderType: true, body: true, createdAt: true },
           orderBy: { createdAt: 'asc' },
         }),
-        this.admin.incident.findMany({
+        this.admin.forTenant(tenantId).incident.findMany({
           where: { ...where, OR: [{ visibleToCustomer: true }, { reportedByUserId: null }] },
           select: { title: true, description: true, status: true, createdAt: true },
           orderBy: { createdAt: 'asc' },
@@ -2151,7 +2153,7 @@ export class PortalService {
   /** Preferencias de comunicación (ofertas y WhatsApp). */
   async getPreferences(tenantId: string, customerId: string): Promise<PortalPreferencesDto> {
     await this.requireCustomer(tenantId, customerId);
-    const c = await this.admin.customer.findUniqueOrThrow({
+    const c = await this.admin.forTenant(tenantId).customer.findUniqueOrThrow({
       where: { id: customerId },
       select: { marketingOptOutAt: true, whatsappOptOutAt: true, notifyAccessUse: true },
     });
@@ -2168,12 +2170,12 @@ export class PortalService {
     input: PortalPreferencesInput,
   ): Promise<PortalPreferencesDto> {
     await this.requireCustomer(tenantId, customerId);
-    const current = await this.admin.customer.findUniqueOrThrow({
+    const current = await this.admin.forTenant(tenantId).customer.findUniqueOrThrow({
       where: { id: customerId },
       select: { marketingOptOutAt: true, whatsappOptOutAt: true },
     });
     const now = new Date();
-    const updated = await this.admin.customer.update({
+    const updated = await this.admin.forTenant(tenantId).customer.update({
       where: { id: customerId },
       data: {
         ...(input.accessUseAlerts !== undefined ? { notifyAccessUse: input.accessUseAlerts } : {}),
@@ -2223,7 +2225,9 @@ export class PortalService {
     input: PortalUpdateProfileInput,
   ): Promise<PortalProfileDto> {
     await this.requireCustomer(tenantId, customerId);
-    const before = await this.admin.customer.findUniqueOrThrow({ where: { id: customerId } });
+    const before = await this.admin
+      .forTenant(tenantId)
+      .customer.findUniqueOrThrow({ where: { id: customerId } });
     assertRequiredNotCleared(before, input);
     // Un NIF mal puesto haría fallar sus facturas (Veri*Factu exige uno válido).
     // También si solo cambia el tipo: un pasaporte que pasa a «DNI» debe valer como DNI.
@@ -2261,7 +2265,9 @@ export class PortalService {
       ...(input.country ? { country: input.country.toUpperCase() } : {}),
       ...(input.locale ? { locale: input.locale } : {}),
     };
-    let updated = await this.admin.customer.update({ where: { id: customerId }, data });
+    let updated = await this.admin
+      .forTenant(tenantId)
+      .customer.update({ where: { id: customerId }, data });
     updated = await this.recordProfileChange(tenantId, before, updated);
     return this.toProfileDto(updated);
   }
@@ -2282,7 +2288,7 @@ export class PortalService {
     const documentChanged = changed.some(([field]) => field.startsWith('document'));
     const unverify = documentChanged && before.kycVerified;
     const result = unverify
-      ? await this.admin.customer.update({
+      ? await this.admin.forTenant(tenantId).customer.update({
           where: { id: after.id },
           data: { kycVerified: false, kycVerifiedAt: null },
         })
@@ -2513,7 +2519,7 @@ export class PortalService {
         message: 'Método de pago no encontrado',
       });
     }
-    await this.admin.$transaction(async (tx) => {
+    await this.admin.forTenant(tenantId).$transaction(async (tx) => {
       await tx.paymentMethod.update({
         where: { id: pm.id },
         data: { deletedAt: new Date(), isDefault: false },
@@ -2555,12 +2561,13 @@ export class PortalService {
         message: 'Método de pago no encontrado',
       });
     }
-    await this.admin.$transaction([
-      this.admin.paymentMethod.updateMany({
+    const db = this.admin.forTenant(tenantId);
+    await db.$transaction([
+      db.paymentMethod.updateMany({
         where: { tenantId, customerId, isDefault: true },
         data: { isDefault: false },
       }),
-      this.admin.paymentMethod.update({ where: { id: pm.id }, data: { isDefault: true } }),
+      db.paymentMethod.update({ where: { id: pm.id }, data: { isDefault: true } }),
     ]);
     return this.listMyPaymentMethods(tenantId, customerId);
   }

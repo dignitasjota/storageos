@@ -703,8 +703,12 @@ export class BookingService {
       // Sin contrato (p. ej. el cupón se agotó entretanto): el trastero vuelve
       // a estar disponible, salvo el guardado para la lista de espera.
       if (!hold) {
-        await this.admin.unit
-          .updateMany({ where: { id: unitId, status: 'reserved' }, data: { status: 'available' } })
+        await this.admin
+          .forTenant(tenantId)
+          .unit.updateMany({
+            where: { id: unitId, status: 'reserved' },
+            data: { status: 'available' },
+          })
           .catch(() => undefined);
       }
       // El cliente recién creado para esta reserva no se queda suelto.
@@ -712,7 +716,10 @@ export class BookingService {
         await this.admin.referral
           .deleteMany({ where: { tenantId, referredCustomerId: customerId } })
           .catch(() => undefined);
-        await this.admin.customer.delete({ where: { id: customerId } }).catch(() => undefined);
+        await this.admin
+          .forTenant(tenantId)
+          .customer.delete({ where: { id: customerId } })
+          .catch(() => undefined);
       }
       throw err;
     }
@@ -720,8 +727,9 @@ export class BookingService {
     // Google Analytics del visitante (solo si aceptó la analítica): el primer
     // pago se manda desde el servidor a su GA4 (Measurement Protocol).
     if (input.ga4) {
-      await this.admin.contract
-        .update({
+      await this.admin
+        .forTenant(tenantId)
+        .contract.update({
           where: { id: contract.id },
           data: { ga4ClientId: input.ga4.clientId, ga4SessionId: input.ga4.sessionId ?? null },
         })
@@ -850,7 +858,7 @@ export class BookingService {
     // cancela el contrato (→ libera la unidad reservada). Sin este deadline, un
     // booking abandonado dejaría la unidad `reserved` para siempre.
     const holdDeadline = new Date(Date.now() + BOOKING_HOLD_HOURS * 60 * 60 * 1000);
-    await this.admin.contract.update({
+    await this.admin.forTenant(tenantId).contract.update({
       where: { id: contract.id },
       data: { firstPaymentDeadline: holdDeadline },
     });

@@ -406,7 +406,7 @@ export class WebChatService {
       return { active: false, mode: 'ai', staffMessages: 0 };
     }
     const after = input.after ? new Date(input.after) : since;
-    const staffMessages = await this.admin.webChatMessage.count({
+    const staffMessages = await this.admin.forTenant(tenant.id).webChatMessage.count({
       where: {
         conversationId: conversation.id,
         role: 'staff',
@@ -455,11 +455,11 @@ export class WebChatService {
         leadCaptured: false,
       };
     }
-    const asked = await this.askedToday(conversation.id, tenant.timezone);
+    const asked = await this.askedToday(tenant.id, conversation.id, tenant.timezone);
     // Solo lo de las últimas 24 horas: en un ordenador compartido, quien abra el
     // chat después no ve la conversación del anterior. El DNI que escribió va
     // tapado y el enlace de firma no se guarda.
-    const rows = await this.admin.webChatMessage.findMany({
+    const rows = await this.admin.forTenant(tenant.id).webChatMessage.findMany({
       where: {
         conversationId: conversation.id,
         createdAt: { gte: new Date(Date.now() - HISTORY_VISIBLE_MS) },
@@ -502,9 +502,9 @@ export class WebChatService {
   }
 
   /** Preguntas del visitante hoy (en la zona del negocio). */
-  private askedToday(conversationId: string, timezone: string): Promise<number> {
+  private askedToday(tenantId: string, conversationId: string, timezone: string): Promise<number> {
     const dayStart = zonedDayStart(todayIn(timezone), timezone);
-    return this.admin.webChatMessage.count({
+    return this.admin.forTenant(tenantId).webChatMessage.count({
       where: { conversationId, role: 'visitor', createdAt: { gte: dayStart } },
     });
   }
@@ -639,18 +639,20 @@ export class WebChatService {
     // el negocio apagó el paso a una persona, vuelve el asistente.
     let aiBack = false;
     if (conversation.mode === 'human' && this.teamAway(tenant, conversation)) {
-      await this.admin.webChatConversation.update({
+      await this.admin.forTenant(tenant.id).webChatConversation.update({
         where: { id: conversation.id },
         data: { mode: 'ai' },
       });
       aiBack = true;
     } else if (conversation.mode === 'human') {
       // También aquí hay tope diario: cada mensaje se guarda y avisa al equipo.
-      if (this.overVisitorLimit(await this.askedToday(conversation.id, tenant.timezone), 2)) {
+      if (
+        this.overVisitorLimit(await this.askedToday(tenant.id, conversation.id, tenant.timezone), 2)
+      ) {
         return result(t.visitorLimit, { limited: 'visitor', mode: 'human' });
       }
       await this.saveMessage(tenant.id, conversation.id, 'visitor', input.message);
-      const updated = await this.admin.webChatConversation.update({
+      const updated = await this.admin.forTenant(tenant.id).webChatConversation.update({
         where: { id: conversation.id },
         data: { staffUnread: { increment: 1 } },
         select: { staffUnread: true },
@@ -662,7 +664,7 @@ export class WebChatService {
     }
 
     // Tope por visitante y día (en la zona del negocio).
-    const asked = await this.askedToday(conversation.id, tenant.timezone);
+    const asked = await this.askedToday(tenant.id, conversation.id, tenant.timezone);
     if (this.overVisitorLimit(asked)) {
       return result(t.visitorLimit, { limited: 'visitor' });
     }
@@ -679,7 +681,7 @@ export class WebChatService {
     }
 
     // Sin los mensajes fijos de error: no son respuestas del modelo.
-    const history = await this.admin.webChatMessage.findMany({
+    const history = await this.admin.forTenant(tenant.id).webChatMessage.findMany({
       where: { conversationId: conversation.id, fallback: false },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: HISTORY_MESSAGES,
@@ -698,7 +700,7 @@ export class WebChatService {
       orderBy: { position: 'asc' },
       take: 30,
     });
-    const bookingAlive = await this.bookingAlive(conversation.contractId);
+    const bookingAlive = await this.bookingAlive(tenant.id, conversation.contractId);
     const system = this.buildSystemPrompt({
       tenantName: tenant.name,
       timezone: tenant.timezone,
@@ -816,8 +818,9 @@ export class WebChatService {
         else if (!text) text = t.contactThanks;
       }
       if (parsed.unanswered) {
-        await this.admin.webChatMessage
-          .update({ where: { id: visitorMessageId }, data: { unanswered: true } })
+        await this.admin
+          .forTenant(tenant.id)
+          .webChatMessage.update({ where: { id: visitorMessageId }, data: { unanswered: true } })
           .catch(() => undefined);
       }
     }
@@ -924,7 +927,7 @@ export class WebChatService {
         utmCampaign: true,
       },
     });
-    if (await this.bookingAlive(conversation.contractId)) return result(t.alreadyBooked);
+    if (await this.bookingAlive(tenant.id, conversation.contractId)) return result(t.alreadyBooked);
     const code = [...bookingCodes(landing).entries()].find(
       ([, v]) =>
         v.facilityId === input.facilityId &&
@@ -980,7 +983,7 @@ export class WebChatService {
       select: { id: true },
     });
     if (!current) return { ok: true };
-    await this.admin.webChatConversation.update({
+    await this.admin.forTenant(tenant.id).webChatConversation.update({
       where: { id: current.id },
       data: { visitorId: `${visitorId.slice(0, 48)}~${Date.now().toString(36)}` },
     });
@@ -1163,7 +1166,7 @@ export class WebChatService {
       });
     }
     if (conversation.leadId) return { saved: true };
-    const last = await this.admin.webChatMessage.findFirst({
+    const last = await this.admin.forTenant(tenant.id).webChatMessage.findFirst({
       where: { conversationId: conversation.id, role: 'visitor' },
       orderBy: { createdAt: 'desc' },
       select: { content: true },
@@ -1200,9 +1203,9 @@ export class WebChatService {
     return { saved: updated.count > 0 };
   }
 
-  private async bookingAlive(contractId: string | null): Promise<boolean> {
+  private async bookingAlive(tenantId: string, contractId: string | null): Promise<boolean> {
     if (!contractId) return false;
-    const c = await this.admin.contract.findUnique({
+    const c = await this.admin.forTenant(tenantId).contract.findUnique({
       where: { id: contractId },
       select: { status: true, deletedAt: true },
     });
@@ -1227,7 +1230,7 @@ export class WebChatService {
    * visitante (la respuesta no depende de una segunda llamada al modelo).
    */
   private async startHandoff(tenantId: string, conversationId: string): Promise<void> {
-    await this.admin.webChatConversation.update({
+    await this.admin.forTenant(tenantId).webChatConversation.update({
       where: { id: conversationId },
       data: { mode: 'human', handoffRequestedAt: new Date(), staffUnread: { increment: 1 } },
     });
@@ -1265,7 +1268,7 @@ export class WebChatService {
   }
 
   private async summarizeHandoff(tenantId: string, conversationId: string): Promise<void> {
-    const rows = await this.admin.webChatMessage.findMany({
+    const rows = await this.admin.forTenant(tenantId).webChatMessage.findMany({
       where: { conversationId },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       take: 30,
@@ -1276,8 +1279,12 @@ export class WebChatService {
       .join('\n');
     const summary = transcript ? await this.ai.webChatSummary(tenantId, transcript) : null;
     if (summary) {
-      await this.admin.webChatConversation
-        .update({ where: { id: conversationId }, data: { handoffSummary: summary } })
+      await this.admin
+        .forTenant(tenantId)
+        .webChatConversation.update({
+          where: { id: conversationId },
+          data: { handoffSummary: summary },
+        })
         .catch(() => undefined);
     }
     await this.notifyStaff(tenantId, conversationId, 'handoff', summary);
@@ -1392,7 +1399,7 @@ export class WebChatService {
       this.logger.warn(`[web-chat] reserva fallida (${kind})`);
       return fail(kind === 'coupon' ? t.reasons.error : t.reasons[kind]);
     }
-    const contract = await this.admin.contract.findUnique({
+    const contract = await this.admin.forTenant(args.tenant.id).contract.findUnique({
       where: { id: booked.contractId },
       select: { customerId: true },
     });
@@ -1402,7 +1409,7 @@ export class WebChatService {
           select: { id: true },
         })
       : null;
-    await this.admin.webChatConversation.update({
+    await this.admin.forTenant(args.tenant.id).webChatConversation.update({
       where: { id: args.conversationId },
       data: {
         contractId: booked.contractId,
@@ -1478,7 +1485,7 @@ export class WebChatService {
     if (!facility || !/^\d{4}-\d{2}-\d{2}$/.test(day) || day < todayIn(args.tenant.timezone)) {
       return { ok: false, message: t.visitFail };
     }
-    const conv = await this.admin.webChatConversation.findUnique({
+    const conv = await this.admin.forTenant(args.tenant.id).webChatConversation.findUnique({
       where: { id: args.conversationId },
       select: { leadId: true },
     });
@@ -1497,7 +1504,7 @@ export class WebChatService {
       );
       if (!saved) return { ok: false, message: t.contactInvalid };
     }
-    const lead = await this.admin.webChatConversation.findUnique({
+    const lead = await this.admin.forTenant(args.tenant.id).webChatConversation.findUnique({
       where: { id: args.conversationId },
       select: { leadId: true },
     });
@@ -1577,7 +1584,7 @@ export class WebChatService {
           .catch(() => null),
       );
     if (!quote) return { ok: false, message: t.quoteFail };
-    const conv = await this.admin.webChatConversation.findUnique({
+    const conv = await this.admin.forTenant(args.tenant.id).webChatConversation.findUnique({
       where: { id: args.conversationId },
       select: { leadId: true },
     });
@@ -1594,7 +1601,7 @@ export class WebChatService {
         args.meta,
       );
     }
-    const lead = await this.admin.webChatConversation.findUnique({
+    const lead = await this.admin.forTenant(args.tenant.id).webChatConversation.findUnique({
       where: { id: args.conversationId },
       select: { leadId: true },
     });
@@ -1678,8 +1685,9 @@ export class WebChatService {
     content: string,
     opts: { fallback?: boolean; senderUserId?: string } = {},
   ): Promise<string> {
-    const [message] = await this.admin.$transaction([
-      this.admin.webChatMessage.create({
+    const db = this.admin.forTenant(tenantId);
+    const [message] = await db.$transaction([
+      db.webChatMessage.create({
         data: {
           tenantId,
           conversationId,
@@ -1690,7 +1698,7 @@ export class WebChatService {
         },
         select: { id: true },
       }),
-      this.admin.webChatConversation.update({
+      db.webChatConversation.update({
         where: { id: conversationId },
         data: { messageCount: { increment: 1 }, lastMessageAt: new Date() },
       }),
@@ -1721,7 +1729,7 @@ export class WebChatService {
     const phone = phoneRaw && phoneRaw.replace(/\D/g, '').length >= 9 ? phoneRaw : null;
     if (!validEmail && !phone) return false;
     try {
-      const origin = await this.admin.webChatConversation.findUnique({
+      const origin = await this.admin.forTenant(tenantId).webChatConversation.findUnique({
         where: { id: conversationId },
         select: { utmSource: true, utmMedium: true, utmCampaign: true },
       });
@@ -1734,7 +1742,7 @@ export class WebChatService {
         meta,
         utm: origin ?? null,
       });
-      await this.admin.webChatConversation.update({
+      await this.admin.forTenant(tenantId).webChatConversation.update({
         where: { id: conversationId },
         data: { leadId: lead.id },
       });
@@ -2280,7 +2288,7 @@ export class WebChatService {
       throw new NotFoundException({ code: 'conversation_not_found', message: 'No encontrada' });
     }
     await this.saveMessage(tenantId, conversationId, 'staff', body, { senderUserId: userId });
-    await this.admin.webChatConversation.update({
+    await this.admin.forTenant(tenantId).webChatConversation.update({
       where: { id: conversationId },
       data: { mode: 'human', staffUnread: 0, staffRepliedAt: new Date() },
     });
@@ -2338,7 +2346,7 @@ export class WebChatService {
         })
         .catch(() => undefined);
     }
-    const row = await this.admin.webChatConversation.findUnique({
+    const row = await this.admin.forTenant(tenantId).webChatConversation.findUnique({
       where: { id: conversationId },
       select: { mode: true },
     });
@@ -2359,7 +2367,7 @@ export class WebChatService {
       throw new NotFoundException({ code: 'conversation_not_found', message: 'No encontrada' });
     }
     const [rows, faqs, landing] = await Promise.all([
-      this.admin.webChatMessage.findMany({
+      this.admin.forTenant(tenantId).webChatMessage.findMany({
         where: { conversationId },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: 20,

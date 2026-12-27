@@ -115,8 +115,11 @@ export class PortalInvoiceExportService {
       if (!pdfUrl) {
         await this.pdf.ensure(tenantId, r.id).catch(() => undefined);
         pdfUrl =
-          (await this.admin.invoice.findUnique({ where: { id: r.id }, select: { pdfUrl: true } }))
-            ?.pdfUrl ?? null;
+          (
+            await this.admin
+              .forTenant(tenantId)
+              .invoice.findUnique({ where: { id: r.id }, select: { pdfUrl: true } })
+          )?.pdfUrl ?? null;
       }
       if (!pdfUrl) continue;
       const key = this.files.keyFromPublicUrl('invoices', pdfUrl);

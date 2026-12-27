@@ -52,13 +52,13 @@ export class WhatsappBookingRemindersService {
           offlinePaymentMethod: null,
         },
       },
-      select: { id: true },
+      select: { id: true, tenantId: true },
       take: 200,
     });
     let sent = 0;
     for (const r of rows) {
       try {
-        if (await this.remind(r.id, now)) sent += 1;
+        if (await this.remind(r.tenantId, r.id, now)) sent += 1;
       } catch (err) {
         this.logger.warn(
           `whatsapp-reminder ${r.id}: ${err instanceof Error ? err.message : String(err)}`,
@@ -68,14 +68,14 @@ export class WhatsappBookingRemindersService {
     return sent;
   }
 
-  private async remind(conversationId: string, now: Date): Promise<boolean> {
+  private async remind(tenantId: string, conversationId: string, now: Date): Promise<boolean> {
     // La conversación se marca antes de nada: con varias réplicas, una sola la trata.
-    const claimed = await this.admin.whatsappConversation.updateMany({
+    const claimed = await this.admin.forTenant(tenantId).whatsappConversation.updateMany({
       where: { id: conversationId, bookingReminderSentAt: null },
       data: { bookingReminderSentAt: now },
     });
     if (claimed.count === 0) return false;
-    const conv = await this.admin.whatsappConversation.findUniqueOrThrow({
+    const conv = await this.admin.forTenant(tenantId).whatsappConversation.findUniqueOrThrow({
       where: { id: conversationId },
       include: {
         contract: {
@@ -121,7 +121,7 @@ export class WhatsappBookingRemindersService {
     if (!windowOpen && !template) return false;
 
     // Se reclama el recordatorio del contrato (el mismo que usa el correo).
-    const claimContract = await this.admin.contract.updateMany({
+    const claimContract = await this.admin.forTenant(tenantId).contract.updateMany({
       where: { id: contract.id, bookingReminderSentAt: null },
       data: { bookingReminderSentAt: now },
     });
@@ -132,7 +132,7 @@ export class WhatsappBookingRemindersService {
     let url: string;
     if (!signed) {
       // El enlace que dio el asistente sigue valiendo: no se genera otro.
-      const { token } = await this.signatures.currentOrNewSigningToken(contract.id);
+      const { token } = await this.signatures.currentOrNewSigningToken(tenantId, contract.id);
       const base =
         tenant.customDomain && tenant.customDomainVerifiedAt
           ? `https://${tenant.customDomain}`
@@ -205,13 +205,13 @@ export class WhatsappBookingRemindersService {
     });
     if (error) {
       // No salió por WhatsApp: se libera para que lo mande el correo.
-      await this.admin.contract.update({
+      await this.admin.forTenant(tenantId).contract.update({
         where: { id: contract.id },
         data: { bookingReminderSentAt: null },
       });
       return false;
     }
-    await this.admin.whatsappConversation.update({
+    await this.admin.forTenant(tenantId).whatsappConversation.update({
       where: { id: conv.id },
       data: { lastMessageAt: now, lastMessagePreview: body.slice(0, 120) },
     });
@@ -244,13 +244,13 @@ export class WhatsappBookingRemindersService {
           },
         },
       },
-      select: { id: true },
+      select: { id: true, tenantId: true },
       take: 200,
     });
     let sent = 0;
     for (const r of rows) {
       try {
-        if (await this.followup(r.id, now)) sent += 1;
+        if (await this.followup(r.tenantId, r.id, now)) sent += 1;
       } catch (err) {
         this.logger.warn(
           `whatsapp-followup ${r.id}: ${err instanceof Error ? err.message : String(err)}`,
@@ -260,13 +260,13 @@ export class WhatsappBookingRemindersService {
     return sent;
   }
 
-  private async followup(conversationId: string, now: Date): Promise<boolean> {
-    const claimed = await this.admin.whatsappConversation.updateMany({
+  private async followup(tenantId: string, conversationId: string, now: Date): Promise<boolean> {
+    const claimed = await this.admin.forTenant(tenantId).whatsappConversation.updateMany({
       where: { id: conversationId, followupSentAt: null },
       data: { followupSentAt: now },
     });
     if (claimed.count === 0) return false;
-    const conv = await this.admin.whatsappConversation.findUniqueOrThrow({
+    const conv = await this.admin.forTenant(tenantId).whatsappConversation.findUniqueOrThrow({
       where: { id: conversationId },
       include: { tenant: { select: { whatsappSettings: true } } },
     });
@@ -308,7 +308,7 @@ export class WhatsappBookingRemindersService {
       },
     });
     if (error) return false;
-    await this.admin.whatsappConversation.update({
+    await this.admin.forTenant(tenantId).whatsappConversation.update({
       where: { id: conv.id },
       data: { lastMessageAt: now, lastMessagePreview: body.slice(0, 120) },
     });

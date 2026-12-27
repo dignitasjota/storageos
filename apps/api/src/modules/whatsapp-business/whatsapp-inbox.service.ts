@@ -142,7 +142,7 @@ export class WhatsappInboxService {
     if (!conversation.customerId) {
       const customerId = await this.findCustomerByPhone(tenantId, waId);
       if (customerId) {
-        conversation = await this.admin.whatsappConversation.update({
+        conversation = await this.admin.forTenant(tenantId).whatsappConversation.update({
           where: { id: conversation.id },
           data: { customerId },
         });
@@ -176,7 +176,7 @@ export class WhatsappInboxService {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') return true;
       throw err;
     }
-    await this.admin.whatsappConversation.update({
+    await this.admin.forTenant(tenantId).whatsappConversation.update({
       where: { id: conversation.id },
       data: {
         lastInboundAt: msg.receivedAt,
@@ -235,11 +235,11 @@ export class WhatsappInboxService {
         waMessageId: args.waMessageId,
         ...(args.tenantId ? { tenantId: args.tenantId } : {}),
       },
-      select: { id: true, status: true },
+      select: { id: true, status: true, tenantId: true },
     });
     if (!row) return;
     if (args.status === 'failed') {
-      await this.admin.whatsappMessage.update({
+      await this.admin.forTenant(row.tenantId).whatsappMessage.update({
         where: { id: row.id },
         data: { status: 'failed', error: args.error ?? 'WhatsApp no pudo entregar el mensaje' },
       });
@@ -247,7 +247,7 @@ export class WhatsappInboxService {
     }
     const next = STATUS_RANK[args.status];
     if (!next || (STATUS_RANK[row.status] ?? 0) >= next) return;
-    await this.admin.whatsappMessage.update({
+    await this.admin.forTenant(row.tenantId).whatsappMessage.update({
       where: { id: row.id },
       data: { status: args.status },
     });
@@ -726,7 +726,7 @@ export class WhatsappInboxService {
         isInlineMedia(contentType) ? null : args.filename,
       )}`;
       await this.files.putObject({ bucket: 'uploads', key, body: bytes, contentType });
-      await this.admin.whatsappMessage.update({
+      await this.admin.forTenant(args.tenantId).whatsappMessage.update({
         where: { id: args.messageId },
         data: { mediaKey: key, mediaSize: bytes.length, mediaMime: contentType },
       });

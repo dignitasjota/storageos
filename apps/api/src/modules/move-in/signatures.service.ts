@@ -131,10 +131,11 @@ export class SignaturesService {
    * generar otro lo anularía) y uno nuevo si no.
    */
   async currentOrNewSigningToken(
+    tenantId: string,
     contractId: string,
     minValidMs = 6 * 3_600_000,
   ): Promise<{ token: string; expiresAt: Date }> {
-    const c = await this.admin.contract.findUnique({
+    const c = await this.admin.forTenant(tenantId).contract.findUnique({
       where: { id: contractId },
       select: { signingTokenHash: true, signingTokenExpiresAt: true, signingTokenEncrypted: true },
     });
@@ -388,7 +389,7 @@ export class SignaturesService {
       });
     }
     // Condicionado a borrador: una firma a la vez no se queda con otro texto.
-    await this.admin.contract.updateMany({
+    await this.admin.forTenant(contract.tenantId).contract.updateMany({
       where: { id: contract.id, status: 'draft' },
       data: { depositPaymentMethod: method },
     });
@@ -829,8 +830,9 @@ export class SignaturesService {
     // Google Analytics de quien firma (solo con «Aceptar todas»): el primer
     // pago se manda desde el servidor. No pisa el de la reserva.
     if (input.ga4) {
-      await this.admin.contract
-        .updateMany({
+      await this.admin
+        .forTenant(contract.tenantId)
+        .contract.updateMany({
           where: { id: contract.id, ga4ClientId: null },
           data: { ga4ClientId: input.ga4.clientId, ga4SessionId: input.ga4.sessionId ?? null },
         })
@@ -872,7 +874,7 @@ export class SignaturesService {
       // en plazo, el contrato se cancela solo y no queda ninguna factura. El
       // del panel tiene su plazo desde que firma.
       if (!contract.firstPaymentDeadline) {
-        await this.admin.contract.updateMany({
+        await this.admin.forTenant(contract.tenantId).contract.updateMany({
           where: { id: contract.id, firstPaymentDeadline: null },
           data: {
             firstPaymentDeadline: new Date(Date.now() + BOOKING_HOLD_HOURS * 3_600_000),
@@ -884,7 +886,7 @@ export class SignaturesService {
       });
       // El enlace de la firma sirve para pagar hasta el plazo (el del panel
       // caduca a los 7 días de pedir la firma, que puede ser antes).
-      const fresh = await this.admin.contract.findUnique({
+      const fresh = await this.admin.forTenant(contract.tenantId).contract.findUnique({
         where: { id: contract.id },
         select: { firstPaymentDeadline: true, signingTokenExpiresAt: true },
       });
@@ -892,7 +894,7 @@ export class SignaturesService {
         fresh?.firstPaymentDeadline &&
         (!fresh.signingTokenExpiresAt || fresh.signingTokenExpiresAt < fresh.firstPaymentDeadline)
       ) {
-        await this.admin.contract.update({
+        await this.admin.forTenant(contract.tenantId).contract.update({
           where: { id: contract.id },
           data: { signingTokenExpiresAt: fresh.firstPaymentDeadline },
         });
@@ -1081,7 +1083,7 @@ export class SignaturesService {
       where: { id: args.customerId, tenantId: args.tenantId, deletedAt: null },
       select: { depositExempt: true },
     });
-    const facility = await this.admin.facility.findUnique({
+    const facility = await this.admin.forTenant(args.tenantId).facility.findUnique({
       where: { id: unit.facilityId },
       select: { timezone: true },
     });
@@ -1241,7 +1243,7 @@ export class SignaturesService {
     // tiene un contrato activo (mismo criterio que la disponibilidad del portal).
     // Se reserva en la misma transacción (con candado por trastero) para que
     // nadie se lo lleve mientras lee y firma el contrato.
-    const unit = await this.admin.$transaction(async (tx) => {
+    const unit = await this.admin.forTenant(tenantId).$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${tenantId}), hashtext(${unitId}))`;
       const u = await tx.unit.findFirst({
         where: {
@@ -1305,8 +1307,12 @@ export class SignaturesService {
     // Si algo falla, lo que estaba guardado para él sigue guardado.
     const release = async () => {
       if (unit.waitlistEntryId) return;
-      await this.admin.unit
-        .updateMany({ where: { id: unitId, status: 'reserved' }, data: { status: 'available' } })
+      await this.admin
+        .forTenant(tenantId)
+        .unit.updateMany({
+          where: { id: unitId, status: 'reserved' },
+          data: { status: 'available' },
+        })
         .catch(() => undefined);
     };
 
@@ -1325,7 +1331,7 @@ export class SignaturesService {
     }
 
     // Hoy en la zona del local (entre las 00:00 y las 02:00 la fecha UTC es la de ayer).
-    const facility = await this.admin.facility.findUnique({
+    const facility = await this.admin.forTenant(tenantId).facility.findUnique({
       where: { id: unit.facilityId },
       select: { timezone: true },
     });
@@ -1370,7 +1376,7 @@ export class SignaturesService {
     // cancela el borrador y libera el trastero. El plazo lo elige el negocio
     // (Reservas → Ajustes) y queda en el contrato, que lo dice en su texto.
     const holdHours = await this.portalUnitPaymentHours(tenantId);
-    await this.admin.contract.update({
+    await this.admin.forTenant(tenantId).contract.update({
       where: { id: contract.id },
       data: {
         firstPaymentDeadline: new Date(Date.now() + holdHours * 3_600_000),
@@ -1418,7 +1424,7 @@ export class SignaturesService {
       });
       if (paid) {
         // Pagó a tiempo (o el acceso ya se emitió): deja de ser candidato.
-        await this.admin.contract.update({
+        await this.admin.forTenant(c.tenantId).contract.update({
           where: { id: c.id },
           data: { firstPaymentDeadline: null },
         });

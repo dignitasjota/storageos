@@ -334,7 +334,7 @@ export class LandingService {
       select: { id: true, isActive: true, startsAt: true, endsAt: true },
     });
     if (!promo || !promoLandingIsLive(promo)) return;
-    const recent = await this.admin.promoLandingVisit.findFirst({
+    const recent = await this.admin.forTenant(tenant.id).promoLandingVisit.findFirst({
       where: {
         promoLandingId: promo.id,
         visitorId: input.visitorId,

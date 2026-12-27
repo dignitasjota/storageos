@@ -1,8 +1,13 @@
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { PrismaClient } from '@storageos/database';
+import { type Prisma, PrismaClient } from '@storageos/database';
+
+import { tenantScopeExtension } from './tenant-scope';
 
 import type { Env } from '../../config/env.schema';
+
+/** Lo que ofrece `forTenant`: modelos, SQL a mano y transacciones. */
+export type TenantAdminClient = Prisma.TransactionClient & Pick<PrismaClient, '$transaction'>;
 
 /**
  * PrismaClient privilegiado: conecta como `storageos` (admin / owner de las
@@ -14,7 +19,8 @@ import type { Env } from '../../config/env.schema';
  *   - `auth.login`: resuelve `tenants` por slug sin saber el id todavia.
  *   - `audit_log` writes en endpoints que no tienen tenant resuelto aun.
  *
- * Para el resto, usar `PrismaService` (RLS estricto).
+ * Para el resto, usar `PrismaService` (RLS estricto) o, si hace falta esta
+ * conexión y ya se sabe el tenant, `forTenant` (ver `tenant-scope.ts`).
  */
 @Injectable()
 export class PrismaAdminService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
@@ -28,6 +34,10 @@ export class PrismaAdminService extends PrismaClient implements OnModuleInit, On
         { level: 'warn', emit: 'event' },
       ],
     });
+  }
+
+  forTenant(tenantId: string): TenantAdminClient {
+    return this.$extends(tenantScopeExtension(tenantId)) as unknown as TenantAdminClient;
   }
 
   async onModuleInit(): Promise<void> {
