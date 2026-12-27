@@ -30,6 +30,7 @@ import { adminApiFetch } from '@/lib/admin/api';
 import { useEmailTenant, useSupportCannedResponses } from '@/lib/admin/hooks';
 import { useEmailRecipients } from '@/lib/admin/tenant-lifecycle-hooks';
 import { ApiError } from '@/lib/auth/api';
+import { uploadToStorage } from '@/lib/upload';
 
 type FileMime = 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
 const ACCEPT: FileMime[] = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'];
@@ -121,15 +122,12 @@ export function TenantEmailDialog({
           uploadUrl: string;
           key: string;
           requiredHeaders: Record<string, string>;
+          formFields: Record<string, string> | null;
         }>(`/admin/tenants/${tenantId}/email/upload-url`, {
           method: 'POST',
           json: { fileName: file.name, mimeType: file.type, size: file.size },
         });
-        const put = await fetch(up.uploadUrl, {
-          method: 'PUT',
-          headers: up.requiredHeaders,
-          body: file,
-        });
+        const put = await uploadToStorage(up, file);
         if (!put.ok) throw new Error('upload');
         setFiles((prev) => [
           ...prev,

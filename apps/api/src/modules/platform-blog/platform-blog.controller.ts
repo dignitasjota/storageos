@@ -195,12 +195,18 @@ export class PlatformBlogAdminController {
   @Post('images/upload-url')
   @HttpCode(HttpStatus.OK)
   async imageUploadUrl(@Body() body: ImageUploadDto): Promise<BlogCoverUploadResponseDto> {
-    const { uploadUrl, key, expiresIn } = await this.service.requestImageUpload({
+    const { uploadUrl, key, expiresIn, formFields } = await this.service.requestImageUpload({
       mimeType: body.mimeType,
       sizeBytes: body.sizeBytes,
       ...(body.fileName ? { fileName: body.fileName } : {}),
     });
-    return { uploadUrl, key, expiresIn, requiredHeaders: { 'Content-Type': body.mimeType } };
+    return {
+      uploadUrl,
+      formFields,
+      key,
+      expiresIn,
+      requiredHeaders: { 'Content-Type': body.mimeType },
+    };
   }
 
   @AdminAudit('admin.platform.blog_image_confirmed')
@@ -280,13 +286,19 @@ export class PlatformBlogAdminController {
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() body: CoverUploadDto,
   ): Promise<BlogCoverUploadResponseDto> {
-    const { uploadUrl, key, expiresIn } = await this.service.requestCoverUpload({
+    const { uploadUrl, key, expiresIn, formFields } = await this.service.requestCoverUpload({
       id,
       mimeType: body.mimeType,
       sizeBytes: body.sizeBytes,
       ...(body.fileName ? { fileName: body.fileName } : {}),
     });
-    return { uploadUrl, key, expiresIn, requiredHeaders: { 'Content-Type': body.mimeType } };
+    return {
+      uploadUrl,
+      formFields,
+      key,
+      expiresIn,
+      requiredHeaders: { 'Content-Type': body.mimeType },
+    };
   }
 
   @RequireSuperadmin()

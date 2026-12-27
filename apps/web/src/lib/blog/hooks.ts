@@ -16,6 +16,7 @@ import type {
 
 import { apiFetch } from '@/lib/auth/api';
 import { compressImage } from '@/lib/images/compress';
+import { uploadToStorage } from '@/lib/upload';
 
 const blogKey = ['blog-posts'] as const;
 const blogDetailKey = (id: string) => ['blog-posts', id] as const;
@@ -112,11 +113,7 @@ export function useUploadBlogCover() {
           },
         },
       );
-      const put = await fetch(presign.uploadUrl, {
-        method: 'PUT',
-        headers: presign.requiredHeaders,
-        body: file,
-      });
+      const put = await uploadToStorage(presign, file);
       if (!put.ok) throw new Error('No se pudo subir la imagen');
       return apiFetch<BlogPostDto>(`/blog-posts/${id}/cover`, {
         method: 'PUT',
@@ -142,11 +139,7 @@ export function useUploadBlogImage() {
         method: 'POST',
         json: { mimeType: file.type, sizeBytes: file.size, fileName: input.name },
       });
-      const put = await fetch(presign.uploadUrl, {
-        method: 'PUT',
-        headers: presign.requiredHeaders,
-        body: file,
-      });
+      const put = await uploadToStorage(presign, file);
       if (!put.ok) throw new Error('No se pudo subir la imagen');
       const res = await apiFetch<BlogImageDto>('/blog-posts/images/confirm', {
         method: 'POST',

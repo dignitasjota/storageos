@@ -123,17 +123,20 @@ export class ProductUpdatesService {
   private static readonly IMAGE_PREFIX = PRODUCT_UPDATE_IMAGE_PREFIX;
 
   /** Subida de la captura (bucket público). */
-  async requestImageUpload(
-    mimeType: string,
-  ): Promise<{ uploadUrl: string; key: string; requiredHeaders: Record<string, string> }> {
+  async requestImageUpload(mimeType: string): Promise<{
+    uploadUrl: string;
+    formFields: Record<string, string> | null;
+    key: string;
+    requiredHeaders: Record<string, string>;
+  }> {
     const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
     const key = `${ProductUpdatesService.IMAGE_PREFIX}${randomUUID()}.${ext}`;
-    const { uploadUrl } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, formFields } = await this.files.getPresignedUpload({
       bucket: 'public',
       key,
       contentType: mimeType,
     });
-    return { uploadUrl, key, requiredHeaders: { 'Content-Type': mimeType } };
+    return { uploadUrl, formFields, key, requiredHeaders: { 'Content-Type': mimeType } };
   }
 
   private imageUrl(key: string | null): string | null {

@@ -1,11 +1,12 @@
 import request from 'supertest';
 
-import { FilesService, MAX_UPLOAD_BYTES } from '../src/modules/files/files.service';
+import { FilesService } from '../src/modules/files/files.service';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
+import { uploadFile } from './helpers/upload';
 
 import type { INestApplication } from '@nestjs/common';
 
@@ -38,11 +39,10 @@ describe('Facility images + slug (e2e)', () => {
     expect(key).toContain(`/${facilityId}/images/`);
 
     // Confirmar la imagen ya subida.
-    await fetch(presign.body.uploadUrl as string, {
-      method: 'PUT',
-      headers: { 'content-type': 'image/jpeg' },
-      body: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]),
-    });
+    await uploadFile(
+      presign.body,
+      Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]),
+    );
     const set = await request(app.getHttpServer())
       .put(`/facilities/${facilityId}/images`)
       .set(auth)
@@ -87,12 +87,8 @@ describe('Facility images + slug (e2e)', () => {
     expect(presign.status).toBe(200);
     const key = presign.body.key as string;
 
-    const putRes = await fetch(presign.body.uploadUrl as string, {
-      method: 'PUT',
-      headers: { 'content-type': 'image/jpeg' }, // el cliente miente sobre el Content-Type
-      body: '<script>alert(document.cookie)</script>',
-    });
-    expect(putRes.status).toBe(200); // MinIO acepta el PUT: la firma fija la cabecera, no los bytes
+    const putRes = await uploadFile(presign.body, '<script>alert(document.cookie)</script>');
+    expect(putRes.ok).toBe(true); // MinIO acepta el PUT: la firma fija la cabecera, no los bytes
 
     // El registro SÍ debe rechazarlo — los bytes reales no son un JPEG.
     const set = await request(app.getHttpServer())
@@ -114,16 +110,12 @@ describe('Facility images + slug (e2e)', () => {
       .send({ mimeType: 'image/jpeg', sizeBytes: 100 });
     const key = presign.body.key as string;
 
-    // La URL presignada no limita el tamaño: el cliente declara 100 bytes y
-    // sube 21 MB (cabecera JPEG real + relleno).
-    const big = Buffer.alloc(MAX_UPLOAD_BYTES + 1024 * 1024);
+    // El almacén corta en 20 MB; el tope de las fotos es menor y se aplica al
+    // guardar: el cliente declara 100 bytes y sube 3 MB.
+    const big = Buffer.alloc(3 * 1024 * 1024);
     Buffer.from([0xff, 0xd8, 0xff, 0xe0]).copy(big);
-    const putRes = await fetch(presign.body.uploadUrl as string, {
-      method: 'PUT',
-      headers: { 'content-type': 'image/jpeg' },
-      body: big,
-    });
-    expect(putRes.status).toBe(200);
+    const putRes = await uploadFile(presign.body, big);
+    expect(putRes.ok).toBe(true);
 
     const set = await request(app.getHttpServer())
       .put(`/facilities/${facilityId}/images`)
@@ -150,12 +142,8 @@ describe('Facility images + slug (e2e)', () => {
     // Cabecera mínima de un JPEG real (FF D8 FF ...) — suficiente para la
     // comprobación de magic bytes (no hace falta un JPEG válido completo).
     const jpegHeader = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
-    const putRes = await fetch(presign.body.uploadUrl as string, {
-      method: 'PUT',
-      headers: { 'content-type': 'image/jpeg' },
-      body: jpegHeader,
-    });
-    expect(putRes.status).toBe(200);
+    const putRes = await uploadFile(presign.body, jpegHeader);
+    expect(putRes.ok).toBe(true);
 
     const set = await request(app.getHttpServer())
       .put(`/facilities/${facilityId}/images`)

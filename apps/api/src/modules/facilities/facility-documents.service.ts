@@ -79,13 +79,18 @@ export class FacilityDocumentsService {
   }): Promise<FacilityDocumentUploadDto> {
     await this.assertFacility(args.tenantId, args.facilityId);
     const key = `${this.prefix(args.tenantId, args.facilityId)}${randomUUID()}.${EXTENSIONS[args.mimeType] ?? 'bin'}`;
-    const { uploadUrl, expiresIn } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, expiresIn, formFields } = await this.files.getPresignedUpload({
       bucket: 'uploads',
       key,
       contentType: args.mimeType,
-      contentLengthRange: { min: 1, max: args.sizeBytes },
     });
-    return { uploadUrl, key, expiresIn, requiredHeaders: { 'Content-Type': args.mimeType } };
+    return {
+      uploadUrl,
+      formFields,
+      key,
+      expiresIn,
+      requiredHeaders: { 'Content-Type': args.mimeType },
+    };
   }
 
   async create(args: {

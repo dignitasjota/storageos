@@ -53,6 +53,8 @@ import type {
   UpsertSalesTemplateInput,
 } from '@storageos/shared';
 
+import { uploadToStorage, type PresignedUpload } from '@/lib/upload';
+
 const ROOT = ['admin', 'sales-team'] as const;
 
 function useInvalidate() {
@@ -392,17 +394,13 @@ export async function uploadSalesMaterial(file: File): Promise<{ key: string; fi
     mimeType: file.type as SalesMaterialUploadInput['mimeType'],
     sizeBytes: file.size,
   };
-  const { uploadUrl, key } = await adminApiFetch<{ uploadUrl: string; key: string }>(
+  const presign = await adminApiFetch<PresignedUpload & { key: string }>(
     '/admin/sales-team/materials/upload-url',
     { method: 'POST', json: input },
   );
-  const res = await fetch(uploadUrl, {
-    method: 'PUT',
-    body: file,
-    headers: { 'Content-Type': file.type },
-  });
+  const res = await uploadToStorage(presign, file);
   if (!res.ok) throw new Error('No se ha podido subir el fichero');
-  return { key, fileName: file.name };
+  return { key: presign.key, fileName: file.name };
 }
 
 export function useSaveTemplate() {

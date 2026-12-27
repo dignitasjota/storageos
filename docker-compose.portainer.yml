@@ -63,6 +63,9 @@ x-app-env: &app-env
   MINIO_BUCKET_PLANS: storageos-plans
   MINIO_BUCKET_REPORTS: storageos-reports
   MINIO_BUCKET_PUBLIC: storageos-public
+  UPLOAD_METHOD: ${UPLOAD_METHOD:-post}
+  ORPHAN_CLEANUP_DELETE: ${ORPHAN_CLEANUP_DELETE:-false}
+  STORAGE_ALERT_GB: ${STORAGE_ALERT_GB:-5}
   MINIO_PUBLIC_URL: ${MINIO_PUBLIC_URL:-http://localhost:9000}
   WEB_BASE_URL: ${WEB_BASE_URL:-http://localhost:3000}
   # URL pública del API: notificación de Redsys, baja en un clic de los correos

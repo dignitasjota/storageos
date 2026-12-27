@@ -79,6 +79,8 @@ export interface CustomerDocumentUploadDto {
   publicUrl: string;
   expiresIn: number;
   requiredHeaders: Record<string, string>;
+  /** Campos del formulario firmado; null = subida con PUT. */
+  formFields: Record<string, string> | null;
   key: string;
 }
 
@@ -87,6 +89,8 @@ export interface InspectionPhotoUploadDto {
   uploadUrl: string;
   expiresIn: number;
   requiredHeaders: Record<string, string>;
+  /** Campos del formulario firmado; null = subida con PUT. */
+  formFields: Record<string, string> | null;
   key: string;
 }
 

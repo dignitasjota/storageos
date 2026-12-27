@@ -371,13 +371,19 @@ export class FacilitiesController {
     @Body() input: RequestFacilityImageUploadDto,
   ): Promise<FacilityImageUploadResponseDto> {
     assertFacilityAllowed(user.facilityScope, id);
-    const { uploadUrl, key, expiresIn } = await this.facilities.requestImageUploadUrl({
+    const { uploadUrl, key, expiresIn, formFields } = await this.facilities.requestImageUploadUrl({
       tenantId: user.tenantId,
       facilityId: id,
       mimeType: input.mimeType,
       sizeBytes: input.sizeBytes,
     });
-    return { uploadUrl, key, expiresIn, requiredHeaders: { 'Content-Type': input.mimeType } };
+    return {
+      uploadUrl,
+      formFields,
+      key,
+      expiresIn,
+      requiredHeaders: { 'Content-Type': input.mimeType },
+    };
   }
 
   /** Fija la lista completa de imágenes (añadir/quitar/reordenar) por sus keys. */

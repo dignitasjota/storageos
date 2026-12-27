@@ -35,12 +35,12 @@ export async function requestAttachmentUpload(
   mimeType: string,
 ): Promise<MessageAttachmentUploadDto> {
   const key = `${prefix}${randomUUID()}.${EXT[mimeType] ?? 'bin'}`;
-  const { uploadUrl } = await files.getPresignedPutUrl({
+  const { uploadUrl, formFields } = await files.getPresignedUpload({
     bucket: 'uploads',
     key,
     contentType: mimeType,
   });
-  return { uploadUrl, key, requiredHeaders: { 'Content-Type': mimeType } };
+  return { uploadUrl, formFields, key, requiredHeaders: { 'Content-Type': mimeType } };
 }
 
 /** Comprueba que el adjunto es de esta conversación y que los bytes son los declarados. */

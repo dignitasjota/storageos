@@ -694,12 +694,12 @@ export class ExpensesService {
     mimeType: (typeof EXPENSE_RECEIPT_MIME_TYPES)[number],
   ): Promise<ExpenseReceiptUploadDto> {
     const key = `${tenantId}/expenses/${randomUUID()}.${RECEIPT_EXT[mimeType]}`;
-    const { uploadUrl, expiresIn } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, expiresIn, formFields } = await this.files.getPresignedUpload({
       bucket: 'uploads',
       key,
       contentType: mimeType,
     });
-    return { uploadUrl, key, expiresIn };
+    return { uploadUrl, formFields, key, expiresIn };
   }
 
   async receiptUrl(tenantId: string, id: string, scope: FacilityScope): Promise<{ url: string }> {

@@ -10,6 +10,8 @@ import type {
   UpdateHelpTopicInput,
 } from '@storageos/shared';
 
+import { uploadToStorage } from '@/lib/upload';
+
 const key = ['admin', 'help-topics'] as const;
 
 /** Todas las guías de «Cómo funciona» (también las ocultas y sin publicar). */
@@ -62,11 +64,7 @@ export function useUploadHelpImage() {
         method: 'POST',
         json: { mimeType: file.type, sizeBytes: file.size },
       });
-      const put = await fetch(up.uploadUrl, {
-        method: 'PUT',
-        headers: up.requiredHeaders,
-        body: file,
-      });
+      const put = await uploadToStorage(up, file);
       if (!put.ok) throw new Error('No se pudo subir la imagen');
       // Si no es una imagen válida, el API la borra y lo dice aquí, no al guardar.
       await adminApiFetch<void>('/admin/help-topics/image-confirm', {

@@ -63,13 +63,14 @@ export class InspectionPhotosService {
       input.kind,
       input.mimeType,
     );
-    const { uploadUrl, expiresIn } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, expiresIn, formFields } = await this.files.getPresignedUpload({
       bucket: 'uploads',
       key,
       contentType: input.mimeType,
     });
     return {
       uploadUrl,
+      formFields,
       expiresIn,
       requiredHeaders: { 'Content-Type': input.mimeType },
       key,

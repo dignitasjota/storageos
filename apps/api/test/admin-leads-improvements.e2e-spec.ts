@@ -11,6 +11,7 @@ import { madridToday } from './helpers/madrid-date';
 import { deleteAllMessages, waitForEmail } from './helpers/mailpit';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
+import { uploadFile } from './helpers/upload';
 
 import type { INestApplication } from '@nestjs/common';
 import type {
@@ -211,11 +212,7 @@ describe('Mejoras de los leads del panel admin (e2e)', () => {
       .set(auth())
       .send({ mimeType: 'image/png' })
       .expect(200);
-    await fetch(presign.body.uploadUrl as string, {
-      method: 'PUT',
-      headers: presign.body.requiredHeaders as Record<string, string>,
-      body: PNG,
-    });
+    await uploadFile(presign.body, PNG);
     const sent = await http()
       .post(`/admin/leads/${lead.id}/email`)
       .set(auth())
@@ -758,11 +755,7 @@ describe('Mejoras de los leads del panel admin (e2e)', () => {
       .set(auth())
       .send({ mimeType: 'image/png' })
       .expect(200);
-    await fetch(photo.body.uploadUrl as string, {
-      method: 'PUT',
-      headers: photo.body.requiredHeaders as Record<string, string>,
-      body: PNG,
-    });
+    await uploadFile(photo.body, PNG);
     const res = await http()
       .post('/admin/leads/capture')
       .set(auth())

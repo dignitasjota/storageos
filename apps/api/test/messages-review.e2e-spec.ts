@@ -12,6 +12,7 @@ import { createFacilityWithUnits } from './helpers/facility-fixtures';
 import { extractToken, waitForEmail } from './helpers/mailpit';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
+import { uploadFile } from './helpers/upload';
 
 import type { INestApplication } from '@nestjs/common';
 
@@ -261,11 +262,7 @@ describe('Revisión de la mensajería (e2e)', () => {
       .set(auth)
       .send({ mimeType: 'image/png' })
       .expect(200);
-    await fetch(presign.body.uploadUrl as string, {
-      method: 'PUT',
-      headers: presign.body.requiredHeaders as Record<string, string>,
-      body: PNG,
-    });
+    await uploadFile(presign.body, PNG);
     await http()
       .post(`/customers/${customerId}/messages`)
       .set(auth)
@@ -291,11 +288,7 @@ describe('Revisión de la mensajería (e2e)', () => {
       .set(auth)
       .send({ mimeType: 'image/png' })
       .expect(200);
-    await fetch(orphan.body.uploadUrl as string, {
-      method: 'PUT',
-      headers: orphan.body.requiredHeaders as Record<string, string>,
-      body: PNG,
-    });
+    await uploadFile(orphan.body, PNG);
     const removed = await app
       .get(DataRetentionService)
       .cleanupOrphanAttachments(new Date(Date.now() + 25 * 3_600_000));

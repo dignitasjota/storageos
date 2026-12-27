@@ -5,6 +5,7 @@ import { createFacilityWithUnits } from './helpers/facility-fixtures';
 import { deleteAllMessages } from './helpers/mailpit';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
+import { uploadFile } from './helpers/upload';
 
 import type { INestApplication } from '@nestjs/common';
 
@@ -292,11 +293,9 @@ describe('Units + dashboard (e2e)', () => {
       .send({ mimeType: 'image/png', sizeBytes: 1024 });
     expect(presign.status).toBe(200);
 
-    await fetch(presign.body.uploadUrl as string, {
-      method: 'PUT',
-      headers: { 'content-type': 'image/png' },
-      body: '<script>alert(1)</script>',
-    }).then((r) => expect(r.status).toBe(200));
+    await uploadFile(presign.body, '<script>alert(1)</script>').then((r) =>
+      expect(r.ok).toBe(true),
+    );
 
     const set = await request(app.getHttpServer())
       .patch(`/floors/${floorId}/plan`)
@@ -319,11 +318,7 @@ describe('Units + dashboard (e2e)', () => {
       .send({ mimeType: 'image/png', sizeBytes: 1024 });
 
     const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    await fetch(presign.body.uploadUrl as string, {
-      method: 'PUT',
-      headers: { 'content-type': 'image/png' },
-      body: pngHeader,
-    }).then((r) => expect(r.status).toBe(200));
+    await uploadFile(presign.body, pngHeader).then((r) => expect(r.ok).toBe(true));
 
     const set = await request(app.getHttpServer())
       .patch(`/floors/${floorId}/plan`)

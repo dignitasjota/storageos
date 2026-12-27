@@ -65,6 +65,8 @@ import type {
   ClearEmailBlockResultDto,
 } from '@storageos/shared';
 
+import { uploadToStorage } from '@/lib/upload';
+
 export const customersKey = (search?: string) =>
   search ? (['customers', { search }] as const) : (['customers'] as const);
 export const customerKey = (id: string) => ['customers', id] as const;
@@ -687,11 +689,7 @@ export async function uploadInspectionPhoto(
     `/contracts/${contractId}/inspection-photos/upload-url`,
     { method: 'POST', json: { kind, mimeType: file.type, fileName: file.name } },
   );
-  const put = await fetch(presign.uploadUrl, {
-    method: 'PUT',
-    headers: presign.requiredHeaders,
-    body: file,
-  });
+  const put = await uploadToStorage(presign, file);
   if (!put.ok) throw new Error('No se pudo subir la foto');
   return apiFetch<InspectionPhotoDto>(`/contracts/${contractId}/inspection-photos`, {
     method: 'POST',
@@ -881,15 +879,12 @@ export function useUpdateDepositRegistry(contractId: string) {
           uploadUrl: string;
           key: string;
           requiredHeaders: Record<string, string>;
+          formFields: Record<string, string> | null;
         }>(`/contracts/${contractId}/deposit-registry/receipt-upload-url`, {
           method: 'POST',
           json: { mimeType: args.file.type },
         });
-        const put = await fetch(presign.uploadUrl, {
-          method: 'PUT',
-          headers: presign.requiredHeaders,
-          body: args.file,
-        });
+        const put = await uploadToStorage(presign, args.file);
         if (!put.ok) throw new Error('No se pudo subir el justificante');
         receiptKey = presign.key;
       }

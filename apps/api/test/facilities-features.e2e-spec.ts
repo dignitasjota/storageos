@@ -7,6 +7,7 @@ import { createFacilityWithUnits } from './helpers/facility-fixtures';
 import { extractToken, waitForEmail } from './helpers/mailpit';
 import { cleanupTestTenants, setTenantFeatureOverride } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
+import { uploadFile } from './helpers/upload';
 
 import type { INestApplication } from '@nestjs/common';
 
@@ -543,11 +544,7 @@ describe('Mejoras de Locales (e2e)', () => {
         .set(s.auth)
         .send({ mimeType: 'image/jpeg', sizeBytes: JPEG.length })
         .expect(200);
-      await fetch(presign.body.uploadUrl as string, {
-        method: 'PUT',
-        headers: { 'content-type': 'image/jpeg' },
-        body: JPEG,
-      });
+      await uploadFile(presign.body, JPEG);
       return presign.body.key as string;
     };
     const [a, b] = [await upload(), await upload()];

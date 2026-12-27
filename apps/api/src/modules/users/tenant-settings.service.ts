@@ -585,12 +585,12 @@ export class TenantSettingsService {
   async requestFaviconUpload(tenantId: string, mimeType: string): Promise<TenantFaviconUploadDto> {
     const ext = mimeType === 'image/x-icon' ? 'ico' : 'png';
     const key = `${tenantId}/favicon/${randomUUID()}.${ext}`;
-    const { uploadUrl } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, formFields } = await this.files.getPresignedUpload({
       bucket: 'public',
       key,
       contentType: mimeType,
     });
-    return { uploadUrl, key, requiredHeaders: { 'Content-Type': mimeType } };
+    return { uploadUrl, formFields, key, requiredHeaders: { 'Content-Type': mimeType } };
   }
 
   /** Fija (o quita, con `null`) el favicon de la web pública. */
@@ -642,12 +642,12 @@ export class TenantSettingsService {
   async requestOgImageUpload(tenantId: string, mimeType: string): Promise<TenantFaviconUploadDto> {
     const ext = mimeType === 'image/png' ? 'png' : 'jpg';
     const key = `${tenantId}/og-image/${randomUUID()}.${ext}`;
-    const { uploadUrl } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, formFields } = await this.files.getPresignedUpload({
       bucket: 'public',
       key,
       contentType: mimeType,
     });
-    return { uploadUrl, key, requiredHeaders: { 'Content-Type': mimeType } };
+    return { uploadUrl, formFields, key, requiredHeaders: { 'Content-Type': mimeType } };
   }
 
   /**
@@ -706,12 +706,12 @@ export class TenantSettingsService {
   async requestLogoUpload(tenantId: string, mimeType: string): Promise<TenantFaviconUploadDto> {
     const ext = mimeType === 'image/jpeg' ? 'jpg' : 'png';
     const key = `${tenantId}/logo/${randomUUID()}.${ext}`;
-    const { uploadUrl } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, formFields } = await this.files.getPresignedUpload({
       bucket: 'public',
       key,
       contentType: mimeType,
     });
-    return { uploadUrl, key, requiredHeaders: { 'Content-Type': mimeType } };
+    return { uploadUrl, formFields, key, requiredHeaders: { 'Content-Type': mimeType } };
   }
 
   /**
@@ -1172,12 +1172,12 @@ export class TenantSettingsService {
     const ext =
       input.mimeType === 'image/png' ? 'png' : input.mimeType === 'image/webp' ? 'webp' : 'jpg';
     const key = `${tenantId}/web-hero/${input.slot}-${randomUUID()}.${ext}`;
-    const { uploadUrl } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, formFields } = await this.files.getPresignedUpload({
       bucket: 'public',
       key,
       contentType: input.mimeType,
     });
-    return { uploadUrl, key, requiredHeaders: { 'Content-Type': input.mimeType } };
+    return { uploadUrl, formFields, key, requiredHeaders: { 'Content-Type': input.mimeType } };
   }
 
   /**

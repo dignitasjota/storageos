@@ -10,6 +10,7 @@ import {
   withAdminDb,
 } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
+import { uploadFile } from './helpers/upload';
 
 import type { INestApplication } from '@nestjs/common';
 
@@ -43,12 +44,8 @@ describe('Configuración de la web y la marca (e2e)', () => {
   ): Promise<string> {
     const presign = await http().post(path).set(auth).send(payload);
     expect(presign.status).toBe(200);
-    const put = await fetch(presign.body.uploadUrl as string, {
-      method: 'PUT',
-      headers: presign.body.requiredHeaders as Record<string, string>,
-      body,
-    });
-    expect(put.status).toBe(200);
+    const put = await uploadFile(presign.body, body);
+    expect(put.ok).toBe(true);
     return presign.body.key as string;
   }
 

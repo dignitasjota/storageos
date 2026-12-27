@@ -142,13 +142,19 @@ export class BlogController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() input: RequestBlogImageUploadDto,
   ): Promise<BlogCoverUploadResponseDto> {
-    const { uploadUrl, key, expiresIn } = await this.blog.requestImageUploadUrl({
+    const { uploadUrl, key, expiresIn, formFields } = await this.blog.requestImageUploadUrl({
       tenantId: user.tenantId,
       mimeType: input.mimeType,
       sizeBytes: input.sizeBytes,
       ...(input.fileName ? { fileName: input.fileName } : {}),
     });
-    return { uploadUrl, key, expiresIn, requiredHeaders: { 'Content-Type': input.mimeType } };
+    return {
+      uploadUrl,
+      formFields,
+      key,
+      expiresIn,
+      requiredHeaders: { 'Content-Type': input.mimeType },
+    };
   }
 
   @RequirePermission('settings:manage')
@@ -169,14 +175,20 @@ export class BlogController {
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() input: RequestBlogCoverUploadDto,
   ): Promise<BlogCoverUploadResponseDto> {
-    const { uploadUrl, key, expiresIn } = await this.blog.requestCoverUploadUrl({
+    const { uploadUrl, key, expiresIn, formFields } = await this.blog.requestCoverUploadUrl({
       tenantId: user.tenantId,
       id,
       mimeType: input.mimeType,
       sizeBytes: input.sizeBytes,
       ...(input.fileName ? { fileName: input.fileName } : {}),
     });
-    return { uploadUrl, key, expiresIn, requiredHeaders: { 'Content-Type': input.mimeType } };
+    return {
+      uploadUrl,
+      formFields,
+      key,
+      expiresIn,
+      requiredHeaders: { 'Content-Type': input.mimeType },
+    };
   }
 
   @RequirePermission('settings:manage')

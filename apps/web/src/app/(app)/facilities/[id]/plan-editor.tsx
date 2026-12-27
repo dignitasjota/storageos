@@ -47,6 +47,7 @@ import {
 } from '@/lib/facilities/hooks';
 import { proportionalPlanSize } from '@/lib/facilities/plan-size';
 import { formatEur, formatNumber } from '@/lib/format';
+import { uploadToStorage } from '@/lib/upload';
 
 interface Props {
   facilityId: string;
@@ -239,15 +240,11 @@ export function PlanEditor({ facilityId, floorId, onDirtyChange }: Props) {
       return;
     }
     try {
-      const { uploadUrl, publicUrl, requiredHeaders } = await requestUpload.mutateAsync({
+      const { publicUrl, ...presign } = await requestUpload.mutateAsync({
         floorId,
         input: { mimeType: file.type as 'image/png', sizeBytes: file.size },
       });
-      const res = await fetch(uploadUrl, {
-        method: 'PUT',
-        headers: requiredHeaders,
-        body: file,
-      });
+      const res = await uploadToStorage(presign, file);
       if (!res.ok) throw new Error(`Subida fallida ${res.status}`);
       // Dimensiones desde el propio archivo local (blob URL) en vez de
       // recargarlo desde MinIO: el bucket `plans` es privado, así que

@@ -275,6 +275,8 @@ import type {
   AdminRetryResultDto,
 } from '@storageos/shared';
 
+import { uploadToStorage } from '@/lib/upload';
+
 // ============================================================================
 // Auth — login / refresh / logout / me
 // ============================================================================
@@ -3025,11 +3027,7 @@ export function useUploadPlatformLogo() {
         '/admin/platform/website/logo-upload-url',
         { method: 'POST', json: { mimeType: file.type, sizeBytes: file.size } },
       );
-      const put = await fetch(up.uploadUrl, {
-        method: 'PUT',
-        headers: up.requiredHeaders,
-        body: file,
-      });
+      const put = await uploadToStorage(up, file);
       if (!put.ok) throw new Error('No se pudo subir la imagen');
       return adminApiFetch<PlatformWebsiteDto>('/admin/platform/website/logo', {
         method: 'PUT',
@@ -3074,11 +3072,7 @@ export function useUploadPlatformOgImage() {
         '/admin/platform/website/og-image-upload-url',
         { method: 'POST', json: { mimeType: file.type, sizeBytes: file.size } },
       );
-      const put = await fetch(up.uploadUrl, {
-        method: 'PUT',
-        headers: up.requiredHeaders,
-        body: file,
-      });
+      const put = await uploadToStorage(up, file);
       if (!put.ok) throw new Error('No se pudo subir la imagen');
       return adminApiFetch<PlatformWebsiteDto>('/admin/platform/website/og-image', {
         method: 'PUT',
@@ -4396,11 +4390,7 @@ export function useUploadPlatformBlogCover() {
           },
         },
       );
-      const put = await fetch(up.uploadUrl, {
-        method: 'PUT',
-        headers: up.requiredHeaders,
-        body: file,
-      });
+      const put = await uploadToStorage(up, file);
       if (!put.ok) throw new Error('No se pudo subir la imagen');
       return adminApiFetch<PlatformBlogPostDto>(`/admin/platform/blog/${id}/cover`, {
         method: 'PUT',
@@ -4435,11 +4425,7 @@ export function useUploadPlatformBlogImage() {
           json: { mimeType: file.type, sizeBytes: file.size, fileName: input.name },
         },
       );
-      const put = await fetch(up.uploadUrl, {
-        method: 'PUT',
-        headers: up.requiredHeaders,
-        body: file,
-      });
+      const put = await uploadToStorage(up, file);
       if (!put.ok) throw new Error('No se pudo subir la imagen');
       const res = await adminApiFetch<BlogImageDto>('/admin/platform/blog/images/confirm', {
         method: 'POST',

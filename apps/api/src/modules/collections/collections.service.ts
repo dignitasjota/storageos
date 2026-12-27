@@ -1655,17 +1655,17 @@ export class CollectionsService {
     caseId: string,
     input: RequestCaseFileUploadInput,
     facilityScope: string[] | null,
-  ): Promise<{ uploadUrl: string; objectKey: string }> {
+  ): Promise<{ uploadUrl: string; formFields: Record<string, string> | null; objectKey: string }> {
     return this.prisma.withTenant(async (tx) => {
       await this.findOrThrow(tx, tenantId, caseId, facilityScope);
       const ext = input.contentType.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'bin';
       const objectKey = `${tenantId}/collections/${caseId}/${input.kind}/${randomUUID()}.${ext}`;
-      const { uploadUrl } = await this.files.getPresignedPutUrl({
+      const { uploadUrl, formFields } = await this.files.getPresignedUpload({
         bucket: 'uploads',
         key: objectKey,
         contentType: input.contentType,
       });
-      return { uploadUrl, objectKey };
+      return { uploadUrl, formFields, objectKey };
     }, tenantId);
   }
 

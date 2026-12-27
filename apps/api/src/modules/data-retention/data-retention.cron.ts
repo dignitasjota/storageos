@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 
 import { DataRetentionService } from './data-retention.service';
+import { OrphanFilesService } from './orphan-files.service';
 
 /**
  * Cron diario (04:00 UTC) de retención de datos. Aislado en su propia clase para
@@ -12,7 +13,10 @@ import { DataRetentionService } from './data-retention.service';
 export class DataRetentionCron {
   private readonly logger = new Logger(DataRetentionCron.name);
 
-  constructor(private readonly service: DataRetentionService) {}
+  constructor(
+    private readonly service: DataRetentionService,
+    private readonly orphans: OrphanFilesService,
+  ) {}
 
   @Cron('0 4 * * *', { name: 'data-retention.cleanup' })
   async dailyCleanup(): Promise<void> {
@@ -26,6 +30,8 @@ export class DataRetentionCron {
       await this.service.cleanupCameraEvents();
       await this.service.cleanupAlertHistory();
       await this.service.anonymizeAbandonedBookings();
+      // La última: si falla, el resto de la limpieza ya está hecha.
+      await this.orphans.run();
     } catch (err) {
       this.logger.error(
         `data-retention cleanup falló: ${(err as Error).message}`,

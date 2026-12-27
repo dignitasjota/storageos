@@ -13,6 +13,7 @@ import { createFacilityWithUnits } from './helpers/facility-fixtures';
 import { waitForEmail } from './helpers/mailpit';
 import { cleanupTestTenants, setTenantPlan } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
+import { uploadFile } from './helpers/upload';
 
 import type { INestApplication } from '@nestjs/common';
 import type { AddressInfo } from 'node:net';
@@ -71,11 +72,7 @@ describe('Mejoras de la mensajería (e2e)', () => {
 
   async function upload(path: string, auth: Record<string, string>) {
     const presign = await api().post(path).set(auth).send({ mimeType: 'image/png' }).expect(200);
-    await fetch(presign.body.uploadUrl as string, {
-      method: 'PUT',
-      headers: presign.body.requiredHeaders as Record<string, string>,
-      body: PNG,
-    });
+    await uploadFile(presign.body, PNG);
     return { key: presign.body.key as string, mimeType: 'image/png', filename: 'foto.png' };
   }
 

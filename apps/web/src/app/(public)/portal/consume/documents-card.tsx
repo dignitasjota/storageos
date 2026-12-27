@@ -25,6 +25,7 @@ import { ApiError } from '@/lib/auth/api';
 import { compressImage } from '@/lib/images/compress';
 import { openLater } from '@/lib/open-url';
 import { portalApiFetch } from '@/lib/portal/portal-fetch';
+import { uploadToStorage } from '@/lib/upload';
 
 interface PendingRequest {
   id: string;
@@ -145,11 +146,7 @@ export function DocumentsCard({ session }: { session: PortalSessionDto }) {
         },
       );
       // 2) Subida directa al almacenamiento.
-      const put = await fetch(up.uploadUrl, {
-        method: 'PUT',
-        body: file,
-        headers: up.requiredHeaders,
-      });
+      const put = await uploadToStorage(up, file);
       if (!put.ok) throw new Error('upload_failed');
       // 3) Registrar el documento.
       await portalApiFetch<CustomerDocumentDto>('/portal/me/documents', {
