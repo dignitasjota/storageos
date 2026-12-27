@@ -405,7 +405,12 @@ export class BlogService {
     mimeType: string;
     sizeBytes: number;
     fileName?: string;
-  }): Promise<{ uploadUrl: string; key: string; expiresIn: number }> {
+  }): Promise<{
+    uploadUrl: string;
+    formFields: Record<string, string> | null;
+    key: string;
+    expiresIn: number;
+  }> {
     await this.findOrThrow(args.tenantId, args.id);
     const fileName = args.fileName ? blogImageFileName(args.fileName) : '';
     const key = this.files.buildBlogCoverImageKey(
@@ -414,13 +419,12 @@ export class BlogService {
       args.mimeType,
       fileName || undefined,
     );
-    const { uploadUrl, expiresIn } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, expiresIn, formFields } = await this.files.getPresignedUpload({
       bucket: 'public',
       key,
       contentType: args.mimeType,
-      contentLengthRange: { min: 1, max: args.sizeBytes },
     });
-    return { uploadUrl, key, expiresIn };
+    return { uploadUrl, formFields, key, expiresIn };
   }
 
   /** URL firmada para subir una imagen del texto del post (sin post: vale antes de guardarlo). */
@@ -429,20 +433,24 @@ export class BlogService {
     mimeType: string;
     sizeBytes: number;
     fileName?: string;
-  }): Promise<{ uploadUrl: string; key: string; expiresIn: number }> {
+  }): Promise<{
+    uploadUrl: string;
+    formFields: Record<string, string> | null;
+    key: string;
+    expiresIn: number;
+  }> {
     const fileName = args.fileName ? blogImageFileName(args.fileName) : '';
     const key = this.files.buildBlogBodyImageKey(
       args.tenantId,
       args.mimeType,
       fileName || undefined,
     );
-    const { uploadUrl, expiresIn } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, expiresIn, formFields } = await this.files.getPresignedUpload({
       bucket: 'public',
       key,
       contentType: args.mimeType,
-      contentLengthRange: { min: 1, max: args.sizeBytes },
     });
-    return { uploadUrl, key, expiresIn };
+    return { uploadUrl, formFields, key, expiresIn };
   }
 
   /** Comprueba la imagen subida (del tenant y una imagen de verdad) y da su dirección. */

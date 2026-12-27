@@ -147,6 +147,8 @@ export interface PlanUploadResponseDto {
   expiresIn: number;
   /** Headers que el cliente debe incluir en el PUT. */
   requiredHeaders: Record<string, string>;
+  /** Campos del formulario firmado; null = subida con PUT. */
+  formFields: Record<string, string> | null;
 }
 
 export interface FacilityImageUploadResponseDto {
@@ -155,6 +157,8 @@ export interface FacilityImageUploadResponseDto {
   key: string;
   expiresIn: number;
   requiredHeaders: Record<string, string>;
+  /** Campos del formulario firmado; null = subida con PUT. */
+  formFields: Record<string, string> | null;
 }
 
 export interface OccupancyDashboardDto {
@@ -197,6 +201,8 @@ export interface FacilityDocumentUploadDto {
   key: string;
   expiresIn: number;
   requiredHeaders: Record<string, string>;
+  /** Campos del formulario firmado; null = subida con PUT. */
+  formFields: Record<string, string> | null;
 }
 
 /** Ficha del trastero: precios, inquilinos y rentabilidad. */

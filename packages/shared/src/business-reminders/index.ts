@@ -291,6 +291,8 @@ export interface BusinessReminderSettingsDto {
 
 export interface ReminderReceiptUploadDto {
   uploadUrl: string;
+  /** Campos del formulario firmado; null = subida con PUT. */
+  formFields: Record<string, string> | null;
   key: string;
   expiresIn: number;
 }

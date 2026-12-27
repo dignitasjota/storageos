@@ -211,14 +211,14 @@ export class UnitsInventoryService {
     await this.units.detail(tenantId, unitId, facilityScope);
     const ext = input.mimeType.split('/')[1] ?? 'jpg';
     const key = `${tenantId}/units/${unitId}/images/${randomUUID()}.${ext}`;
-    const { uploadUrl, expiresIn } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, expiresIn, formFields } = await this.files.getPresignedUpload({
       bucket: 'public',
       key,
       contentType: input.mimeType,
-      contentLengthRange: { min: 1, max: input.sizeBytes },
     });
     return {
       uploadUrl,
+      formFields,
       key,
       expiresIn,
       requiredHeaders: { 'Content-Type': input.mimeType },

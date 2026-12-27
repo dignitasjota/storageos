@@ -4,6 +4,7 @@ import { registerVerifiedUser } from './helpers/auth-flow';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
 import { cleanupTestTenants, setTenantFeatureOverride } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
+import { uploadFile } from './helpers/upload';
 
 import type { INestApplication } from '@nestjs/common';
 
@@ -76,11 +77,10 @@ describe('Analytics — checklist de SEO on-page (e2e)', () => {
       .post(`/facilities/${facilityId}/images/upload-url`)
       .set(auth)
       .send({ mimeType: 'image/jpeg', sizeBytes: 1000 });
-    await fetch(presign.body.uploadUrl as string, {
-      method: 'PUT',
-      headers: { 'content-type': 'image/jpeg' },
-      body: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]),
-    });
+    await uploadFile(
+      presign.body,
+      Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]),
+    );
     await request(app.getHttpServer())
       .put(`/facilities/${facilityId}/images`)
       .set(auth)

@@ -7,6 +7,7 @@ import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
+import { uploadFile, type PresignedUploadBody } from './helpers/upload';
 
 import type { INestApplication } from '@nestjs/common';
 
@@ -41,19 +42,15 @@ describe('Tipo de contenido de subidas y descargas (e2e)', () => {
       .send({ type: 'other', mimeType: 'application/pdf', fileName: 'a.pdf', sizeBytes: 100 });
     expect([200, 201]).toContain(presign.status);
 
-    const wrong = await fetch(presign.body.uploadUrl as string, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'text/html' },
-      body: PDF_WITH_HTML,
-    });
+    const signed = presign.body as PresignedUploadBody;
+    const wrong = await uploadFile(
+      { ...signed, formFields: { ...signed.formFields, 'Content-Type': 'text/html' } },
+      PDF_WITH_HTML,
+    );
     expect(wrong.status).toBe(403);
 
-    const right = await fetch(presign.body.uploadUrl as string, {
-      method: 'PUT',
-      headers: presign.body.requiredHeaders as Record<string, string>,
-      body: PDF_WITH_HTML,
-    });
-    expect(right.status).toBe(200);
+    const right = await uploadFile(signed, PDF_WITH_HTML);
+    expect(right.ok).toBe(true);
     expect(owner.accessToken).toBeTruthy();
   });
 
@@ -64,11 +61,11 @@ describe('Tipo de contenido de subidas y descargas (e2e)', () => {
       .post(`/facilities/${facilityId}/images/upload-url`)
       .set(auth)
       .send({ mimeType: 'image/jpeg', sizeBytes: 100 });
-    const wrong = await fetch(presign.body.uploadUrl as string, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'text/html' },
-      body: '<html></html>',
-    });
+    const signed = presign.body as PresignedUploadBody;
+    const wrong = await uploadFile(
+      { ...signed, formFields: { ...signed.formFields, 'Content-Type': 'text/html' } },
+      '<html></html>',
+    );
     expect(wrong.status).toBe(403);
   });
 

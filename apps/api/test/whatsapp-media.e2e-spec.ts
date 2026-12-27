@@ -5,6 +5,7 @@ import { PrismaAdminService } from '../src/modules/database/prisma-admin.service
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { cleanupTestTenants, setTenantFeatureOverride } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
+import { uploadFile } from './helpers/upload';
 
 import type { INestApplication } from '@nestjs/common';
 
@@ -125,11 +126,7 @@ describe('WhatsApp: fotos y documentos (e2e)', () => {
       .set(auth)
       .send({ mimeType: 'application/pdf', filename: 'contrato.pdf', size: pdf.length })
       .expect(201);
-    const put = await fetch(up.body.uploadUrl as string, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/pdf' },
-      body: pdf,
-    });
+    const put = await uploadFile(up.body, pdf);
     expect(put.ok).toBe(true);
     const sent = await request(app.getHttpServer())
       .post(`/whatsapp/conversations/${convId}/media`)
@@ -161,11 +158,7 @@ describe('WhatsApp: fotos y documentos (e2e)', () => {
       .post(`/whatsapp/conversations/${convId}/media/upload-url`)
       .set(auth)
       .send({ mimeType: 'image/png', filename: 'foto.png', size: 10 });
-    await fetch(fake.body.uploadUrl as string, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'image/png' },
-      body: Buffer.from('no es una foto'),
-    });
+    await uploadFile(fake.body, Buffer.from('no es una foto'));
     const bad = await request(app.getHttpServer())
       .post(`/whatsapp/conversations/${convId}/media`)
       .set(auth)

@@ -9,6 +9,7 @@ import { madridToday } from './helpers/madrid-date';
 import { extractToken, waitForEmail } from './helpers/mailpit';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
+import { uploadFile } from './helpers/upload';
 
 import type { INestApplication } from '@nestjs/common';
 
@@ -189,11 +190,7 @@ describe('Mejoras de Trasteros (e2e)', () => {
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
       'base64',
     );
-    const put = await fetch(up.body.uploadUrl as string, {
-      method: 'PUT',
-      headers: up.body.requiredHeaders as Record<string, string>,
-      body: png,
-    });
+    const put = await uploadFile(up.body, png);
     expect(put.ok).toBe(true);
 
     const saved = await http()

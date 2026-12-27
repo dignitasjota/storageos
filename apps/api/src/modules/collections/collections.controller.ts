@@ -531,7 +531,11 @@ export class CollectionsController {
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() body: RequestCaseFileUploadDto,
-  ): Promise<{ uploadUrl: string; objectKey: string }> {
+  ): Promise<{
+    uploadUrl: string;
+    formFields: Record<string, string> | null;
+    objectKey: string;
+  }> {
     return this.service.requestFileUpload(user.tenantId, id, body, user.facilityScope ?? null);
   }
 

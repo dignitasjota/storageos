@@ -9,6 +9,7 @@ import type {
 } from '@storageos/shared';
 
 import { apiFetch } from '@/lib/auth/api';
+import { uploadToStorage } from '@/lib/upload';
 
 const brandingKey = ['settings', 'tenant', 'branding'] as const;
 
@@ -45,11 +46,7 @@ export function useUploadTenantFavicon() {
           json: { mimeType },
         },
       );
-      const put = await fetch(up.uploadUrl, {
-        method: 'PUT',
-        headers: up.requiredHeaders,
-        body: file,
-      });
+      const put = await uploadToStorage(up, file);
       if (!put.ok) throw new Error('upload_failed');
       return apiFetch<TenantBrandingResponse>('/settings/tenant/branding/favicon', {
         method: 'PUT',
@@ -82,11 +79,7 @@ export function useUploadTenantOgImage() {
         '/settings/tenant/branding/og-image-upload-url',
         { method: 'POST', json: { mimeType } },
       );
-      const put = await fetch(up.uploadUrl, {
-        method: 'PUT',
-        headers: up.requiredHeaders,
-        body: file,
-      });
+      const put = await uploadToStorage(up, file);
       if (!put.ok) throw new Error('upload_failed');
       return apiFetch<TenantBrandingResponse>('/settings/tenant/branding/og-image', {
         method: 'PUT',
@@ -119,11 +112,7 @@ export function useUploadTenantLogo() {
         '/settings/tenant/branding/logo-upload-url',
         { method: 'POST', json: { mimeType } },
       );
-      const put = await fetch(up.uploadUrl, {
-        method: 'PUT',
-        headers: up.requiredHeaders,
-        body: file,
-      });
+      const put = await uploadToStorage(up, file);
       if (!put.ok) throw new Error('upload_failed');
       return apiFetch<TenantBrandingResponse>('/settings/tenant/branding/logo', {
         method: 'PUT',

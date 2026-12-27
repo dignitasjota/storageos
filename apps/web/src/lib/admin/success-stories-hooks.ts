@@ -17,6 +17,8 @@ import type {
   UpdateSuccessStoryInput,
 } from '@storageos/shared';
 
+import { uploadToStorage } from '@/lib/upload';
+
 /** Panel admin → Casos de éxito (trasteros.pro/casos-de-exito). */
 const KEY = ['admin', 'platform', 'success-stories'] as const;
 
@@ -100,11 +102,7 @@ export function useUploadSuccessStoryImage(id: string) {
           },
         },
       );
-      const put = await fetch(up.uploadUrl, {
-        method: 'PUT',
-        headers: up.requiredHeaders,
-        body: file,
-      });
+      const put = await uploadToStorage(up, file);
       if (!put.ok) throw new Error('No se pudo subir la imagen');
       return { key: up.key, url: up.url };
     },

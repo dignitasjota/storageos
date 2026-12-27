@@ -1647,6 +1647,8 @@ export interface PlatformLogoUploadDto {
   uploadUrl: string;
   key: string;
   requiredHeaders: Record<string, string>;
+  /** Campos del formulario firmado; null = subida con PUT. */
+  formFields: Record<string, string> | null;
 }
 
 export interface PlatformFounderOfferDto {

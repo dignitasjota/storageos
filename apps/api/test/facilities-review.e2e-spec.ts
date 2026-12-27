@@ -14,6 +14,7 @@ import { madridToday } from './helpers/madrid-date';
 import { extractToken, waitForEmail } from './helpers/mailpit';
 import { cleanupTestTenants, setTenantFeatureOverride } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
+import { uploadFile } from './helpers/upload';
 
 import type { INestApplication } from '@nestjs/common';
 
@@ -395,7 +396,7 @@ describe('Revisión de Locales (e2e)', () => {
     const half = await patch({ latitude: 40.4 });
     expect(half.status).toBe(400);
     expect(half.body.code).toBe('coordinates_incomplete');
-    await patch({ latitude: 40.4, longitude: -3.7 }).then((r) => expect(r.status).toBe(200));
+    await patch({ latitude: 40.4, longitude: -3.7 }).then((r) => expect(r.ok).toBe(true));
     const cleared = await patch({ latitude: null, longitude: null });
     expect(cleared.status).toBe(200);
     expect(cleared.body).toMatchObject({ latitude: null, longitude: null });
@@ -592,22 +593,14 @@ describe('Revisión de Locales (e2e)', () => {
     expect(missing.status).toBe(400);
     expect(missing.body.code).toBe('file_not_uploaded');
 
-    await fetch(first.uploadUrl, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'image/png' },
-      body: PNG,
-    });
-    await setPlan(first.publicUrl).then((r) => expect(r.status).toBe(200));
+    await uploadFile(first, PNG);
+    await setPlan(first.publicUrl).then((r) => expect(r.ok).toBe(true));
     const firstKey = files.keyFromPublicUrl('plans', first.publicUrl)!;
 
     // Cambiarlo borra el anterior.
     const second = await upload();
-    await fetch(second.uploadUrl, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'image/png' },
-      body: PNG,
-    });
-    await setPlan(second.publicUrl).then((r) => expect(r.status).toBe(200));
+    await uploadFile(second, PNG);
+    await setPlan(second.publicUrl).then((r) => expect(r.ok).toBe(true));
     await expect(files.getObject({ bucket: 'plans', key: firstKey })).rejects.toBeTruthy();
 
     const removed = await http().delete(`/floors/${floor.body.id}/plan`).set(s.auth).expect(200);
@@ -643,11 +636,7 @@ describe('Revisión de Locales (e2e)', () => {
     const big = await presign();
     const bytes = Buffer.alloc(2 * 1024 * 1024 + 1);
     JPEG.copy(bytes);
-    await fetch(big.uploadUrl, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'image/jpeg' },
-      body: bytes,
-    });
+    await uploadFile(big, bytes);
     const tooBig = await http()
       .put(`/facilities/${s.facilityId}/images`)
       .set(s.auth)
@@ -656,17 +645,9 @@ describe('Revisión de Locales (e2e)', () => {
     expect(tooBig.body.code).toBe('file_too_large');
 
     const one = await presign();
-    await fetch(one.uploadUrl, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'image/jpeg' },
-      body: JPEG,
-    });
+    await uploadFile(one, JPEG);
     const two = await presign();
-    await fetch(two.uploadUrl, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'image/jpeg' },
-      body: JPEG,
-    });
+    await uploadFile(two, JPEG);
     await http()
       .put(`/facilities/${s.facilityId}/images`)
       .set(s.auth)

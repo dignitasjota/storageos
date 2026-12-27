@@ -55,13 +55,14 @@ export class CustomerDocumentsService {
       input.mimeType,
       input.fileName,
     );
-    const { uploadUrl, expiresIn } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, expiresIn, formFields } = await this.files.getPresignedUpload({
       bucket: 'uploads',
       key,
       contentType: input.mimeType,
     });
     return {
       uploadUrl,
+      formFields,
       publicUrl: this.files.buildPublicUrl('uploads', key),
       expiresIn,
       requiredHeaders: { 'Content-Type': input.mimeType },

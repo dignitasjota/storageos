@@ -564,16 +564,20 @@ export class PromoLandingsService {
     id: string;
     mimeType: string;
     sizeBytes: number;
-  }): Promise<{ uploadUrl: string; key: string; expiresIn: number }> {
+  }): Promise<{
+    uploadUrl: string;
+    formFields: Record<string, string> | null;
+    key: string;
+    expiresIn: number;
+  }> {
     await this.findOrThrow(args.tenantId, args.id);
     const key = this.files.buildPromoLandingImageKey(args.tenantId, args.id, args.mimeType);
-    const { uploadUrl, expiresIn } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, expiresIn, formFields } = await this.files.getPresignedUpload({
       bucket: 'public',
       key,
       contentType: args.mimeType,
-      contentLengthRange: { min: 1, max: args.sizeBytes },
     });
-    return { uploadUrl, key, expiresIn };
+    return { uploadUrl, formFields, key, expiresIn };
   }
 
   async setImage(tenantId: string, id: string, key: string | null): Promise<PromoLandingDto> {

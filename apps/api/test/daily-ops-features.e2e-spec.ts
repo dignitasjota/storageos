@@ -11,6 +11,7 @@ import { createFacilityWithUnits } from './helpers/facility-fixtures';
 import { deleteAllMessages, waitForEmail } from './helpers/mailpit';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
+import { uploadFile } from './helpers/upload';
 
 import type { INestApplication } from '@nestjs/common';
 
@@ -57,11 +58,7 @@ describe('Operaciones diarias: mejoras (e2e)', () => {
   /** Sube un PNG por la URL firmada y devuelve lo que hay que registrar. */
   async function upload(path: string, auth: Record<string, string>) {
     const presign = await http().post(path).set(auth).send({ mimeType: 'image/png' }).expect(200);
-    await fetch(presign.body.uploadUrl as string, {
-      method: 'PUT',
-      headers: presign.body.requiredHeaders as Record<string, string>,
-      body: PNG,
-    });
+    await uploadFile(presign.body, PNG);
     return { key: presign.body.key as string, mimeType: 'image/png', filename: 'foto.png' };
   }
 

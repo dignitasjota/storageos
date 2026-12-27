@@ -512,19 +512,24 @@ export class PlatformSuccessStoriesService {
   async requestImageUpload(
     id: string,
     args: { mimeType: string; sizeBytes: number; fileName?: string },
-  ): Promise<{ uploadUrl: string; key: string; url: string; expiresIn: number }> {
+  ): Promise<{
+    uploadUrl: string;
+    formFields: Record<string, string> | null;
+    key: string;
+    url: string;
+    expiresIn: number;
+  }> {
     await this.findOrThrow(id);
     const ext =
       args.mimeType === 'image/png' ? 'png' : args.mimeType === 'image/jpeg' ? 'jpg' : 'webp';
     const name = args.fileName ? blogImageFileName(args.fileName) : '';
     const key = `${imagePrefix(id)}${randomUUID().slice(0, 8)}/${name || 'imagen'}.${ext}`;
-    const { uploadUrl, expiresIn } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, expiresIn, formFields } = await this.files.getPresignedUpload({
       bucket: 'public',
       key,
       contentType: args.mimeType,
-      contentLengthRange: { min: 1, max: args.sizeBytes },
     });
-    return { uploadUrl, key, url: this.files.buildPublicUrl('public', key), expiresIn };
+    return { uploadUrl, formFields, key, url: this.files.buildPublicUrl('public', key), expiresIn };
   }
 
   /** Enlace para ver el caso como el visitante, aunque sea un borrador (30 min). */

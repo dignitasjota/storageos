@@ -1017,16 +1017,20 @@ export class FacilitiesService {
     facilityId: string;
     mimeType: string;
     sizeBytes: number;
-  }): Promise<{ uploadUrl: string; key: string; expiresIn: number }> {
+  }): Promise<{
+    uploadUrl: string;
+    formFields: Record<string, string> | null;
+    key: string;
+    expiresIn: number;
+  }> {
     await this.requireFacility(args.tenantId, args.facilityId);
     const key = this.files.buildFacilityImageKey(args.tenantId, args.facilityId, args.mimeType);
-    const { uploadUrl, expiresIn } = await this.files.getPresignedPutUrl({
+    const { uploadUrl, expiresIn, formFields } = await this.files.getPresignedUpload({
       bucket: 'public',
       key,
       contentType: args.mimeType,
-      contentLengthRange: { min: 1, max: args.sizeBytes },
     });
-    return { uploadUrl, key, expiresIn };
+    return { uploadUrl, formFields, key, expiresIn };
   }
 
   /** Fija la lista completa de imágenes (añadir/quitar/reordenar) por sus keys. */

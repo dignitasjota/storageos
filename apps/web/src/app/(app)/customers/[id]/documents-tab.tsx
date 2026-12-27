@@ -32,6 +32,7 @@ import {
   useRequestCustomerDocumentUpload,
 } from '@/lib/customers/hooks';
 import { formatDate } from '@/lib/format';
+import { uploadToStorage } from '@/lib/upload';
 
 const DOC_TYPES: Array<{ value: CustomerDocumentTypeValue; label: string }> = [
   { value: 'id_front', label: 'DNI/NIE — anverso' },
@@ -100,7 +101,7 @@ export function CustomerDocumentsTab({ customerId }: { customerId: string }) {
       return;
     }
     try {
-      const { uploadUrl, publicUrl, requiredHeaders } = await requestUpload.mutateAsync({
+      const { publicUrl, ...presign } = await requestUpload.mutateAsync({
         id: customerId,
         input: {
           type: typeRef.current,
@@ -109,11 +110,7 @@ export function CustomerDocumentsTab({ customerId }: { customerId: string }) {
           fileName: file.name,
         },
       });
-      const res = await fetch(uploadUrl, {
-        method: 'PUT',
-        headers: requiredHeaders,
-        body: file,
-      });
+      const res = await uploadToStorage(presign, file);
       if (!res.ok) throw new Error(`upload ${res.status}`);
       await register.mutateAsync({
         id: customerId,

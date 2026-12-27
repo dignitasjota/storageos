@@ -11,6 +11,8 @@ import type {
   WebSettingsResponse,
 } from '@storageos/shared';
 
+import { uploadToStorage } from '@/lib/upload';
+
 export const webSettingsKey = ['settings', 'web'] as const;
 const key = webSettingsKey;
 
@@ -47,11 +49,7 @@ export function useUploadWebHeroImage() {
         method: 'POST',
         json: { slot, mimeType },
       });
-      const put = await fetch(up.uploadUrl, {
-        method: 'PUT',
-        headers: up.requiredHeaders,
-        body: compressed,
-      });
+      const put = await uploadToStorage(up, compressed);
       if (!put.ok) throw new Error('upload_failed');
       return apiFetch<WebSettingsResponse>('/settings/tenant/web/hero-image', {
         method: 'PUT',
