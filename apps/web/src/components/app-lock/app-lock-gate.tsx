@@ -1,6 +1,7 @@
 'use client';
 
 import { browserSupportsWebAuthn } from '@simplewebauthn/browser';
+import { useQueryClient } from '@tanstack/react-query';
 import { Fingerprint, Loader2, Lock, ShieldCheck, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -8,9 +9,19 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { unlockWithPasskey, unlockWithPin, useAppLockStatus } from '@/lib/app-lock/hooks';
-import { appIdleExpired, clearAppActivity, markAppActive } from '@/lib/app-lock/idle';
-import { ApiError } from '@/lib/auth/api';
+import {
+  armAppLock,
+  unlockWithPasskey,
+  unlockWithPin,
+  useAppLockStatus,
+} from '@/lib/app-lock/hooks';
+import {
+  APP_LOCKED_EVENT,
+  appIdleExpired,
+  clearAppActivity,
+  markAppActive,
+} from '@/lib/app-lock/idle';
+import { ApiError, apiFetch } from '@/lib/auth/api';
 import { useMe } from '@/lib/auth/hooks';
 import { useAuthStore } from '@/lib/auth/store';
 import { isInstalledApp } from '@/lib/pwa/installed';
@@ -27,6 +38,15 @@ export function AppLockGate({ children }: { children: ReactNode }) {
   const [installed, setInstalled] = useState(false);
   // `true` si al abrir/volver ya había pasado el tiempo sin uso.
   const [idleLocked, setIdleLocked] = useState(false);
+  // Lo ha dicho el servidor: vale también en el navegador que comparte la
+  // sesión de la app (en Android comparten cookies).
+  const [serverLocked, setServerLocked] = useState(false);
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    const lock = () => setServerLocked(true);
+    window.addEventListener(APP_LOCKED_EVENT, lock);
+    return () => window.removeEventListener(APP_LOCKED_EVENT, lock);
+  }, []);
   useEffect(() => {
     const app = isInstalledApp();
     setInstalled(app);
@@ -35,7 +55,12 @@ export function AppLockGate({ children }: { children: ReactNode }) {
     else markAppActive();
   }, []);
 
-  const status = useAppLockStatus(installed);
+  const locked = serverLocked || (installed && idleLocked);
+  useEffect(() => {
+    if (installed && !locked) void armAppLock();
+  }, [installed, locked]);
+
+  const status = useAppLockStatus(installed || serverLocked);
   const hasMethod = Boolean(status.data && (status.data.pinSet || status.data.passkeys.length > 0));
 
   // Actividad: al tocar o escribir, y al irse a segundo plano (lo último que
@@ -70,9 +95,12 @@ export function AppLockGate({ children }: { children: ReactNode }) {
   const unlock = useCallback(() => {
     markAppActive();
     setIdleLocked(false);
-  }, []);
+    setServerLocked(false);
+    // Lo que se pidió con la app bloqueada falló: se vuelve a pedir.
+    void queryClient.invalidateQueries();
+  }, [queryClient]);
 
-  if (installed && idleLocked) {
+  if (locked) {
     if (status.isLoading) return <LockSplash />;
     // Sin forma de desbloquear (o no se pudo saber), no se bloquea.
     if (hasMethod && status.data) {
@@ -118,7 +146,9 @@ function LockScreen({
   const [error, setError] = useState<string | null>(null);
   const passkeyOk = hasPasskey && browserSupportsWebAuthn();
 
-  const goToLogin = useCallback(() => {
+  const goToLogin = useCallback(async () => {
+    // Se cierra la sesión bloqueada: si no, el login podría devolver a ella.
+    await apiFetch<void>('/auth/logout', { method: 'POST' }).catch(() => undefined);
     useAuthStore.getState().clear();
     clearAppActivity();
     router.replace('/login?reason=locked');
@@ -127,7 +157,7 @@ function LockScreen({
   const handleError = (err: unknown, fallback: string) => {
     if (err instanceof ApiError) {
       if (err.body.code === 'app_lock_exhausted' || err.statusCode === 401) {
-        goToLogin();
+        void goToLogin();
         return;
       }
       setError(err.body.message);
@@ -231,7 +261,7 @@ function LockScreen({
 
         <button
           type="button"
-          onClick={goToLogin}
+          onClick={() => void goToLogin()}
           className="text-sm text-muted-foreground underline-offset-4 hover:underline"
         >
           Entrar con mi contraseña

@@ -21,6 +21,7 @@ import {
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
 
+import { AllowWhileAppLocked } from '../../common/decorators/allow-while-app-locked.decorator';
 import {
   type AuthenticatedUser,
   CurrentUser,
@@ -60,9 +61,20 @@ function extractMeta(req: Request): RequestMeta {
 export class AppLockController {
   constructor(private readonly appLock: AppLockService) {}
 
+  @AllowWhileAppLocked()
   @Get()
   status(@CurrentUser() user: AuthenticatedUser): Promise<AppLockStatusDto> {
     return this.appLock.status(user.tenantId, user.sub);
+  }
+
+  /**
+   * La app instalada lo llama al abrirse: desde entonces el servidor aplica el
+   * bloqueo por inactividad a esa sesión (la web anterior no lo llama).
+   */
+  @Post('arm')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async arm(@CurrentUser() user: AuthenticatedUser): Promise<void> {
+    await this.appLock.arm(user.tenantId, user.sub, user.sessionId);
   }
 
   @Put('pin')
@@ -115,6 +127,7 @@ export class AppLockController {
     await this.appLock.removePasskey(user.tenantId, user.sub, id, extractMeta(req));
   }
 
+  @AllowWhileAppLocked()
   @Post('unlock/options')
   @HttpCode(HttpStatus.OK)
   unlockOptions(
@@ -123,6 +136,7 @@ export class AppLockController {
     return this.appLock.unlockOptions(user.tenantId, user.sub);
   }
 
+  @AllowWhileAppLocked()
   @ThrottleLogin()
   @Post('unlock/passkey')
   @HttpCode(HttpStatus.OK)
@@ -134,9 +148,11 @@ export class AppLockController {
       user.tenantId,
       user.sub,
       body.response as unknown as AuthenticationResponseJSON,
+      user.sessionId,
     );
   }
 
+  @AllowWhileAppLocked()
   @ThrottleLogin()
   @Post('unlock/pin')
   @HttpCode(HttpStatus.OK)
@@ -145,6 +161,12 @@ export class AppLockController {
     @Body() body: UnlockWithPinDto,
     @Req() req: Request,
   ): Promise<AppLockUnlockResultDto> {
-    return this.appLock.unlockWithPin(user.tenantId, user.sub, body.pin, extractMeta(req));
+    return this.appLock.unlockWithPin(
+      user.tenantId,
+      user.sub,
+      body.pin,
+      extractMeta(req),
+      user.sessionId,
+    );
   }
 }

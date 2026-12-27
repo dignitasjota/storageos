@@ -32,6 +32,7 @@ describe('TokensService', () => {
         permissions: ['invoices:read'],
         facilityScope: null,
         tenantRoleId: null,
+        sessionId: 'session-1',
       });
       expect(typeof token).toBe('string');
       expect(expiresIn).toBe(ACCESS_TTL);
@@ -54,6 +55,7 @@ describe('TokensService', () => {
         permissions: [],
         facilityScope: null,
         tenantRoleId: null,
+        sessionId: 'session-1',
       });
       await expect(b.verifyAccess(token)).rejects.toBeInstanceOf(UnauthorizedException);
     });
@@ -67,6 +69,7 @@ describe('TokensService', () => {
         permissions: [],
         facilityScope: null,
         tenantRoleId: null,
+        sessionId: 'session-1',
       });
       await expect(svc.verifyAccess(token)).rejects.toBeInstanceOf(UnauthorizedException);
     });

@@ -30,6 +30,7 @@ const SESSION_ONLY: Record<string, Exemptions> = {
     TwoFactorController: ['status', 'setup', 'verify', 'disable', 'regenerate'],
     AppLockController: [
       'status',
+      'arm',
       'setPin',
       'removePin',
       'registrationOptions',
@@ -259,9 +260,7 @@ const PUBLIC: Record<string, Exemptions> = {
 };
 
 /** Sin permiso y pendientes de decidir si lo necesitan. No añadir más. */
-const PENDING: Exemptions = {
-  WhatsappConversationsController: ['unreadCount'],
-};
+const PENDING: Exemptions = {};
 
 interface Route {
   id: string;

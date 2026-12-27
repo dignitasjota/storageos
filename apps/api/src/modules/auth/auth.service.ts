@@ -58,6 +58,7 @@ import { SecurityEventsService } from '../security-events/security-events.servic
 
 import { AuditService } from './audit.service';
 import { PasswordResetTokensService } from './password-reset-tokens.service';
+import { sessionFamily } from './session-family';
 import { SessionsService } from './sessions.service';
 import { liveFacilityScope } from './strategies/jwt.strategy';
 import { TokensService } from './tokens.service';
@@ -584,6 +585,7 @@ export class AuthService {
       permissions: await this.resolvePermissions(result.tenantId, user),
       facilityScope: await this.resolveFacilityScope(result.tenantId, user.id),
       tenantRoleId: user.tenantRoleId,
+      sessionId: sessionFamily(result.session),
     });
 
     return {
@@ -799,6 +801,7 @@ export class AuthService {
     await this.sessions.revoke({
       tenantId: args.tenantId,
       sessionId: args.sessionId,
+      userId: args.userId,
       reason: 'logout',
     });
     await this.audit.write({
@@ -1243,7 +1246,7 @@ export class AuthService {
   ): Promise<AuthFlowResult<AuthSuccessResponse>> {
     // Día de uso del panel (para la actividad del equipo en Salud).
     if (options.countsAsActivity !== false) await recordTeamActivityDay(this.admin, user);
-    const { refreshToken } = await this.sessions.createForLogin({
+    const { session, refreshToken } = await this.sessions.createForLogin({
       tenantId: tenant.id,
       userId: user.id,
       userAgent: meta.userAgent,
@@ -1257,6 +1260,7 @@ export class AuthService {
       permissions: await this.resolvePermissions(tenant.id, user),
       facilityScope: await this.resolveFacilityScope(tenant.id, user.id),
       tenantRoleId: user.tenantRoleId,
+      sessionId: session.id,
     });
 
     return {
