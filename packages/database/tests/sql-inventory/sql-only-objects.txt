@@ -7,6 +7,11 @@ check | access_orders | access_orders_ref_check | CHECK (((kind = ANY (ARRAY['op
 check | access_orders | access_orders_status_check | CHECK ((status = ANY (ARRAY['pending'::text, 'delivered'::text, 'applied'::text, 'failed'::text, 'unconfirmed'::text, 'expired'::text, 'superseded'::text])))
 check | cash_movements | cash_movements_amount_check | CHECK ((amount > (0)::numeric))
 check | contract_insurance_periods | contract_insurance_periods_dates_check | CHECK (((ends_on IS NULL) OR (ends_on >= starts_on)))
+check | contracts | contracts_deposit_amount_check | CHECK ((deposit_amount >= (0)::numeric))
+check | contracts | contracts_deposit_returned_check | CHECK (((deposit_returned_amount >= (0)::numeric) AND (deposit_returned_amount <= deposit_amount)))
+check | contracts | contracts_irpf_pct_check | CHECK (((irpf_retention_pct >= (0)::numeric) AND (irpf_retention_pct <= (100)::numeric)))
+check | contracts | contracts_prepay_pct_check | CHECK (((prepay_discount_pct >= (0)::numeric) AND (prepay_discount_pct <= (100)::numeric)))
+check | contracts | contracts_price_monthly_check | CHECK ((price_monthly >= (0)::numeric))
 check | customers | customers_bill_to_complete | CHECK (((bill_to_name IS NULL) = (bill_to_tax_id IS NULL)))
 check | expense_budgets | expense_budgets_monthly_amount_check | CHECK ((monthly_amount >= (0)::numeric))
 check | fiscal_period_closures | fiscal_period_closures_quarter_check | CHECK (((quarter >= 1) AND (quarter <= 4)))
@@ -20,10 +25,20 @@ check | gateway_releases | gateway_releases_channel_check | CHECK ((channel = AN
 check | gateway_releases | gateway_releases_rollout_percent_check | CHECK (((rollout_percent >= 1) AND (rollout_percent <= 100)))
 check | gateways | gateways_connection_mode_check | CHECK ((connection_mode = ANY (ARRAY['raspberry'::text, 'vpn'::text, 'public_ip'::text])))
 check | gateways | gateways_update_channel_check | CHECK ((update_channel = ANY (ARRAY['stable'::text, 'testing'::text, 'paused'::text])))
+check | invoice_items | invoice_items_tax_rate_check | CHECK (((tax_rate >= (0)::numeric) AND (tax_rate <= (100)::numeric)))
+check | invoice_refunds | invoice_refunds_amount_check | CHECK ((amount > (0)::numeric))
+check | invoices | invoices_amount_paid_check | CHECK (((amount_paid >= (0)::numeric) OR (total < (0)::numeric)))
+check | invoices | invoices_amount_refunded_check | CHECK (((amount_refunded >= (0)::numeric) OR (total < (0)::numeric)))
+check | invoices | invoices_kind_check | CHECK ((kind = ANY (ARRAY['invoice'::text, 'deposit_receipt'::text, 'legacy_balance'::text])))
+check | invoices | invoices_withholding_pct_check | CHECK (((withholding_pct >= (0)::numeric) AND (withholding_pct <= (100)::numeric)))
 check | legacy_invoices | legacy_invoices_status_check | CHECK ((status = ANY (ARRAY['paid'::text, 'pending'::text, 'cancelled'::text])))
+check | payment_plans | payment_plans_status_check | CHECK ((status = ANY (ARRAY['active'::text, 'completed'::text, 'broken'::text, 'cancelled'::text])))
+check | payments | payments_amount_positive_check | CHECK ((amount > (0)::numeric))
+check | payments | payments_refunded_amount_check | CHECK (((refunded_amount >= (0)::numeric) AND (refunded_amount <= amount)))
 check | platform_email_settings | platform_email_settings_health_pct_check | CHECK (((health_bounce_pct > (0)::double precision) AND (health_bounce_pct <= (100)::double precision) AND (health_complaint_pct > (0)::double precision) AND (health_complaint_pct <= (100)::double precision) AND (health_failure_pct > (0)::double precision) AND (health_failure_pct <= (100)::double precision) AND (health_min_volume >= 1)))
 check | platform_email_settings | platform_email_settings_provider_check | CHECK (((provider IS NULL) OR (provider = ANY (ARRAY['brevo'::text, 'resend'::text]))))
 check | platform_help_misses | platform_help_misses_kind_check | CHECK ((kind = ANY (ARRAY['search'::text, 'route'::text, 'assistant'::text])))
+check | platform_invoices | platform_invoices_status_check | CHECK ((status = ANY (ARRAY['issued'::text, 'rectified'::text, 'cancelled'::text])))
 check | platform_maintenances | platform_maintenances_window_check | CHECK (((ends_at > starts_at) AND (announce_from <= starts_at)))
 check | platform_news_opt_outs | platform_news_opt_outs_email_lower | CHECK ((email = lower(btrim(email))))
 check | platform_nps_responses | platform_nps_responses_score_check | CHECK (((score IS NULL) OR ((score >= 0) AND (score <= 10))))
@@ -39,15 +54,20 @@ check | platform_webhook_settings | platform_webhook_settings_retention_range | 
 check | platform_webhook_settings | platform_webhook_settings_single_row | CHECK ((id = 1))
 check | product_update_reactions | product_update_reactions_value_check | CHECK ((value = ANY (ARRAY['up'::text, 'down'::text])))
 check | push_subscriptions | push_subscriptions_owner_check | CHECK (((customer_id IS NULL) <> (user_id IS NULL)))
+check | redsys_orders | redsys_orders_status_check | CHECK ((status = ANY (ARRAY['pending'::text, 'charging'::text, 'replaced'::text, 'expired'::text, 'paid'::text, 'failed'::text])))
 check | reviews | reviews_nps_score_range | CHECK (((nps_score IS NULL) OR ((nps_score >= 0) AND (nps_score <= 10))))
 check | reviews | reviews_rating_range | CHECK (((rating IS NULL) OR ((rating >= 1) AND (rating <= 5))))
 check | sales_assignments | sales_assignments_target_check | CHECK (((tenant_id IS NOT NULL) OR (lead_id IS NOT NULL)))
 check | seo_ai_conversations | seo_ai_conversations_owner_check | CHECK (((user_id IS NULL) <> (super_admin_id IS NULL)))
+check | sepa_mandates | sepa_mandates_status_check | CHECK ((status = ANY (ARRAY['active'::text, 'replacing'::text, 'cancelled'::text, 'expired'::text])))
+check | sepa_remittance_items | sepa_remittance_items_status_check | CHECK ((status = ANY (ARRAY['pending'::text, 'collected'::text, 'failed'::text, 'returned'::text, 'cancelled'::text, 'unapplied'::text])))
+check | sepa_remittances | sepa_remittances_status_check | CHECK ((status = ANY (ARRAY['generated'::text, 'confirmed'::text, 'cancelled'::text])))
 check | super_admin_known_devices | super_admin_known_devices_kind_check | CHECK ((kind = ANY (ARRAY['ip'::text, 'device'::text])))
 check | support_tickets | support_tickets_closed_reason_check | CHECK (((closed_reason IS NULL) OR (closed_reason = ANY (ARRAY['tenant'::text, 'admin'::text, 'inactivity'::text, 'resolved'::text, 'merged'::text]))))
 check | system_maintenance | system_maintenance_single_row | CHECK ((id = 1))
 check | tenant_addon_trials | tenant_addon_trials_source_check | CHECK ((source = ANY (ARRAY['admin'::text, 'self'::text])))
 check | tenant_email_domains | tenant_email_domains_status_check | CHECK ((status = ANY (ARRAY['pending'::text, 'verified'::text, 'failed'::text])))
+check | tenant_subscription_payments | tenant_subscription_payments_status_check | CHECK ((status = ANY (ARRAY['paid'::text, 'pending'::text, 'failed'::text, 'void'::text, 'voided'::text, 'refunded'::text, 'partially_refunded'::text])))
 check | tenant_subscriptions | tenant_subscriptions_billing_cycle_check | CHECK ((billing_cycle = ANY (ARRAY['monthly'::text, 'yearly'::text])))
 check | tenant_subscriptions | tenant_subscriptions_scheduled_billing_cycle_check | CHECK (((scheduled_billing_cycle IS NULL) OR (scheduled_billing_cycle = ANY (ARRAY['monthly'::text, 'yearly'::text]))))
 check | tenants | tenants_invoicing_mode_check | CHECK ((invoicing_mode = ANY (ARRAY['app'::text, 'holded'::text])))
@@ -75,15 +95,18 @@ foreign_key | contract_inspection_photos | contract_checkout_photos_contract_id_
 foreign_key | contract_inspection_photos | contract_checkout_photos_created_by_user_id_fkey | FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
 foreign_key | contract_inspection_photos | contract_checkout_photos_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
 foreign_key | contracts | contracts_customer_id_tenant_fkey | FOREIGN KEY (tenant_id, customer_id) REFERENCES customers(tenant_id, id) ON DELETE RESTRICT
+foreign_key | contracts | contracts_deposit_service_invoice_id_fkey | FOREIGN KEY (deposit_service_invoice_id) REFERENCES invoices(id) ON DELETE SET NULL
 foreign_key | contracts | contracts_unit_id_tenant_fkey | FOREIGN KEY (tenant_id, unit_id) REFERENCES units(tenant_id, id) ON DELETE RESTRICT
 foreign_key | facility_documents | facility_documents_user_id_fkey | FOREIGN KEY (uploaded_by_user_id) REFERENCES users(id) ON DELETE SET NULL
 foreign_key | gateway_maintenance_sessions | gateway_maintenance_sessions_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
 foreign_key | gateway_support_logs | gateway_support_logs_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+foreign_key | invoice_items | invoice_items_related_unit_id_fkey | FOREIGN KEY (related_unit_id) REFERENCES units(id) ON DELETE SET NULL
+foreign_key | invoice_series | invoice_series_facility_id_fkey | FOREIGN KEY (facility_id) REFERENCES facilities(id) ON DELETE SET NULL
 foreign_key | invoices | invoices_contract_id_tenant_fkey | FOREIGN KEY (tenant_id, contract_id) REFERENCES contracts(tenant_id, id) ON DELETE SET NULL (contract_id)
 foreign_key | invoices | invoices_customer_id_tenant_fkey | FOREIGN KEY (tenant_id, customer_id) REFERENCES customers(tenant_id, id) ON DELETE RESTRICT
 foreign_key | legacy_invoice_batches | legacy_invoice_batches_created_by_user_id_fkey | FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
 foreign_key | legacy_invoices | legacy_invoices_balance_invoice_id_fkey | FOREIGN KEY (balance_invoice_id) REFERENCES invoices(id) ON UPDATE CASCADE ON DELETE SET NULL
-foreign_key | payments | payments_invoice_id_tenant_fkey | FOREIGN KEY (tenant_id, invoice_id) REFERENCES invoices(tenant_id, id) ON DELETE SET NULL (invoice_id)
+foreign_key | payments | payments_invoice_id_tenant_fkey | FOREIGN KEY (tenant_id, invoice_id) REFERENCES invoices(tenant_id, id)
 foreign_key | platform_addon_offers | platform_addon_offers_addon_id_fkey | FOREIGN KEY (addon_id) REFERENCES subscription_addons(id) ON UPDATE CASCADE ON DELETE CASCADE
 foreign_key | platform_addon_offers | platform_addon_offers_super_admin_id_fkey | FOREIGN KEY (super_admin_id) REFERENCES super_admins(id) ON UPDATE CASCADE ON DELETE SET NULL
 foreign_key | platform_addon_offers | platform_addon_offers_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
@@ -93,6 +116,7 @@ foreign_key | platform_banner_dismissals | platform_banner_dismissals_user_id_fk
 foreign_key | platform_banner_views | platform_banner_views_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
 foreign_key | platform_banner_views | platform_banner_views_user_id_fkey | FOREIGN KEY (user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
 foreign_key | platform_coupon_redemptions | platform_coupon_redemptions_coupon_fkey | FOREIGN KEY (coupon_id) REFERENCES platform_coupons(id) ON DELETE CASCADE
+foreign_key | platform_coupon_redemptions | platform_coupon_redemptions_payment_id_fkey | FOREIGN KEY (payment_id) REFERENCES tenant_subscription_payments(id) ON DELETE SET NULL
 foreign_key | platform_coupon_redemptions | platform_coupon_redemptions_tenant_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
 foreign_key | platform_invoice_lines | platform_invoice_lines_invoice_id_fkey | FOREIGN KEY (platform_invoice_id) REFERENCES platform_invoices(id) ON UPDATE CASCADE ON DELETE CASCADE
 foreign_key | platform_lead_followups | platform_lead_followups_completed_by_id_fkey | FOREIGN KEY (completed_by_id) REFERENCES super_admins(id) ON UPDATE CASCADE ON DELETE SET NULL
@@ -104,6 +128,7 @@ foreign_key | platform_price_change_targets | platform_price_change_targets_chan
 foreign_key | platform_price_change_targets | platform_price_change_targets_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
 foreign_key | platform_quote_offers | platform_quote_offers_plan_fkey | FOREIGN KEY (plan_id) REFERENCES subscription_plans(id) ON DELETE CASCADE
 foreign_key | platform_quote_offers | platform_quote_offers_tenant_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+foreign_key | platform_redsys_orders | platform_redsys_orders_payment_id_fkey | FOREIGN KEY (payment_id) REFERENCES tenant_subscription_payments(id) ON DELETE SET NULL
 foreign_key | platform_success_stories | platform_success_stories_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE SET NULL
 foreign_key | product_update_digest_runs | product_update_digest_runs_super_admin_id_fkey | FOREIGN KEY (super_admin_id) REFERENCES super_admins(id) ON DELETE SET NULL
 foreign_key | product_update_events | product_update_events_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
@@ -112,6 +137,7 @@ foreign_key | product_update_highlight_views | product_update_highlight_views_te
 foreign_key | product_update_highlight_views | product_update_highlight_views_user_id_fkey | FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 foreign_key | product_update_reactions | product_update_reactions_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
 foreign_key | product_update_reactions | product_update_reactions_user_id_fkey | FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+foreign_key | reservations | reservations_converted_contract_id_fkey | FOREIGN KEY (converted_contract_id) REFERENCES contracts(id) ON DELETE SET NULL
 foreign_key | seo_ai_actions | seo_ai_actions_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
 foreign_key | seo_ai_conversations | seo_ai_conversations_super_admin_id_fkey | FOREIGN KEY (super_admin_id) REFERENCES super_admins(id) ON UPDATE CASCADE ON DELETE CASCADE
 foreign_key | seo_ai_conversations | seo_ai_conversations_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE CASCADE
@@ -207,15 +233,22 @@ foreign_key | tenant_addon_trials | tenant_addon_trials_addon_id_fkey | FOREIGN 
 foreign_key | tenant_addon_trials | tenant_addon_trials_started_by_user_id_fkey | FOREIGN KEY (started_by_user_id) REFERENCES users(id) ON DELETE SET NULL
 foreign_key | tenant_addon_trials | tenant_addon_trials_tenant_id_fkey | FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
 foreign_key | tenant_followups | tenant_followups_completed_by_id_fkey | FOREIGN KEY (completed_by_id) REFERENCES super_admins(id) ON UPDATE CASCADE ON DELETE SET NULL
+foreign_key | tenant_subscription_payments | tenant_subscription_payments_coupon_id_fkey | FOREIGN KEY (coupon_id) REFERENCES platform_coupons(id) ON DELETE SET NULL
+foreign_key | tenant_subscriptions | tenant_subscriptions_coupon_redemption_id_fkey | FOREIGN KEY (coupon_redemption_id) REFERENCES platform_coupon_redemptions(id) ON DELETE SET NULL
 foreign_key | tenant_subscriptions | tenant_subscriptions_scheduled_plan_id_fkey | FOREIGN KEY (scheduled_plan_id) REFERENCES subscription_plans(id) ON UPDATE CASCADE ON DELETE SET NULL
 foreign_key | unit_price_history | unit_price_history_user_fkey | FOREIGN KEY (changed_by_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
 foreign_key | unit_requests | unit_requests_handled_by_user_id_fkey | FOREIGN KEY (handled_by_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
 foreign_key | units | units_facility_id_tenant_fkey | FOREIGN KEY (tenant_id, facility_id) REFERENCES facilities(tenant_id, id) ON DELETE RESTRICT
 function |  | contracts_sync_unit_tenancy() | md5:3c7f1c36922c98eabe655885e1f22336
+function |  | integrity_add(integer) | md5:34b1f670ab6d1876c5fef2dd8e7467cd
+function |  | integrity_check() | md5:41ed4de58b47590c6d344a861c791381
+function |  | integrity_list() | md5:7c4b42945f5760ece3ab6f1c6893b97c
+function |  | integrity_validate() | md5:c482acee4b2ceef947311ff08277c032
+function |  | invoice_payment_mismatches() | md5:ee3c81bcae8736257a8ef983182abaff
 function |  | seo_migrate_search_console() | md5:677a766134596be2eb2c1658276797ef
 function |  | tenant_fk_add(integer) | md5:858b9a403283a4dee30fea6d1a21fba0
 function |  | tenant_fk_check() | md5:60eaead40930a6af796d9a8cb4d840aa
-function |  | tenant_fk_list() | md5:5ba1ff6ed8a0bc4286cfd02738bcad8c
+function |  | tenant_fk_list() | md5:cf5d5952475fb6af44d955c6cb5302fd
 function |  | tenant_fk_validate() | md5:721e1ddc632534154d2ad8baafe57bbd
 function |  | tenant_subscriptions_clear_scheduled_plan() | md5:5d1366ac32ef6144da3f523adb6f44c0
 function |  | tenant_subscriptions_freeze_plan_price() | md5:42494b08eac9d6e8853b77a0c096cdfb

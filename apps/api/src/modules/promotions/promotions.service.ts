@@ -252,7 +252,9 @@ export class PromotionsService {
     // Los contratos cancelados sin llegar a pagar ya devolvieron su uso.
     const contracts = await this.prisma.withTenant(
       (tx) =>
-        tx.contract.count({ where: { tenantId, promotionId: id, status: { not: 'cancelled' } } }),
+        tx.contract.count({
+          where: { tenantId, promotionId: id, status: { not: 'cancelled' }, deletedAt: null },
+        }),
       tenantId,
     );
     if (promo.usedCount > 0 || contracts > 0) {

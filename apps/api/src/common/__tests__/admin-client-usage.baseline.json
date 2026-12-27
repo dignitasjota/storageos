@@ -266,6 +266,7 @@
   "modules/billing/contract-credit.ts": 3,
   "modules/billing/first-invoice.service.ts": 5,
   "modules/billing/invoice-download.controller.ts": 1,
+  "modules/billing/payment-coherence.cron.ts": 0,
   "modules/billing/verifactu-dispatcher.service.ts": 2,
   "modules/billing/verifactu-renuncia.cron.ts": 0,
   "modules/billing/verifactu-settings.service.ts": 0,

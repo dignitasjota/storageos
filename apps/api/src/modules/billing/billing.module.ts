@@ -29,6 +29,7 @@ import { InvoicesController } from './invoices.controller';
 import { InvoicesService } from './invoices.service';
 import { InvoicingModeController } from './invoicing-mode.controller';
 import { InvoicingModeService } from './invoicing-mode.service';
+import { PaymentCoherenceCron } from './payment-coherence.cron';
 import { PricingRulesService } from './pricing-rules.service';
 import { TenantAeatCredentialsController } from './tenant-aeat-credentials.controller';
 import { TenantAeatCredentialsService } from './tenant-aeat-credentials.service';
@@ -107,6 +108,7 @@ import type { Env } from '../../config/env.schema';
           BillingRecurringProcessor,
           VerifactuStatusPollerCron,
           VerifactuRenunciaCron,
+          PaymentCoherenceCron,
         ]
       : []),
   ],
