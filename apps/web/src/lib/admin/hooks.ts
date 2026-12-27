@@ -217,7 +217,6 @@ import type {
   AdminTenantInvoicingDto,
   AdminTenantUnitDto,
   AdminTenantUserDto,
-  AnonymizeTenantResultDto,
   AssignTicketInput,
   ChangePlanInput,
   ExtendTrialInput,
@@ -1059,20 +1058,6 @@ export function useImpersonateTenant() {
         method: 'POST',
         json: args.input,
       }),
-  });
-}
-
-export function useAnonymizeTenant() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (args: { id: string; input: AdminTenantActionInput & { exported: true } }) =>
-      adminApiFetch<AnonymizeTenantResultDto>(`/admin/tenants/${args.id}/anonymize`, {
-        method: 'POST',
-        json: args.input,
-      }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['admin', 'tenants'] });
-    },
   });
 }
 

@@ -119,6 +119,7 @@
   "modules/admin/alert-settings-row.ts": 0,
   "modules/admin/alert-snapshots.ts": 0,
   "modules/admin/alert-state.ts": 0,
+  "modules/admin/anonymize-guards.ts": 0,
   "modules/admin/business-instant-watch.service.ts": 0,
   "modules/admin/chat-alerts.controller.ts": 0,
   "modules/admin/chat-alerts.cron.ts": 0,

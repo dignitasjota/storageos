@@ -1,6 +1,7 @@
 import { PrismaClient } from '@storageos/database';
 import request from 'supertest';
 
+import { anonymizeNow } from './helpers/anonymize';
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { cleanupSuperAdmins, seedSuperAdmin } from './helpers/super-admin';
 import { cleanupTenantsById } from './helpers/tenant-fixtures';
@@ -383,7 +384,7 @@ describe('Revisión del Registro de acciones (e2e)', () => {
     await http()
       .post(`/admin/tenants/${t.tenantId}/anonymize`)
       .set(asOwner())
-      .send({ reason: 'RGPD', exported: true, churnReason: 'other' })
+      .send({ reason: 'RGPD', churnReason: 'other', ...(await anonymizeNow(db, t.tenantId)) })
       .expect((res) => {
         if (res.status >= 300) throw new Error(JSON.stringify(res.body));
       });

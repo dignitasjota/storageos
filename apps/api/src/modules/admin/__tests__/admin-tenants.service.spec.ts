@@ -92,6 +92,8 @@ function buildService(opts: { tx: TxMock; tenantFindUnique: jest.Mock }): {
 } {
   const admin = {
     tenant: { findUnique: opts.tenantFindUnique },
+    // No es el negocio propio de la plataforma.
+    platformBillingSettings: { findFirst: jest.fn().mockResolvedValue(null) },
     customer: {
       count: jest.fn().mockResolvedValue(3),
       findMany: jest.fn().mockResolvedValue([]),
@@ -136,7 +138,7 @@ describe('AdminTenantsService.anonymize', () => {
     const tx = buildTx();
     const { service, audit, superAudit } = buildService({
       tx,
-      tenantFindUnique: jest.fn().mockResolvedValue({ id: TENANT, deletedAt: null }),
+      tenantFindUnique: jest.fn().mockResolvedValue({ id: TENANT, deletedAt: null, tags: [] }),
     });
 
     const result = await service.anonymize(TENANT, meta);

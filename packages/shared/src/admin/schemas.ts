@@ -93,14 +93,19 @@ export const ReactivateTenantSchema = AdminTenantActionSchema.extend({
 });
 export type ReactivateTenantInput = z.infer<typeof ReactivateTenantSchema>;
 
-/** Anonimizar exige confirmar que ya se exportaron sus datos. */
+/** Días de gracia si no se indican: borrar ya hay que pedirlo con `graceDays: 0`. */
+export const DEFAULT_ANONYMIZE_GRACE_DAYS = 7;
+/** Antigüedad máxima de la exportación para anonimizar sin `force`. */
+export const ANONYMIZE_EXPORT_MAX_AGE_DAYS = 7;
+
 export const AnonymizeTenantSchema = AdminTenantActionSchema.extend({
-  exported: z.literal(true, {
-    errorMap: () => ({ message: 'Confirma que ya has exportado sus datos' }),
-  }),
+  /** Identificador del tenant, tecleado para confirmar. Lo comprueba el servidor. */
+  confirmSlug: z.string().trim().min(1, 'Escribe el identificador del tenant').max(63),
+  /** Anonimizar aunque no haya una exportación reciente (no quiere sus datos). */
+  force: z.boolean().optional(),
   /**
-   * Días de gracia antes de borrar (0-90). 0 o sin indicar = ahora; con días,
-   * se programa, se avisa al propietario y se puede cancelar hasta entonces.
+   * Días de gracia antes de borrar (0-90). 0 = ahora; sin indicar,
+   * `DEFAULT_ANONYMIZE_GRACE_DAYS`. Con días, se programa, se avisa al propietario y se puede cancelar hasta entonces.
    */
   graceDays: z.number().int().min(0).max(90).optional(),
   /** Motivo de baja si hay que darlo de baja antes (no lo estaba). */

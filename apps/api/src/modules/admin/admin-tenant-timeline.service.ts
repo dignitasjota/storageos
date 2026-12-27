@@ -45,6 +45,7 @@ const ACTION_LABELS: Record<string, string> = {
   'admin.tenant.custom_domain_revoked': 'Dominio propio desactivado',
   'admin.tenant.data_exported': 'Datos exportados',
   'admin.tenant.anonymized': 'Tenant anonimizado',
+  'admin.tenant.anonymized_without_export': 'Anonimizado sin exportación reciente',
   'admin.tenant.cancelled': 'Dado de baja',
   'admin.tenant.cancel_scheduled': 'Baja programada',
   'admin.tenant.cancel_undone': 'Baja deshecha',

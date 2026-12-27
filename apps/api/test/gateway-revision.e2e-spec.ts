@@ -3,6 +3,7 @@ import request from 'supertest';
 
 import { AccessCredentialsService } from '../src/modules/access/access-credentials.service';
 
+import { anonymizeNow } from './helpers/anonymize';
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { signedContractFor } from './helpers/contract-fixtures';
 import { FakeGateway } from './helpers/fake-gateway';
@@ -383,7 +384,7 @@ describe('Gateway de accesos: revisión (e2e)', () => {
     const refused = await http()
       .post(`/admin/tenants/${s.tenantId}/anonymize`)
       .set(superadmin)
-      .send({ reason: 'RGPD de prueba', exported: true });
+      .send({ reason: 'RGPD de prueba', ...(await anonymizeNow(db, s.tenantId)) });
     expect(refused.status).toBe(409);
     expect(refused.body.code).toBe('gateway_connected');
     expect((await db.tenant.findUniqueOrThrow({ where: { id: s.tenantId } })).deletedAt).toBeNull();
