@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+
 import { csvCell, csvLineCell, neutralizeCsvText } from '../csv';
 
 describe('celdas CSV sin fórmulas', () => {
@@ -23,5 +26,32 @@ describe('celdas CSV sin fórmulas', () => {
     expect(csvCell('uno; dos')).toBe('"uno; dos"');
     expect(csvLineCell('a\n=b')).toBe('a =b');
     expect(csvLineCell('=a\nb')).toBe("'=a b");
+  });
+});
+
+describe('exportaciones CSV', () => {
+  const SRC = join(__dirname, '../..');
+  const walk = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory()
+        ? e.name === '__tests__'
+          ? []
+          : walk(join(dir, e.name))
+        : e.name.endsWith('.ts')
+          ? [join(dir, e.name)]
+          : [],
+    );
+
+  it('quien une celdas con `;` usa las celdas sin fórmulas', () => {
+    const offenders = walk(SRC)
+      .filter((file) => {
+        const source = readFileSync(file, 'utf8');
+        return (
+          /\.join\(';'\)/.test(source) &&
+          !/\b(csvCell|csvLineCell|neutralizeCsvText)\b/.test(source)
+        );
+      })
+      .map((file) => relative(SRC, file));
+    expect(offenders).toEqual([]);
   });
 });

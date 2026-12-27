@@ -19,6 +19,7 @@ import {
 import { Queue } from 'bullmq';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
+import { CSV_BOM, csvLineCell } from '../../common/csv';
 import { customerScopeWhere } from '../../common/customer-scope';
 import { assertFacilityAllowed, type FacilityScope } from '../../common/facility-scope';
 import { insensitiveContains } from '../../common/insensitive-match';
@@ -878,7 +879,6 @@ export class CommunicationsService {
             timeStyle: 'short',
           }).format(d)
         : '';
-    const cell = (v: string) => `"${v.replace(/"/g, '""')}"`;
     const lines = [
       [
         'Fecha',
@@ -903,7 +903,7 @@ export class CommunicationsService {
         r.errorMessage ?? '',
       ]),
     ];
-    return `${String.fromCharCode(0xfeff)}${lines.map((l) => l.map(cell).join(';')).join('\r\n')}`;
+    return `${CSV_BOM}${lines.map((l) => l.map(csvLineCell).join(';')).join('\r\n')}`;
   }
 
   /** Cancela un envío que aún no ha salido (p. ej. uno programado). */
