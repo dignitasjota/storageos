@@ -325,7 +325,8 @@ describe('Platform SEPA — mejoras (e2e)', () => {
   it('remesa automática: días del mes, solo cuotas vencidas para el cargo, aviso con la fecha límite y recordatorio el último día', async () => {
     const due = await sepaTenant('sepa-mej-auto-due', new Date(Date.now() - 2 * DAY));
     // Vence después de la primera fecha de cobro posible: espera al siguiente lote.
-    const later = await sepaTenant('sepa-mej-auto-later', new Date(Date.now() + 9 * DAY));
+    // Con el preaviso y los festivos esa fecha llega a estar a 9 días.
+    const later = await sepaTenant('sepa-mej-auto-later', new Date(Date.now() + 12 * DAY));
 
     // Los días se guardan limpios.
     const saved = await http()
