@@ -107,6 +107,8 @@ import { ReviewsModule } from './modules/reviews/reviews.module';
 import { RgpdModule } from './modules/rgpd/rgpd.module';
 import { SearchModule } from './modules/search/search.module';
 import { SearchConsoleModule } from './modules/search-console/search-console.module';
+import { RateLimitModule } from './modules/security-events/rate-limit.module';
+import { RedisThrottlerStorage } from './modules/security-events/redis-throttler-storage';
 import { SecurityEventsModule } from './modules/security-events/security-events.module';
 import { SeoAdvancedHttpModule } from './modules/seo-advanced/seo-advanced-http.module';
 import { SepaModule } from './modules/sepa/sepa.module';
@@ -174,11 +176,13 @@ import type { Options as PinoHttpOptions } from 'pino-http';
       },
     }),
     ThrottlerModule.forRootAsync({
-      inject: [ConfigService],
-      useFactory: (config: ConfigService<Env, true>) => {
+      imports: [RateLimitModule],
+      inject: [ConfigService, RedisThrottlerStorage],
+      useFactory: (config: ConfigService<Env, true>, storage: RedisThrottlerStorage) => {
         const isTest = config.get('NODE_ENV', { infer: true }) === 'test';
         const internalToken = config.get('INTERNAL_API_TOKEN', { infer: true });
         return {
+          storage,
           throttlers: [
             // Un solo throttler "default" a nivel global; los endpoints de
             // auth sobreescriben sus limits con
@@ -190,6 +194,7 @@ import type { Options as PinoHttpOptions } from 'pino-http';
           // throttle real se valida con smoke tests cURL (ver docs/API.md).
           // Las llamadas del servidor del web (con `INTERNAL_API_TOKEN`) no
           // cuentan: salen todas de la misma IP y compartían un único límite.
+          // En las rutas de entrada sí cuentan siempre (`isInternalWebRequest`).
           skipIf: (context: ExecutionContext) =>
             isTest || isInternalWebRequest(context, internalToken),
           errorMessage: 'Demasiadas peticiones, prueba mas tarde.',

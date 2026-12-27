@@ -82,13 +82,18 @@ describe('Mejoras de alertas, bloqueos y eventos de seguridad (e2e)', () => {
     await db.$disconnect();
   });
 
-  it('el bloqueo automático está apagado de fábrica', async () => {
+  it('el bloqueo automático viene encendido y apagado no bloquea', async () => {
     const settings = await http().get('/admin/security-settings').set(auth).expect(200);
     expect(settings.body).toMatchObject({
-      autoBlockEnabled: false,
+      autoBlockEnabled: true,
       autoBlockThreshold: 30,
       autoBlockHours: 24,
     });
+    await http()
+      .put('/admin/security-settings')
+      .set(auth)
+      .send({ autoBlockEnabled: false })
+      .expect(200);
     await fail(ip(1), 40);
     await scan();
     expect(await blockOf(ip(1))).toBeNull();

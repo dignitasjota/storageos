@@ -38,6 +38,7 @@ import { emailEquals, sameEmail, withSameEmail } from '../../common/insensitive-
 import { applyMarketingOptOutByEmail } from '../../common/marketing/opt-out';
 import { planInstallmentDue, type PlanInstallmentDue } from '../../common/payment-plan-guard';
 import { withWildcardSubdomains } from '../../common/platform-subdomains';
+import { respondThenRun } from '../../common/security/respond-then-run';
 import { escapeHtml, tenantEmailShell } from '../../common/tenant-email-layout';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { tenantPublicUrl } from '../../common/tenant-web-origin';
@@ -57,6 +58,12 @@ import { PaymentsService } from '../payments/payments.service';
 import { ProductSalesService } from '../products/product-sales.service';
 import { ProductsService } from '../products/products.service';
 import { QUEUE_EMAIL } from '../queues/queues.module';
+import {
+  ACCOUNT_LOCK_MINUTES,
+  ACCOUNT_MAX_ATTEMPTS,
+  AccountThrottleService,
+  type AccountRef,
+} from '../security-events/account-throttle.service';
 import { SecurityBlocksService } from '../security-events/security-blocks.service';
 import { SecurityEventsService } from '../security-events/security-events.service';
 
@@ -238,6 +245,7 @@ export class PortalService {
     private readonly invoicePdf: InvoicePdfService,
     private readonly securityEvents: SecurityEventsService,
     private readonly blocks: SecurityBlocksService,
+    private readonly accountThrottle: AccountThrottleService,
     private readonly notifications: NotificationsService,
   ) {}
 
@@ -659,6 +667,13 @@ export class PortalService {
       password: input.password,
       error: failed(),
     });
+    const account: AccountRef = {
+      surface: 'portal',
+      tenantSlug: input.tenantSlug,
+      email: input.email,
+      ...meta,
+    };
+    const { locking } = await this.accountThrottle.attempt(account);
     const tenant = await this.admin.tenant.findUnique({ where: { slug: input.tenantSlug } });
     const tenantUsable =
       !!tenant &&
@@ -702,8 +717,10 @@ export class PortalService {
         userAgent: meta.userAgent,
         reason: 'portal_password',
       });
+      if (locking && customer) await this.noticeAccountLocked(account, customer, tenant!);
       throw failed();
     }
+    await this.accountThrottle.clear(account);
     return this.buildSession(customer, tenant!, input.installedApp ?? false);
   }
 
@@ -871,7 +888,58 @@ export class PortalService {
         portalSessionVersion: { increment: 1 },
       },
     });
+    // Recuperar la contraseña quita el freno de la cuenta.
+    if (updated.email) {
+      await this.accountThrottle.clear({
+        surface: 'portal',
+        tenantSlug: tenant.slug,
+        email: updated.email,
+        ...meta,
+      });
+    }
     return this.buildSession(updated, tenant, installedApp);
+  }
+
+  /** Correo al inquilino cuando se frena su cuenta (como mucho uno al día). */
+  private async noticeAccountLocked(
+    account: AccountRef,
+    customer: { email: string | null; locale: string },
+    tenant: {
+      id: string;
+      name: string;
+      slug: string;
+      portalBrandColor: string | null;
+      portalLogoUrl: string | null;
+      customDomain: string | null;
+      customDomainVerifiedAt: Date | null;
+    },
+  ): Promise<void> {
+    const to = customer.email;
+    if (!to || !(await this.accountThrottle.claimNotice(account))) return;
+    const en = emailLocale(customer.locale) === 'en';
+    const url = `${this.portalBaseUrl(tenant)}/portal/login?slug=${tenant.slug}`;
+    const body = en
+      ? `We have paused sign-in attempts to your customer area for ${ACCOUNT_LOCK_MINUTES} minutes after ${ACCOUNT_MAX_ATTEMPTS} wrong passwords in a row. If it was you, you can still get in right now with an access link by email, or reset your password.`
+      : `Hemos frenado durante ${ACCOUNT_LOCK_MINUTES} minutos los intentos de entrar en tu área de clientes después de ${ACCOUNT_MAX_ATTEMPTS} contraseñas incorrectas seguidas. Si has sido tú, puedes entrar ya con un enlace de acceso por email o restablecer la contraseña.`;
+    // En segundo plano: la respuesta no puede tardar más por existir la cuenta.
+    respondThenRun(this.logger, 'account-locked-email', () =>
+      this.email.sendRendered({
+        tenantId: tenant.id,
+        to,
+        subject: en
+          ? `Sign-in attempts on your account — ${tenant.name}`
+          : `Intentos de entrada en tu cuenta — ${tenant.name}`,
+        text: `${body}\n\n${url}\n\n${tenant.name}`,
+        html: tenantEmailShell(
+          {
+            name: tenant.name,
+            logoUrl: tenant.portalLogoUrl,
+            brandColor: tenant.portalBrandColor,
+          },
+          `<p>${escapeHtml(body)}</p><p><a href="${escapeHtml(url)}">${en ? 'Go to my customer area' : 'Ir a mi área de clientes'}</a></p>`,
+        ),
+      }),
+    );
   }
 
   /**

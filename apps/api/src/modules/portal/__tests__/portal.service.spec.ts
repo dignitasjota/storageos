@@ -17,6 +17,7 @@ import type { PaymentMethodsService } from '../../payments/payment-methods.servi
 import type { PaymentsService } from '../../payments/payments.service';
 import type { ProductSalesService } from '../../products/product-sales.service';
 import type { ProductsService } from '../../products/products.service';
+import type { AccountThrottleService } from '../../security-events/account-throttle.service';
 import type { SecurityBlocksService } from '../../security-events/security-blocks.service';
 import type { SecurityEventsService } from '../../security-events/security-events.service';
 import type { ConfigService } from '@nestjs/config';
@@ -135,6 +136,10 @@ function buildService(opts: { portalSecret?: string | undefined } = {}) {
       isBlocked: jest.fn().mockResolvedValue(false),
       assertAllowed: jest.fn().mockResolvedValue(undefined),
     } as unknown as SecurityBlocksService,
+    {
+      attempt: jest.fn().mockResolvedValue({ locking: false }),
+      clear: jest.fn(),
+    } as unknown as AccountThrottleService,
     {} as NotificationsService,
   );
   return { service, redis, admin, audit, emailSend, jwt };

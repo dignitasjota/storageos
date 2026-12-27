@@ -34,7 +34,7 @@ export class PlatformSecurityService {
       adminTwoFactorGraceDays: row?.adminTwoFactorGraceDays ?? 7,
       adminTwoFactorRequiredSince: row?.adminTwoFactorRequiredSince?.toISOString() ?? null,
       alertCooldownMinutes: row?.alertCooldownMinutes ?? 60,
-      autoBlockEnabled: row?.autoBlockEnabled ?? false,
+      autoBlockEnabled: row?.autoBlockEnabled ?? true,
       autoBlockThreshold: row?.autoBlockThreshold ?? 30,
       autoBlockHours: row?.autoBlockHours ?? 24,
       adminsWithoutTwoFactor: without.length,

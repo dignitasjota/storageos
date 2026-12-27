@@ -64,7 +64,11 @@ export default function AdminLoginPage() {
           return;
         }
         if (err.statusCode === 429) {
-          toast.error('Demasiados intentos. Espera unos segundos.');
+          toast.error(
+            err.body.code === 'account_temporarily_locked'
+              ? err.body.message
+              : 'Demasiados intentos. Espera unos segundos.',
+          );
           return;
         }
         toast.error(err.body.message || 'Error de la API.');
