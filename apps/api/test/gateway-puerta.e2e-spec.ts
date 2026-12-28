@@ -188,6 +188,76 @@ describe('Gateway de accesos: la puerta (e2e)', () => {
     expect((await s.gateways())[0]!.controllers[0]!.unknownCount).toBe(0);
   });
 
+  it('inventario: un código retirado que reaparece se vuelve a quitar y avisa', async () => {
+    const s = await setup('gwp-reaparece');
+    const { gateway, controllerId } = s;
+    const pin = await s.newPin();
+    const [put] = (await gateway.orders()) as Put[];
+    const ref = put!.code.ref;
+    await gateway.report([put!], 'applied');
+    await app.get(AccessCredentialsService).suspend({
+      tenantId: s.tenantId,
+      userId: null,
+      id: pin.id,
+      input: { reason: 'dunning:x' },
+      meta: {},
+    });
+    const [remove] = await gateway.orders();
+    // Una lista leída antes de quitarlo (llega tarde) no repite la orden.
+    const before = new Date(Date.now() - 1000);
+    await gateway.report([remove!], 'applied');
+    await gateway.inventory(controllerId, [ref], before).expect(200);
+    expect(await gateway.orders()).toEqual([]);
+    // Una lista sin él, tampoco.
+    await gateway.inventory(controllerId, []).expect(200);
+    expect(await gateway.orders()).toEqual([]);
+    expect(await s.notices('access.code_reappeared')).toHaveLength(0);
+
+    await gateway.inventory(controllerId, [ref, '99']).expect(200);
+    const again = await gateway.orders();
+    expect(again).toEqual([expect.objectContaining({ kind: 'remove', ref, controllerId })]);
+    expect(await s.notices('access.code_reappeared')).toHaveLength(1);
+    // La ajena sigue como desconocida y no se toca; la nuestra no cuenta como ajena.
+    expect((await s.gateways())[0]!.controllers[0]!.unknownRefs.map((u) => u.ref)).toEqual(['99']);
+    // Y vuelve a constar que está en la puerta hasta que se confirme.
+    expect(await db.accessCredentialSync.count({ where: { credentialId: pin.id } })).toBe(1);
+    // Otra lectura con la orden en camino no la duplica.
+    await gateway.inventory(controllerId, [ref, '99']).expect(200);
+    expect((await gateway.orders()).map((o) => o.id)).toEqual(again.map((o) => o.id));
+    await gateway.report(again, 'applied');
+    expect(await db.accessCredentialSync.count({ where: { credentialId: pin.id } })).toBe(0);
+
+    // Al volver a dar el acceso, el inventario no retira lo que tiene que estar.
+    await app
+      .get(AccessCredentialsService)
+      .resume({ tenantId: s.tenantId, userId: null, id: pin.id, meta: {} });
+    await gateway.inventory(controllerId, [ref]).expect(200);
+    const back = await gateway.orders();
+    expect(back).toEqual([expect.objectContaining({ kind: 'put' })]);
+    await gateway.report(back, 'applied');
+    await gateway.inventory(controllerId, [ref]).expect(200);
+    expect(await gateway.orders()).toEqual([]);
+  });
+
+  it('inventario: una ficha ajena quitada a mano que vuelve es desconocida y no se toca', async () => {
+    const s = await setup('gwp-ajena');
+    const { gateway, controllerId } = s;
+    await s.newPin();
+    const [put] = (await gateway.orders()) as Put[];
+    await gateway.report([put!], 'applied');
+    await gateway.inventory(controllerId, [put!.code.ref, '99']).expect(200);
+    await http()
+      .post(`/access/controllers/${controllerId}/unknown-refs/remove`)
+      .set(s.auth)
+      .send({ ref: '99' })
+      .expect(200);
+    await gateway.report(await gateway.orders(), 'applied');
+    await gateway.inventory(controllerId, [put!.code.ref, '99']).expect(200);
+    expect(await gateway.orders()).toEqual([]);
+    expect((await s.gateways())[0]!.controllers[0]!.unknownRefs.map((u) => u.ref)).toEqual(['99']);
+    expect(await s.notices('access.code_reappeared')).toHaveLength(0);
+  });
+
   it('inventario: no cuenta como desconocido lo que ya pidió TrasterOS, y valida', async () => {
     const s = await setup('gwp-inv2');
     const { gateway, controllerId } = s;

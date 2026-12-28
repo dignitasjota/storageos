@@ -227,7 +227,7 @@ export function EnrolCodeDialog({
           <DialogDescription>
             No se vuelve a enseñar. Vale una vez, hasta el {formatDateTime(data.expiresAt)}.
             {data.gateway.enrolledAt &&
-              ' El equipo actual sigue funcionando hasta que el nuevo lo use.'}
+              ' El equipo actual sigue funcionando hasta que el nuevo lo use. Cuando lo haga, desenchufa el anterior.'}
           </DialogDescription>
         </DialogHeader>
         <div className="flex items-center justify-between gap-2 rounded-md border bg-muted/40 p-3">

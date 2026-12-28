@@ -186,14 +186,16 @@ function GatewayItem({
     const ok = await ask({
       title: `¿Desconectar el equipo de ${g.facilityName}?`,
       description:
-        'Deja de poder conectarse en el acto. Hazlo si se ha perdido o lo han robado, y cambia también la contraseña de sus controladoras: el equipo la guarda. Los códigos que ya están en las puertas siguen abriendo.',
+        'Deja de poder conectarse en el acto. Hazlo si se ha perdido o lo han robado, y cambia también la contraseña de sus controladoras: el equipo la guarda. Si sigue en el local, desenchúfalo: podría seguir escribiendo sus códigos en las puertas. Los códigos que ya están en las puertas siguen abriendo.',
       confirmLabel: 'Desconectar',
       destructive: true,
     });
     if (!ok) return;
     try {
       await actions.disconnect(g.id);
-      toast.success('Equipo desconectado. Para poner otro, pide un código nuevo.');
+      toast.success(
+        'Equipo desconectado. Desenchufa el anterior. Para poner otro, pide un código nuevo.',
+      );
     } catch (err) {
       toast.error(errorText(err));
     }
