@@ -27,6 +27,23 @@ export const CUSTOMER_CONTRACT_WHERE: Prisma.ContractWhereInput = {
 };
 
 /**
+ * Alta de autoservicio: la contrató el propio cliente (reserva online, chat,
+ * WhatsApp o área de clientes), así que ningún usuario del equipo creó el
+ * contrato. Se pide con `events` y se mira con `isSelfService`.
+ *
+ * En estas altas el mes gratis de una promoción nunca cae en el primer pago: se
+ * cobra entero y el gratis es el primer mes completo de después.
+ */
+export const SELF_SERVICE_EVENTS = {
+  where: { eventType: 'created', createdByUserId: null },
+  select: { id: true },
+  take: 1,
+} satisfies Prisma.Contract$eventsArgs;
+
+export const isSelfService = (contract: { events: unknown[] }): boolean =>
+  contract.events.length > 0;
+
+/**
  * ¿Es la primera factura de una reserva online (desde la web o el área de
  * clientes) que aún está en su plazo para pagarse? Esa factura se paga en la
  * propia reserva y, si no se paga a tiempo, la reserva caduca y la factura se

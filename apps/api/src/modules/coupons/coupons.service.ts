@@ -622,8 +622,6 @@ export class CouponsService {
       startDate?: string | null | undefined;
       /** Local por abrir: una mensualidad completa (admite cupones de preapertura). */
       preOpening?: boolean;
-      /** Meses gratis de la promoción o de la oferta del trastero. */
-      promotionFreeMonths?: number;
       /** El cupón es el del recomendado (lo pone la reserva, no el visitante). */
       referralFriend?: boolean;
     },
@@ -651,7 +649,6 @@ export class CouponsService {
       freeMonths: quote?.valid ? quote.freeMonths : 0,
       deposit: args.deposit,
       prorated: args.months === 1 && !quote?.valid,
-      promotionFreeMonths: args.promotionFreeMonths ?? 0,
       ...(args.preOpening ? { preOpening: true } : {}),
       firstMonth: args.startDate
         ? firstMonthPlan(args.startDate, await this.nextMonthFromDay(tenantId))

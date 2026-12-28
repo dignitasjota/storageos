@@ -302,6 +302,8 @@ export interface WebPromotionDto {
   monthlyDiscount: number;
   /** Meses completos gratis (los días sueltos de la entrada se cobran). */
   freeMonths: number;
+  /** El primer pago va entero: los gratis son los primeros completos de después. */
+  freeAfterFirstPayment?: boolean;
   /** Meses que dura el descuento; null = todo el contrato. */
   durationMonths?: number | null;
 }

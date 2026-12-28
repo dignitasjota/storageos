@@ -440,9 +440,7 @@ export function AdditionalUnitCard({
                 <span className="mt-1 block font-medium text-emerald-700 dark:text-emerald-400">
                   {t('offer', { months: target.offer.freeMonths })}
                   {'. '}
-                  {t(months > 1 || quote?.preOpening ? 'offerNoteLater' : 'offerNote', {
-                    months: target.offer.freeMonths,
-                  })}
+                  {t('offerNote', { months: target.offer.freeMonths })}
                 </span>
               )}
             </DialogDescription>
@@ -553,14 +551,12 @@ export function AdditionalUnitCard({
                     );
                   }
                   const labels = firstMonthLabels(fm, intlLocaleForPortal(locale));
-                  const free = (label: string) =>
-                    fm.freeMonth ? `${label} (${t('summaryFree')})` : label;
                   return (
                     <>
                       <div className="flex justify-between gap-3">
                         <span className="text-muted-foreground">
                           {fm.days === fm.daysInMonth
-                            ? free(t('summaryRent', { count: 1 }))
+                            ? t('summaryRent', { count: 1 })
                             : t('summaryDays', {
                                 from: labels.from,
                                 to: labels.to,
@@ -572,7 +568,7 @@ export function AdditionalUnitCard({
                       {fm.includesNextMonth && (
                         <div className="flex justify-between gap-3">
                           <span className="text-muted-foreground">
-                            {free(t('summaryMonth', { month: labels.nextMonth }))}
+                            {t('summaryMonth', { month: labels.nextMonth })}
                           </span>
                           <span className="tabular-nums">{money(fm.nextMonthRent)}</span>
                         </div>

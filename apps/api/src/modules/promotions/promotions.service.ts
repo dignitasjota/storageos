@@ -416,6 +416,7 @@ export class PromotionsService {
       monthlyDiscount: freeMonths > 0 ? 0 : this.computeDiscount(promo, monthlyPrice),
       freeMonths,
       durationMonths: freeMonths > 0 ? null : promo.durationMonths,
+      freeAfterFirstPayment: freeMonths > 0,
     };
   }
 

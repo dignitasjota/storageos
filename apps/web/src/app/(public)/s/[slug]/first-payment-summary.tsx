@@ -44,9 +44,7 @@ export function FirstPaymentSummary({
         <p className="text-xs text-green-700 dark:text-green-400">
           {promo.freeMonths > 0
             ? t(
-                quote.preOpening || quote.months > 1
-                  ? 'summaryPromotionFreeLater'
-                  : 'summaryPromotionFree',
+                promo.freeAfterFirstPayment ? 'summaryPromotionFreeLater' : 'summaryPromotionFree',
                 { code: promo.code, count: promo.freeMonths },
               )
             : promo.durationMonths

@@ -229,71 +229,151 @@ describe('Mes gratis solo en meses completos (e2e)', () => {
     expect(rows.every((r) => Number(r.subtotal) === 300)).toBe(true);
   });
 
-  it('reserva online: el resumen, la firma y la factura dicen lo mismo', async () => {
-    const ctx = await setup('freefull6', 3);
-    await promo(ctx, 'WEBUNO', 1, { announceOnWeb: true });
-    const avail = await http()
-      .get(`/public/move-in/book/${ctx.owner.slug}/availability`)
-      .expect(200);
-    const facility = avail.body.facilities[0];
-    const base = { facilityId: facility.id, unitTypeId: facility.unitTypes[0].id };
-    for (const [i, [startDate, total]] of (
-      [
-        ['2027-01-30', 3.91], // 2/31 de 50 € + febrero gratis, con IVA
-        ['2027-01-10', 42.93], // 22/31: solo días sueltos; febrero, después
-        ['2027-02-01', 0], // el propio mes de entrada
-      ] as const
-    ).entries()) {
-      const quote = await http()
-        .post(`/public/move-in/book/${ctx.owner.slug}/quote`)
-        .send({ ...base, months: 1, startDate, couponCode: 'WEBUNO' })
-        .expect(200);
-      expect(quote.body.totalToPay).toBe(total);
-      expect(quote.body.promotion.freeMonths).toBe(1);
-      expect(quote.body.firstMonth.freeMonth).toBe(i !== 1);
-      const booking = await http()
-        .post(`/public/move-in/book/${ctx.owner.slug}`)
-        .send({
-          ...base,
-          startDate,
-          couponCode: 'WEBUNO',
-          customer: {
-            phone: '600000000',
-            documentNumber: '12345678Z',
-            firstName: 'Eva',
-            lastName: 'Ruiz',
-            email: `free-${i}-${Date.now()}@e2e.local`,
-          },
-        })
-        .expect(201);
-      const token = booking.body.signingToken as string;
-      const before = await http().get(`/public/move-in/sign/${token}`).expect(200);
-      expect(before.body.firstPayment.totalToPay).toBe(total);
-      expect(before.body.termsText).toContain('1 mes gratis (el primer mes completo;');
-      await http()
-        .post(`/public/move-in/sign/${token}`)
-        .send({
-          immediateStart: true,
-          signerName: 'Eva Ruiz',
-          method: 'typed',
-          typedSignature: 'Eva Ruiz',
-          accept: true,
-          generalTermsHash: await generalTermsHash(app, token),
-        })
-        .expect(201);
-      const rows = await invoicesOf(booking.body.contractId);
-      expect(rows).toHaveLength(1);
-      expect(Number(rows[0]!.total)).toBe(total);
-      expect(await freeLeft(booking.body.contractId)).toBe(i === 1 ? 1 : 0);
-      // Con el enlace abierto otra vez para pagar: lo mismo que antes de firmar.
-      const after = await http().get(`/public/move-in/sign/${token}`).expect(200);
-      expect(after.body.firstPayment.totalToPay).toBe(total);
-      expect(after.body.firstPayment.promotion.freeMonths).toBe(1);
-    }
-  });
+  async function signOnline(token: string) {
+    await http()
+      .post(`/public/move-in/sign/${token}`)
+      .send({
+        immediateStart: true,
+        signerName: 'Eva Ruiz',
+        method: 'typed',
+        typedSignature: 'Eva Ruiz',
+        accept: true,
+        generalTermsHash: await generalTermsHash(app, token),
+      })
+      .expect(201);
+  }
 
-  it('área de clientes: la oferta del trastero sale en el resumen y en la factura', async () => {
-    const ctx = await setup('freefull7', 2);
+  const accesses = (customerId: string) =>
+    admin.accessCredential.count({ where: { customerId, status: 'active' } });
+
+  /** El acceso sale en segundo plano al cobrarse el primer pago. */
+  async function waitForAccess(customerId: string) {
+    for (let i = 0; i < 60; i += 1) {
+      if ((await accesses(customerId)) > 0) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    throw new Error('El acceso no ha llegado');
+  }
+
+  /** Un alta de autoservicio ya firmada: se paga entera y el gratis va después. */
+  async function expectPaidThenFree(args: {
+    ctx: Ctx;
+    contractId: string;
+    rent: number;
+    deposit: number;
+    /** Meses que facturar después, con su importe sin IVA. */
+    next: number[];
+    from: string;
+  }) {
+    const { ctx, contractId, rent, deposit } = args;
+    const rows = await invoicesOf(contractId);
+    expect(rows).toHaveLength(1);
+    expect(Number(rows[0]!.total)).toBe(rent);
+    expect(await freeLeft(contractId)).toBe(1);
+    const { customerId } = await admin.contract.findUniqueOrThrow({ where: { id: contractId } });
+
+    // Sin pagar no hay acceso ni más facturas.
+    expect(await accesses(customerId)).toBe(0);
+    await runMonths(ctx.tenantId, args.from, 1);
+    expect(await invoicesOf(contractId)).toHaveLength(1);
+
+    const pay = (id: string, amount: number) =>
+      http()
+        .post(`/invoices/${id}/mark-paid`)
+        .set(ctx.auth)
+        .send({ amount, methodType: 'cash' })
+        .expect(200);
+    await pay(rows[0]!.id, rent);
+    if (deposit > 0) {
+      // Con la fianza sin pagar, tampoco.
+      await new Promise((r) => setTimeout(r, 1000));
+      expect(await accesses(customerId)).toBe(0);
+      const receipt = await admin.invoice.findFirstOrThrow({
+        where: { contractId, kind: 'deposit_receipt' },
+      });
+      await pay(receipt.id, deposit);
+    }
+    await waitForAccess(customerId);
+
+    await runMonths(ctx.tenantId, args.from, 4);
+    const all = await invoicesOf(contractId);
+    expectContiguous(all);
+    expect(all.slice(1).map((r) => Number(r.subtotal))).toEqual(args.next);
+    expect(await freeLeft(contractId)).toBe(0);
+  }
+
+  it.each([0, 80])(
+    'reserva online con fianza de %i €: el primer pago va entero y el gratis es el mes completo siguiente',
+    async (deposit) => {
+      const ctx = await setup(`freeweb${deposit}`, 3);
+      await admin.unitType.updateMany({
+        where: { tenantId: ctx.tenantId },
+        data: { defaultDepositAmount: deposit },
+      });
+      await promo(ctx, 'WEBUNO', 1, { announceOnWeb: true });
+      const avail = await http()
+        .get(`/public/move-in/book/${ctx.owner.slug}/availability`)
+        .expect(200);
+      const facility = avail.body.facilities[0];
+      const base = { facilityId: facility.id, unitTypeId: facility.unitTypes[0].id };
+      for (const [startDate, rent, next] of [
+        ['2027-01-01', 60.5, [0, 50, 50]],
+        ['2027-01-15', 33.18, [0, 50, 50]], // 17/31 de 50 €, con IVA
+        ['2027-01-28', 68.3, [0, 50]], // 4/31 más febrero entero
+      ] as [string, number, number[]][]) {
+        const quote = await http()
+          .post(`/public/move-in/book/${ctx.owner.slug}/quote`)
+          .send({ ...base, months: 1, startDate, couponCode: 'WEBUNO' })
+          .expect(200);
+        expect(quote.body.totalToPay).toBe(rent + deposit);
+        expect(quote.body.firstMonth.freeMonth).toBe(false);
+        expect(quote.body.promotion).toMatchObject({ freeMonths: 1, freeAfterFirstPayment: true });
+        const booking = await http()
+          .post(`/public/move-in/book/${ctx.owner.slug}`)
+          .send({
+            ...base,
+            startDate,
+            couponCode: 'WEBUNO',
+            customer: {
+              phone: '600000000',
+              documentNumber: '12345678Z',
+              firstName: 'Eva',
+              lastName: 'Ruiz',
+              email: `free-${deposit}-${startDate}@e2e.local`,
+            },
+          })
+          .expect(201);
+        const token = booking.body.signingToken as string;
+        const view = () => http().get(`/public/move-in/sign/${token}`).expect(200);
+        const before = await view();
+        expect(before.body.firstPayment.totalToPay).toBe(rent + deposit);
+        expect(before.body.firstPayment.promotion.freeAfterFirstPayment).toBe(true);
+        expect(before.body.termsText).toContain(
+          '1 mes gratis (el primer mes completo después del primer pago;',
+        );
+        await signOnline(token);
+        // Con el enlace abierto otra vez para pagar: lo mismo que antes de firmar.
+        const after = await view();
+        expect(after.body.firstPayment.totalToPay).toBe(rent + deposit);
+        expect(after.body.firstPayment.promotion).toMatchObject({
+          freeMonths: 1,
+          freeAfterFirstPayment: true,
+        });
+        await expectPaidThenFree({
+          ctx,
+          contractId: booking.body.contractId,
+          rent,
+          deposit,
+          next,
+          from: '2027-01',
+        });
+      }
+    },
+    180_000,
+  );
+
+  it('área de clientes: con la oferta del trastero, el primer pago también va entero', async () => {
+    const ctx = await setup('freeportal', 2);
     await panelContract(ctx, 0, '2026-01-01', {});
     // Desde el día 2, para que hoy (salvo el día 1) incluya ya el mes siguiente.
     await admin.tenant.update({
@@ -316,26 +396,48 @@ describe('Mes gratis solo en meses completos (e2e)', () => {
       .set(portal)
       .send({ months: 1 })
       .expect((r) => expect(r.status).toBeLessThan(300));
-    expect(quote.body.firstMonth.freeMonth).toBe(true);
+    expect(quote.body.firstMonth.freeMonth).toBe(false);
     const booked = await http()
       .post('/portal/me/contracts')
       .set(portal)
       .send({ unitId, months: 1 })
       .expect(201);
-    const token = booked.body.signingToken as string;
-    await http()
-      .post(`/public/move-in/sign/${token}`)
+    await signOnline(booked.body.signingToken);
+    const [inv] = await invoicesOf(booked.body.contractId);
+    expect(inv!.items.every((x) => Number(x.unitPrice) > 0)).toBe(true);
+    expect(Number(inv!.total)).toBeCloseTo(quote.body.totalToPay - quote.body.deposit, 2);
+    expect(await freeLeft(booked.body.contractId)).toBe(1);
+  });
+
+  it('contrato del equipo firmado por enlace: el mes completo del primer pago sale gratis', async () => {
+    const ctx = await setup('freelink', 1);
+    await promo(ctx, 'UNO', 1);
+    const res = await http()
+      .post('/contracts')
+      .set(ctx.auth)
       .send({
-        immediateStart: true,
-        signerName: 'Leo Paz',
-        method: 'typed',
-        typedSignature: 'Leo Paz',
-        accept: true,
-        generalTermsHash: await generalTermsHash(app, token),
+        customerId: ctx.customerId,
+        unitId: ctx.unitIds[0],
+        startDate: '2027-01-30',
+        priceMonthly: 50,
+        depositAmount: 0,
+        promotionCode: 'UNO',
       })
       .expect(201);
-    const [inv] = await invoicesOf(booked.body.contractId);
-    expect(Number(inv!.total)).toBe(quote.body.totalToPay - quote.body.deposit);
-    expect(await freeLeft(booked.body.contractId)).toBe(0);
+    const sent = await http()
+      .post(`/contracts/${res.body.id}/request-signature`)
+      .set(ctx.auth)
+      .send({})
+      .expect((r) => expect(r.status).toBeLessThan(300));
+    const token = (sent.body.signingUrl as string).split('/').pop()!;
+    const view = () => http().get(`/public/move-in/sign/${token}`).expect(200);
+    const before = await view();
+    expect(before.body.firstPayment.totalToPay).toBe(3.91);
+    expect(before.body.termsText).toContain('1 mes gratis (el primer mes completo; los días');
+    await signOnline(token);
+    expect((await view()).body.firstPayment.totalToPay).toBe(3.91);
+    const rows = await invoicesOf(res.body.id);
+    expect(rows.map((r) => Number(r.total))).toEqual([3.91]);
+    expect(await freeLeft(res.body.id)).toBe(0);
   });
 });

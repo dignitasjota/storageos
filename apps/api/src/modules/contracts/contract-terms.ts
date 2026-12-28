@@ -8,7 +8,11 @@ import {
   rentTax,
 } from '@storageos/shared';
 
-import { BOOKING_HOLD_HOURS } from '../../common/online-booking';
+import {
+  BOOKING_HOLD_HOURS,
+  isSelfService,
+  SELF_SERVICE_EVENTS,
+} from '../../common/online-booking';
 
 import type { Prisma } from '@storageos/database';
 
@@ -76,6 +80,8 @@ export interface ContractTermsInput {
   discountAmount?: number;
   discountReason?: string | null;
   freeMonths?: number;
+  /** Alta de autoservicio: el primer pago va entero y los gratis, después. */
+  freeAfterFirstPayment?: boolean;
   coupon?: { code: string; discountAmount: number; freeMonths: number; months: number } | null;
   firstPaymentMonths?: number;
   billingIntervalMonths?: number;
@@ -241,7 +247,7 @@ export function buildContractTermsText(t: ContractTermsInput): string {
   }
   if (t.freeMonths && t.freeMonths > 0) {
     const one = t.freeMonths === 1;
-    const later = !!t.preOpening || (t.firstPaymentMonths ?? 1) > 1;
+    const later = !!t.freeAfterFirstPayment || !!t.preOpening || (t.firstPaymentMonths ?? 1) > 1;
     header.push(
       `Promoción: ${t.freeMonths} ${one ? 'mes gratis' : 'meses gratis'} (${
         one ? 'el primer mes completo' : `los ${t.freeMonths} primeros meses completos`
@@ -387,6 +393,7 @@ const TERMS_SELECT = {
   discountAmount: true,
   discountReason: true,
   freeMonthsRemaining: true,
+  events: SELF_SERVICE_EVENTS,
   preOpening: true,
   preOpeningDateConfirmed: true,
   preOpeningStartedAt: true,
@@ -625,6 +632,7 @@ export async function composeContractTerms(
     discountAmount: Number(c.discountAmount),
     discountReason: c.discountReason,
     freeMonths: c.freeMonthsRemaining,
+    freeAfterFirstPayment: isSelfService(c),
     coupon: coupon
       ? {
           code: coupon.coupon.code,

@@ -461,7 +461,6 @@ export class BookingService {
       ...base,
       monthlyPrice: promotion ? listPrice - promotion.monthlyDiscount : listPrice,
       couponCode: promotion ? undefined : input.couponCode,
-      promotionFreeMonths: promotion?.freeMonths ?? 0,
     });
     return promotion
       ? {

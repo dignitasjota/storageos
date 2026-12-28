@@ -5,6 +5,7 @@ import { firstMonthCents, firstMonthPlan, rentTax } from '@storageos/shared';
 import { todayInTimezone } from '../../common/format';
 import { toCents } from '../../common/money';
 import { monthsPeriodEnd } from '../../common/months';
+import { isSelfService, SELF_SERVICE_EVENTS } from '../../common/online-booking';
 import {
   DOMAIN_EVENTS,
   type DomainEventPayload,
@@ -54,7 +55,9 @@ function addDays(d: Date, days: number): Date {
  *   la recurrente del mes natural). Desde el día que fije el negocio
  *   (`firstPaymentNextMonthFromDay`, 20 por defecto), incluye también el mes
  *   siguiente completo y la recurrente empieza el mes después. Con meses
- *   gratis de una promoción, el mes completo de este pago sale a 0 €.
+ *   gratis de una promoción, el mes completo de este pago sale a 0 € si lo
+ *   contrató el equipo; en un alta de autoservicio este pago va entero y el
+ *   gratis es el primer mes completo de después (lo aplica la recurrente).
  * - Prepago semestral/anual, primer pago de varios meses o con cupón: cubre
  *   los meses completos desde el alta. Con cupón se descuenta lo que se paga
  *   ahora (los meses gratis salen en una línea a 0 €); después la recurrente
@@ -145,6 +148,7 @@ export class FirstInvoiceService {
           unit: { select: { id: true, unitType: { select: { propertyKind: true } } } },
           insurancePlan: { select: { name: true, taxRate: true } },
           tenant: { select: { timezone: true } },
+          events: SELF_SERVICE_EVENTS,
           couponRedemptions: {
             take: 1,
             include: { coupon: { select: { code: true } } },
@@ -295,7 +299,11 @@ export class FirstInvoiceService {
           select: { firstPaymentNextMonthFromDay: true },
         });
         const plan = firstMonthPlan(ymd(start), tenant?.firstPaymentNextMonthFromDay ?? null);
-        const rentCents = firstMonthCents(toCents(fullPrice), plan, contract.freeMonthsRemaining);
+        const rentCents = firstMonthCents(
+          toCents(fullPrice),
+          plan,
+          isSelfService(contract) ? 0 : contract.freeMonthsRemaining,
+        );
         freeMonth = rentCents.freeMonth;
         const freeLabel = freeMonth ? ' — mes gratis (promoción)' : '';
         periodStart = new Date(`${plan.periodStart}T00:00:00Z`);
