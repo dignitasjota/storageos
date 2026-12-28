@@ -8,6 +8,7 @@ import {
   resolveFacilityFilter,
 } from '../../common/facility-scope';
 import { formatEur, todayInTimezone, zonedDayStart } from '../../common/format';
+import { findUnbilledPeriods, monthName } from '../../common/recurring-billing';
 import { CollectionsExtrasService } from '../collections/collections-extras.service';
 import { CollectionsOpsService } from '../collections-ops/collections-ops.service';
 import { PaymentPlansService } from '../collections-ops/payment-plans.service';
@@ -242,17 +243,19 @@ export class TodayExtrasService {
 
     const { isSnoozed, section, ...rest } = data;
     const allowed = can('payments:read') && !me;
-    const [plansLate, inventoryIssues, debts, cashUnclosed, collectionsAlerts] = await Promise.all([
-      allowed ? this.plansLate(tenantId, scope, facilityId, today) : [],
-      !me && can('units:read') ? this.inventoryItems(tenantId, scope, facilityId) : [],
-      allowed
-        ? this.debts(tenantId, scope, facilityId, (id) => isSnoozed('customer_debt', id))
-        : { count: 0, totalAmount: 0, rows: [] as TodayDebtDto[] },
-      allowed ? this.cashUnclosed(tenantId, scope, facilityId, today, timezone) : [],
-      !me && can('collections:read')
-        ? this.cases.todayItems(tenantId, scope, facilityId).catch(() => [])
-        : [],
-    ]);
+    const [plansLate, inventoryIssues, debts, cashUnclosed, collectionsAlerts, unbilledPeriods] =
+      await Promise.all([
+        allowed ? this.plansLate(tenantId, scope, facilityId, today) : [],
+        !me && can('units:read') ? this.inventoryItems(tenantId, scope, facilityId) : [],
+        allowed
+          ? this.debts(tenantId, scope, facilityId, (id) => isSnoozed('customer_debt', id))
+          : { count: 0, totalAmount: 0, rows: [] as TodayDebtDto[] },
+        allowed ? this.cashUnclosed(tenantId, scope, facilityId, today, timezone) : [],
+        !me && can('collections:read')
+          ? this.cases.todayItems(tenantId, scope, facilityId).catch(() => [])
+          : [],
+        !me && can('invoices:read') ? this.unbilledPeriods(tenantId, today, fac) : [],
+      ]);
     const lateSection = section(plansLate);
     const inventorySection = section(inventoryIssues);
 
@@ -262,6 +265,7 @@ export class TodayExtrasService {
       inventoryIssues: inventorySection,
       cashUnclosed: section(cashUnclosed),
       collectionsAlerts: section(collectionsAlerts),
+      unbilledPeriods: section(unbilledPeriods),
       debts,
       urgentCount:
         rest.chatsWaiting.count +
@@ -269,6 +273,33 @@ export class TodayExtrasService {
         rest.draftsAttention.count +
         lateSection.count,
     };
+  }
+
+  /**
+   * Contratos con un mes ya pasado sin factura (alta con fecha atrasada, firma
+   * del último día…). No se facturan solos: se generan en «Cierre del mes».
+   */
+  private async unbilledPeriods(
+    tenantId: string,
+    today: Date,
+    fac: { in: string[] } | undefined,
+  ): Promise<TodayAttentionItemDto[]> {
+    const periods = await this.prisma.withTenant(
+      (tx) => findUnbilledPeriods(tx, tenantId, today, fac ? { facilityId: fac } : undefined),
+      tenantId,
+    );
+    const byContract = new Map<string, typeof periods>();
+    for (const p of periods) {
+      byContract.set(p.contractId, [...(byContract.get(p.contractId) ?? []), p]);
+    }
+    return [...byContract.values()].map((rows) => ({
+      kind: 'unbilled_period',
+      refId: rows[0]!.contractId,
+      label: personName(rows[0]!.customer),
+      detail: `${rows[0]!.unitCode} · ${rows.map((r) => monthName(r.month)).join(' y ')}`,
+      date: rows[0]!.from.toISOString(),
+      href: `/invoices/month-close?month=${rows[0]!.month}`,
+    }));
   }
 
   private async unitRequests(

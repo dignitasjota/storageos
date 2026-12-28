@@ -63,6 +63,21 @@ export class BillingRecurringProcessor extends WorkerHost {
       this.logger.warn(`Job desconocido en ${QUEUE_BILLING}: ${job.name}`);
       return { created: 0 };
     }
-    return this.jobs.processGenerateRecurring(job.data as GenerateRecurringJobData);
+    // Con contratos sin factura se reintenta (lo ya facturado se salta); en el
+    // último intento se avisa al negocio y el trabajo queda fallido en
+    // «Sistema y colas», para que también lo vea el super admin.
+    const willRetry = job.attemptsMade + 1 < (job.opts.attempts ?? 1);
+    const result = await this.jobs.processGenerateRecurring(job.data as GenerateRecurringJobData, {
+      willRetry,
+    });
+    if (result.retry) {
+      throw new Error(
+        `Facturación recurrente: ${result.created} facturas creadas y ${result.failed.length} contratos sin factura (${result.failed
+          .slice(0, 5)
+          .map((f) => f.contractNumber)
+          .join(', ')})`,
+      );
+    }
+    return { created: result.created };
   }
 }
