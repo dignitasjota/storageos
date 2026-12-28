@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@storageos/database';
 import {
   GATEWAY_CLOCK_ALERT_SECONDS,
   type GatewayInventoryInput,
@@ -21,10 +22,17 @@ import { GatewaySignalService } from './gateway-signal.service';
 import { KeypadNumbersService } from './keypad-numbers.service';
 
 import type { GatewayIdentity } from './gateway.guard';
-import type { Prisma } from '@storageos/database';
 
 /** El aviso de fichas desconocidas de una controladora, como mucho una vez al día. */
 const DAILY_MINUTES = 24 * 60;
+/** Lo que se ve en un código retirado que vuelve a estar en una controladora. */
+const REAPPEARED_NOTE = 'Ha vuelto a aparecer en la controladora; se ha mandado quitar';
+
+/** La última orden (una retirada aplicada) de una referencia que la lista vuelve a traer. */
+interface ReappearedOrder {
+  ref: string;
+  credentialId: string | null;
+}
 
 /**
  * Qué fichas tiene de verdad cada controladora frente a lo que TrasterOS espera que tenga,
@@ -47,6 +55,8 @@ export class GatewayInventoryService {
     const refs = [...new Set(input.refs.map((r) => r.trim().toUpperCase()).filter(Boolean))];
     const result = await this.prisma.withTenant(
       async (tx) => {
+        // El mismo cerrojo que al calcular el plan: aquí también se crean órdenes.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('gateway'), hashtext(${gw.id}))`;
         const controller = await tx.accessController.findFirst({
           where: { id: input.controllerId, gatewayId: gw.id },
           select: {
@@ -93,7 +103,19 @@ export class GatewayInventoryService {
             AND kind IN ('put', 'remove')
             AND (sent_at IS NOT NULL OR status IN ('pending', 'delivered'))`;
         const knownRefs = new Set([...desired.keys(), ...known.map((k) => k.ref.toUpperCase())]);
+        // Salvo lo que ya se dio por quitado y la lista vuelve a traer: eso el plan no lo
+        // repite. Solo se mira lo que está en la lista (una incompleta quita de menos).
+        const back = await this.reappeared(
+          tx,
+          controller.id,
+          refs.filter((r) => !desired.has(r)),
+          at,
+        );
+        // Una ficha que TrasterOS nunca puso (se quitó a mano desde el panel) vuelve a ser
+        // desconocida: decide el negocio.
+        for (const order of back.foreign) knownRefs.delete(order.ref.toUpperCase());
         const unknown = refs.filter((r) => !knownRefs.has(r));
+        await this.removeAgain(tx, gw, controller, back.ours);
 
         await tx.accessControllerUnknownRef.deleteMany({
           where: { controllerId: controller.id, ref: { notIn: unknown } },
@@ -118,11 +140,20 @@ export class GatewayInventoryService {
           where: { id: controller.id },
           data: { inventoryAt: at },
         });
-        return { name: controller.name, id: controller.id, unknown: unknown.length };
+        return {
+          name: controller.name,
+          id: controller.id,
+          unknown: unknown.length,
+          back: back.ours.length,
+        };
       },
       gw.tenantId,
       { timeout: 30_000 },
     );
+    if (result && result.back > 0) {
+      this.signal.wake(gw.tenantId);
+      await this.notifyReappeared(gw, result);
+    }
     if (result && result.unknown > 0) {
       try {
         if (await claimAlert(this.admin, 'gateway.unknown_codes', result.id, DAILY_MINUTES)) {
@@ -142,6 +173,105 @@ export class GatewayInventoryService {
       }
     }
     return { ok: true };
+  }
+
+  /**
+   * De las referencias leídas, las que tienen como última orden una retirada ya aplicada
+   * antes de leer la lista. `ours`: las que puso TrasterOS. `foreign`: las que solo se
+   * quitaron a mano desde el panel.
+   */
+  private async reappeared(
+    tx: Prisma.TransactionClient,
+    controllerId: string,
+    refs: string[],
+    readAt: Date,
+  ): Promise<{ ours: ReappearedOrder[]; foreign: ReappearedOrder[] }> {
+    if (refs.length === 0) return { ours: [], foreign: [] };
+    const gone = await tx.$queryRaw<(ReappearedOrder & { ours: boolean })[]>`
+      SELECT ref, "credentialId",
+             (fingerprint IS DISTINCT FROM ${MANUAL_REMOVE} OR EXISTS (
+               SELECT 1 FROM access_orders p
+               WHERE p.controller_id = ${controllerId}::uuid AND p.ref = last.ref
+                 AND p.kind = 'put' AND p.sent_at IS NOT NULL
+             )) AS ours
+      FROM (
+        SELECT DISTINCT ON (ref) ref, kind, status, fingerprint,
+               credential_id AS "credentialId", finished_at
+        FROM access_orders
+        WHERE controller_id = ${controllerId}::uuid AND kind IN ('put', 'remove')
+          AND status <> 'superseded' AND upper(ref) IN (${Prisma.join(refs)})
+        ORDER BY ref, created_at DESC, id DESC
+      ) last
+      WHERE kind = 'remove' AND status = 'applied' AND finished_at <= ${readAt}`;
+    return { ours: gone.filter((o) => o.ours), foreign: gone.filter((o) => !o.ours) };
+  }
+
+  /** Vuelve a mandar quitar lo que ha reaparecido y deja constancia de que está dentro. */
+  private async removeAgain(
+    tx: Prisma.TransactionClient,
+    gw: GatewayIdentity,
+    controller: { id: string; doors: { controllerDoor: number | null }[] },
+    orders: ReappearedOrder[],
+  ): Promise<void> {
+    if (orders.length === 0) return;
+    await tx.accessOrder.createMany({
+      data: orders.map((o) => ({
+        tenantId: gw.tenantId,
+        controllerId: controller.id,
+        kind: 'remove',
+        ref: o.ref,
+        credentialId: o.credentialId,
+      })),
+    });
+    // Como al salir un código: hasta que se confirme la retirada, el trastero no se vuelve
+    // a alquilar.
+    const devices = await tx.accessDevice.findMany({
+      where: {
+        controllerId: controller.id,
+        controllerDoor: { in: controller.doors.map((d) => d.controllerDoor as number) },
+      },
+      select: { id: true },
+    });
+    await tx.accessCredentialSync.createMany({
+      data: orders.flatMap((o) =>
+        o.credentialId
+          ? devices.map((d) => ({
+              tenantId: gw.tenantId,
+              credentialId: o.credentialId as string,
+              deviceId: d.id,
+              hardwareRef: o.ref,
+              lastError: REAPPEARED_NOTE,
+            }))
+          : [],
+      ),
+      skipDuplicates: true,
+    });
+  }
+
+  private async notifyReappeared(
+    gw: GatewayIdentity,
+    controller: { id: string; name: string; back: number },
+  ): Promise<void> {
+    try {
+      if (
+        !(await claimAlert(this.admin, 'gateway.code_reappeared', controller.id, DAILY_MINUTES))
+      ) {
+        return;
+      }
+      await this.notifications.create(gw.tenantId, {
+        type: 'access.code_reappeared',
+        title: `Ha vuelto a ${controller.name} un código que ya se había quitado`,
+        body:
+          `${controller.back === 1 ? 'Un código retirado estaba' : `${controller.back} códigos retirados estaban`} ` +
+          'otra vez en la controladora y se ha mandado quitar. Si nadie lo ha dado de alta a mano, ' +
+          'comprueba que no quede otro equipo gateway enchufado en el local (desenchufa el anterior) ' +
+          'ni se haya restaurado una copia de la controladora.',
+        link: '/access/devices',
+        facilityId: gw.facilityId,
+      });
+    } catch {
+      // Es un aviso: la orden ya está creada.
+    }
   }
 
   private async controllerOf(
