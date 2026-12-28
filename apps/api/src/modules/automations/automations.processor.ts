@@ -21,9 +21,9 @@ export class AutomationsProcessor extends WorkerHost {
       return;
     }
     if (jobExpired(QUEUE_AUTOMATIONS, job)) {
-      await this.service.expireJob(job.data);
+      await this.service.expireJob(job.data, new Date(job.timestamp));
       return;
     }
-    await this.service.runJob(job.data);
+    await this.service.runJob(job.data, new Date(job.timestamp));
   }
 }

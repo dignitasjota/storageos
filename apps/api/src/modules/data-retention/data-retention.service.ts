@@ -473,6 +473,20 @@ export class DataRetentionService {
     }
   }
 
+  /** Historial de las automatizaciones; lo que sigue programado se conserva. */
+  private async cleanupAutomationRuns(before: Date): Promise<void> {
+    try {
+      await this.admin.automationRun.deleteMany({
+        where: {
+          startedAt: { lt: before },
+          OR: [{ scheduledFor: null }, { scheduledFor: { lt: new Date() } }],
+        },
+      });
+    } catch (err) {
+      this.logger.warn(`data-retention: ejecuciones de automatizaciones: ${String(err)}`);
+    }
+  }
+
   async runCleanup(): Promise<{
     auditLogs: number;
     accessLogs: number;
@@ -661,6 +675,7 @@ export class DataRetentionService {
     await this.cleanupSuperAdminNotifications(cutoff);
     await this.cleanupAiUsage(cutoff);
     await this.cleanupCronRuns(cutoff(CRON_RUNS_DAYS));
+    await this.cleanupAutomationRuns(cutoff(commsDays));
     await this.cleanupAccessOrders(cutoff(ACCESS_ORDERS_DAYS));
     await this.cleanupGatewaySupportLogs(cutoff(GATEWAY_SUPPORT_LOGS_RETENTION_DAYS));
 

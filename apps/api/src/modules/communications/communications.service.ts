@@ -120,6 +120,8 @@ export interface PageFilters extends ListFilters {
 }
 
 export interface SendArgs {
+  /** Id propio del envío, para no crearlo dos veces (ver `resume`). */
+  id?: string;
   tenantId: string;
   channel: CommunicationChannelValue;
   recipient: string;
@@ -360,6 +362,7 @@ export class CommunicationsService {
     const sealed = this.seal(args.tenantId, { subject, bodyText, bodyHtml }, secrets);
 
     const data: Prisma.CommunicationUncheckedCreateInput = {
+      ...(args.id ? { id: args.id } : {}),
       tenantId: args.tenantId,
       channel: args.channel,
       status: 'pending',
@@ -461,6 +464,27 @@ export class CommunicationsService {
   }
 
   /** Llamado por el worker (BullMQ) o por retry manual. */
+  /**
+   * ¿Existe ya el envío con este id? Si sigue pendiente se vuelve a encolar (pudo
+   * cortarse antes); `dispatch` lo reclama una sola vez aunque haya dos trabajos.
+   */
+  async resume(tenantId: string, id: string): Promise<boolean> {
+    const row = await this.admin.communication.findFirst({
+      where: { id, tenantId },
+      select: { status: true, heldAt: true, scheduledFor: true },
+    });
+    if (!row) return false;
+    if (row.status === 'pending' && !row.heldAt) {
+      const delay = row.scheduledFor ? row.scheduledFor.getTime() - Date.now() : 0;
+      await this.queue.add(
+        JOB_COMMUNICATIONS_DISPATCH,
+        { tenantId, communicationId: id } satisfies DispatchJobData,
+        delay > 0 ? { delay } : {},
+      );
+    }
+    return true;
+  }
+
   /** ¿Es la cuenta de demostración de los comerciales? */
   private async isDemoTenant(tenantId: string): Promise<boolean> {
     const settings = await this.admin.platformSalesSettings.findFirst({

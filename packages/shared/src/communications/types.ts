@@ -159,6 +159,8 @@ export interface AutomationRunDto {
   entityId: string;
   communicationId: string | null;
   errorMessage: string | null;
+  /** Regla con retraso que aún no se ha ejecutado: cuándo saldrá. */
+  scheduledFor: string | null;
   startedAt: string;
   finishedAt: string | null;
 }

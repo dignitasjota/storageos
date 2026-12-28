@@ -5,7 +5,13 @@ import { OnEvent } from '@nestjs/event-emitter';
 import { JOB_EXPIRED_REASON } from '@storageos/shared';
 import { Queue } from 'bullmq';
 
-import { type EmailLocale, emailLocale, formatDateLong, formatEur } from '../../common/format';
+import {
+  type EmailLocale,
+  emailLocale,
+  formatDateLong,
+  formatEur,
+  todayInTimezone,
+} from '../../common/format';
 import { isPendingOnlineBookingInvoice } from '../../common/online-booking';
 import { tenantPortalLoginUrl } from '../../common/portal-url';
 import { hasPaymentInFlight } from '../../common/sepa-remittance-guard';
@@ -40,6 +46,36 @@ interface AutomationJobData {
   customerId: string | null;
   leadId: string | null;
   scope: Record<string, unknown>;
+  /** Hecho que la originó. Los trabajos encolados antes no la traen. */
+  dedupeKey?: string;
+  /** Fila de la ejecución reservada al encolar. */
+  runId?: string;
+}
+
+const NOT_QUEUED = 'no se pudo programar el envío';
+const PLAN_REASON = 'el plan ya no incluye las automatizaciones';
+const INACTIVE_REASON = 'regla desactivada';
+const DAY_MS = 86_400_000;
+
+/**
+ * Identifica el hecho para no escribir dos veces por él. «Vence pronto» va por
+ * la fecha de fin (renovado = hecho nuevo). Un cobro o un vencimiento pueden
+ * repetirse tras una devolución, así que llevan el día; el resto ocurre una vez.
+ */
+function factKey(
+  trigger: AutomationTriggerValue,
+  entityType: string,
+  entityId: string,
+  scope: Record<string, unknown>,
+  at: Date,
+): string {
+  let when = '';
+  if (trigger === 'contract_ending_soon') {
+    when = String(asRecord(scope.contract).endDate ?? '');
+  } else if (trigger === 'invoice_paid' || trigger === 'invoice_overdue') {
+    when = todayInTimezone('Europe/Madrid', at).toISOString().slice(0, 10);
+  }
+  return [trigger, entityType, entityId, when].join(':');
 }
 
 @Injectable()
@@ -211,6 +247,13 @@ export class AutomationsService {
       );
       return;
     }
+    const dedupeKey = factKey(
+      trigger,
+      payload.entityType,
+      payload.entityId,
+      payload.scope,
+      new Date(),
+    );
     for (const rule of rules) {
       const job: AutomationJobData = {
         tenantId: payload.tenantId,
@@ -223,43 +266,116 @@ export class AutomationsService {
         customerId: payload.customerId ?? null,
         leadId: payload.leadId ?? null,
         scope: payload.scope,
+        dedupeKey,
       };
-      const delay = rule.delayMinutes > 0 ? rule.delayMinutes * 60_000 : 0;
-      await this.queue.add(JOB_AUTOMATIONS_RUN, job, delay > 0 ? { delay } : {});
+      await this.schedule(job, dedupeKey, rule.delayMinutes * 60_000);
     }
   }
 
+  /** Reserva la fila del hecho y encola; si ya estaba reservada, no hace nada. */
+  private async schedule(job: AutomationJobData, dedupeKey: string, delay: number): Promise<void> {
+    const scheduledFor = delay > 0 ? new Date(Date.now() + delay) : null;
+    const { run, created } = await this.claimRun(job, dedupeKey, scheduledFor);
+    if (!created) {
+      // Solo se reintenta la que no llegó a encolarse.
+      const retaken = await this.admin.automationRun.updateMany({
+        where: { id: run.id, tenantId: job.tenantId, status: 'failed', errorMessage: NOT_QUEUED },
+        data: { status: 'pending', scheduledFor, errorMessage: null, finishedAt: null },
+      });
+      if (retaken.count === 0) return;
+    }
+    try {
+      await this.queue.add(
+        JOB_AUTOMATIONS_RUN,
+        { ...job, runId: run.id },
+        delay > 0 ? { delay } : {},
+      );
+    } catch (err) {
+      this.logger.error(
+        `automations: ${job.ruleId} sin encolar: ${err instanceof Error ? err.message : err}`,
+      );
+      await this.markRun(job.tenantId, run.id, 'failed', NOT_QUEUED);
+    }
+  }
+
+  /** La fila de (regla, hecho): la crea o devuelve la que ya había. */
+  private async claimRun(
+    job: AutomationJobData,
+    dedupeKey: string,
+    scheduledFor: Date | null = null,
+  ) {
+    const { count } = await this.admin.automationRun.createMany({
+      data: [
+        {
+          tenantId: job.tenantId,
+          ruleId: job.ruleId,
+          trigger: job.trigger,
+          status: 'pending',
+          entityType: job.entityType,
+          entityId: job.entityId,
+          eventPayload: job.scope as Prisma.InputJsonValue,
+          dedupeKey,
+          scheduledFor,
+        },
+      ],
+      skipDuplicates: true,
+    });
+    const run = await this.admin.automationRun.findFirstOrThrow({
+      where: { tenantId: job.tenantId, ruleId: job.ruleId, dedupeKey },
+      select: { id: true, status: true },
+    });
+    return { run, created: count > 0 };
+  }
+
   /** Caducada: no se ejecuta, y queda en las ejecuciones como omitida. */
-  async expireJob(job: AutomationJobData): Promise<void> {
+  async expireJob(job: AutomationJobData, queuedAt = new Date()): Promise<void> {
     const rule = await this.admin.automationRule.findFirst({
       where: { id: job.ruleId, tenantId: job.tenantId },
       select: { id: true },
     });
     this.logger.warn(`Automatización ${job.ruleId} caducada: no se ejecuta`);
     if (!rule) return;
-    await this.admin.automationRun.create({
-      data: {
-        tenantId: job.tenantId,
-        ruleId: job.ruleId,
-        trigger: job.trigger,
-        status: 'skipped',
-        entityType: job.entityType,
-        entityId: job.entityId,
-        eventPayload: job.scope as Prisma.InputJsonValue,
-        errorMessage: JOB_EXPIRED_REASON,
-        finishedAt: new Date(),
-      },
-    });
+    const { run } = await this.claimRun(job, this.keyOf(job, queuedAt));
+    if (run.status === 'succeeded' || run.status === 'skipped') return;
+    if (await this.communications.resume(job.tenantId, run.id)) {
+      await this.markSent(job.tenantId, run.id);
+      return;
+    }
+    await this.markRun(job.tenantId, run.id, 'skipped', JOB_EXPIRED_REASON);
   }
 
-  /** Llamado por el worker (BullMQ). */
-  async runJob(input: AutomationJobData): Promise<void> {
-    let job = input;
+  private keyOf(job: AutomationJobData, queuedAt: Date): string {
+    return job.dedupeKey ?? factKey(job.trigger, job.entityType, job.entityId, job.scope, queuedAt);
+  }
+
+  /**
+   * Llamado por el worker (BullMQ). Se puede repetir: la fila de la ejecución es
+   * única por hecho y el mensaje lleva su mismo id.
+   */
+  async runJob(input: AutomationJobData, queuedAt = new Date()): Promise<void> {
+    const dedupeKey = this.keyOf(input, queuedAt);
+    let job: AutomationJobData = { ...input, dedupeKey };
     const rule = await this.admin.automationRule.findFirst({
-      where: { id: job.ruleId, tenantId: job.tenantId, isActive: true },
+      where: { id: job.ruleId, tenantId: job.tenantId },
     });
     if (!rule) {
-      this.logger.warn(`Regla ${job.ruleId} inactiva/borrada, skip`);
+      this.logger.warn(`Regla ${job.ruleId} borrada, skip`);
+      return;
+    }
+    const { run } = await this.claimRun(job, dedupeKey);
+    if (run.status === 'succeeded' || run.status === 'skipped') return;
+    // Un intento anterior llegó a crear el mensaje: no se crea otro.
+    if (await this.communications.resume(job.tenantId, run.id)) {
+      await this.markSent(job.tenantId, run.id);
+      return;
+    }
+    if (!rule.isActive) {
+      await this.markRun(job.tenantId, run.id, 'skipped', INACTIVE_REASON);
+      return;
+    }
+    // El plan puede haber cambiado desde que se disparó.
+    if (!(await tenantHasFeature(this.admin, job.tenantId, 'automations'))) {
+      await this.markRun(job.tenantId, run.id, 'skipped', PLAN_REASON);
       return;
     }
     // Un aviso de impago con un cobro en marcha (o ya cobrado por el banco y sin
@@ -269,18 +385,21 @@ export class AutomationsService {
       job.entityType === 'invoice' &&
       (await hasPaymentInFlight(this.admin.forTenant(job.tenantId), job.entityId))
     ) {
-      await this.queue.add(JOB_AUTOMATIONS_RUN, job, { delay: 86_400_000 });
+      await this.admin.automationRun.updateMany({
+        where: { id: run.id, tenantId: job.tenantId },
+        data: { status: 'pending', scheduledFor: new Date(Date.now() + DAY_MS) },
+      });
+      await this.queue.add(JOB_AUTOMATIONS_RUN, { ...job, runId: run.id }, { delay: DAY_MS });
       return;
     }
-    const run = await this.admin.automationRun.create({
+    await this.admin.automationRun.updateMany({
+      where: { id: run.id, tenantId: job.tenantId, status: { in: ['pending', 'failed'] } },
       data: {
-        tenantId: job.tenantId,
-        ruleId: job.ruleId,
-        trigger: job.trigger,
         status: 'pending',
-        entityType: job.entityType,
-        entityId: job.entityId,
-        eventPayload: job.scope as Prisma.InputJsonValue,
+        startedAt: new Date(),
+        scheduledFor: null,
+        finishedAt: null,
+        errorMessage: null,
       },
     });
     try {
@@ -288,21 +407,21 @@ export class AutomationsService {
       // factura no llevan el inquilino; ninguno lleva el nombre del tenant).
       const ctx = await this.enrich(job);
       if (ctx.skipReason) {
-        await this.markRun(run.id, 'skipped', ctx.skipReason);
+        await this.markRun(job.tenantId, run.id, 'skipped', ctx.skipReason);
         return;
       }
       job = { ...job, ...ctx.job };
       // Sin template no se puede enviar.
       if (!rule.templateId) {
-        await this.markRun(run.id, 'skipped', 'rule sin templateId');
+        await this.markRun(job.tenantId, run.id, 'skipped', 'rule sin templateId');
         return;
       }
       if (rule.actionType === 'send_email' && !job.recipientEmail) {
-        await this.markRun(run.id, 'skipped', 'sin recipient email');
+        await this.markRun(job.tenantId, run.id, 'skipped', 'sin recipient email');
         return;
       }
       if (rule.actionType === 'send_whatsapp' && !job.recipientPhone) {
-        await this.markRun(run.id, 'skipped', 'sin recipient phone');
+        await this.markRun(job.tenantId, run.id, 'skipped', 'sin recipient phone');
         return;
       }
       const recipient =
@@ -313,7 +432,8 @@ export class AutomationsService {
           : rule.actionType === 'send_whatsapp'
             ? 'whatsapp'
             : 'sms';
-      const comm = await this.communications.enqueue({
+      await this.communications.enqueue({
+        id: run.id,
         tenantId: job.tenantId,
         channel: channel as 'email' | 'whatsapp' | 'sms',
         recipient,
@@ -326,13 +446,16 @@ export class AutomationsService {
         source: `automation:${rule.id}`,
         trigger: job.trigger,
       });
-      await this.admin.automationRun.update({
-        where: { id: run.id },
-        data: { status: 'succeeded', finishedAt: new Date(), communicationId: comm.id },
-      });
+      await this.markSent(job.tenantId, run.id);
     } catch (err) {
+      // El mensaje puede haber quedado creado (otro intento a la vez, o el fallo
+      // fue al encolarlo): entonces está enviado y no se repite.
+      if (await this.communications.resume(job.tenantId, run.id)) {
+        await this.markSent(job.tenantId, run.id);
+        return;
+      }
       const msg = err instanceof Error ? err.message : String(err);
-      await this.markRun(run.id, 'failed', msg);
+      await this.markRun(job.tenantId, run.id, 'failed', msg);
       throw err;
     }
   }
@@ -512,17 +635,34 @@ export class AutomationsService {
     return null;
   }
 
+  /** El mensaje de una ejecución lleva su mismo id. */
+  private async markSent(tenantId: string, runId: string): Promise<void> {
+    await this.admin.automationRun.updateMany({
+      where: { id: runId, tenantId },
+      data: {
+        status: 'succeeded',
+        communicationId: runId,
+        scheduledFor: null,
+        errorMessage: null,
+        finishedAt: new Date(),
+      },
+    });
+  }
+
+  /** No pisa una ejecución que ya envió. */
   private async markRun(
+    tenantId: string,
     runId: string,
-    status: 'succeeded' | 'failed' | 'skipped',
-    error?: string,
+    status: 'failed' | 'skipped',
+    error: string,
   ): Promise<void> {
-    await this.admin.automationRun.update({
-      where: { id: runId },
+    await this.admin.automationRun.updateMany({
+      where: { id: runId, tenantId, status: { not: 'succeeded' } },
       data: {
         status,
+        scheduledFor: null,
         finishedAt: new Date(),
-        ...(error ? { errorMessage: error.slice(0, 1000) } : {}),
+        errorMessage: error.slice(0, 1000),
       },
     });
   }
@@ -583,6 +723,7 @@ export class AutomationsService {
       entityId: r.entityId,
       communicationId: r.communicationId,
       errorMessage: r.errorMessage,
+      scheduledFor: r.scheduledFor?.toISOString() ?? null,
       startedAt: r.startedAt.toISOString(),
       finishedAt: r.finishedAt?.toISOString() ?? null,
     }));
