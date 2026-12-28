@@ -14,6 +14,32 @@ import type { Prisma } from '@storageos/database';
  * global; uno sin local (factura simplificada suelta), si lo está la global.
  */
 
+/**
+ * Turno de la caja de un día, hasta el fin de la transacción. Los movimientos
+ * de efectivo (`movement`) no se esperan entre ellos; el cierre (`closure`)
+ * espera a los que están a medias y, mientras calcula el arqueo y lo guarda, no
+ * deja entrar otros. Así cada movimiento queda dentro del arqueo o recibe el 409
+ * de caja cerrada. Es por negocio y día (no por local): la caja global cuenta el
+ * efectivo de todos.
+ */
+export async function lockCashDays(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  days: Date[],
+  mode: 'movement' | 'closure',
+): Promise<void> {
+  // Siempre en el mismo orden, para que dos movimientos de varios días no se crucen.
+  const keys = [...new Set(days.map((d) => d.toISOString().slice(0, 10)))].sort();
+  for (const day of keys) {
+    const key = `cash-day:${day}`;
+    if (mode === 'closure') {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${tenantId}::text), hashtext(${key}::text))`;
+    } else {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${tenantId}::text), hashtext(${key}::text))`;
+    }
+  }
+}
+
 /** El local al que se imputa una factura: su contrato, su venta o el suyo propio. */
 export async function invoiceFacilityId(
   tx: Prisma.TransactionClient,
@@ -52,7 +78,11 @@ export async function cashDays(
   return [...days].map((t) => new Date(t));
 }
 
-/** 409 `cash_day_closed` si alguno de esos días tiene la caja cerrada. */
+/**
+ * 409 `cash_day_closed` si alguno de esos días tiene la caja cerrada. Tiene que
+ * ir en la MISMA transacción que registra el movimiento: toma el turno de la
+ * caja (`lockCashDays`) para que no se cierre entre la comprobación y el apunte.
+ */
 export async function assertCashDayOpen(
   tx: Prisma.TransactionClient,
   args: {
@@ -66,6 +96,7 @@ export async function assertCashDayOpen(
 ): Promise<void> {
   const days = await cashDays(tx, args.tenantId, args.at);
   if (days.length === 0) return;
+  await lockCashDays(tx, args.tenantId, days, 'movement');
   const closed = await tx.cashClosure.findFirst({
     where: {
       tenantId: args.tenantId,
