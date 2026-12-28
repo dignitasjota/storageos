@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
+import { lockFiscalClosures } from '../../common/fiscal-closure';
 import { todayInTimezone } from '../../common/format';
 import { isUniqueViolation } from '../../common/prisma-errors';
 import { AuditService } from '../auth/audit.service';
@@ -309,28 +310,30 @@ export class FiscalPeriodsService {
         message: 'El trimestre aún no ha terminado: se cierra cuando acabe',
       });
     }
-    const [m303, withholdings] = await Promise.all([
-      this.fiscal.model303(tenantId, year, quarter),
-      this.fiscal.withholdings(tenantId, year, quarter),
-    ]);
-    const { from } = quarterRange(year, quarter);
-    const expenseCount = await this.prisma.withTenant(
-      (tx) => tx.expense.count({ where: { expenseDate: { gte: from, lte: to } } }),
-      tenantId,
-    );
-    const snapshot: FiscalClosureSnapshot = {
-      vatAccrued: m303.totalVat,
-      vatDeductible: m303.received.vat,
-      result: m303.result,
-      withholding111: withholdings.models.find((m) => m.model === '111')?.amount ?? 0,
-      withholding115: withholdings.models.find((m) => m.model === '115')?.amount ?? 0,
-      invoiceCount: m303.invoiceCount,
-      expenseCount,
-    };
     try {
-      const row = await this.prisma.withTenant(
-        (tx) =>
-          tx.fiscalPeriodClosure.create({
+      const { row, snapshot } = await this.prisma.withTenant(
+        async (tx) => {
+          // Una factura o un gasto que se esté guardando con fecha del trimestre
+          // entra en la foto o encuentra ya el trimestre cerrado.
+          await lockFiscalClosures(tx);
+          const [m303, withholdings] = await Promise.all([
+            this.fiscal.model303(tenantId, year, quarter),
+            this.fiscal.withholdings(tenantId, year, quarter),
+          ]);
+          const { from } = quarterRange(year, quarter);
+          const expenseCount = await tx.expense.count({
+            where: { expenseDate: { gte: from, lte: to } },
+          });
+          const snapshot: FiscalClosureSnapshot = {
+            vatAccrued: m303.totalVat,
+            vatDeductible: m303.received.vat,
+            result: m303.result,
+            withholding111: withholdings.models.find((m) => m.model === '111')?.amount ?? 0,
+            withholding115: withholdings.models.find((m) => m.model === '115')?.amount ?? 0,
+            invoiceCount: m303.invoiceCount,
+            expenseCount,
+          };
+          const row = await tx.fiscalPeriodClosure.create({
             data: {
               tenantId,
               year,
@@ -339,8 +342,11 @@ export class FiscalPeriodsService {
               snapshot: snapshot as unknown as object,
             },
             include: { closedBy: { select: { fullName: true } } },
-          }),
+          });
+          return { row, snapshot };
+        },
         tenantId,
+        { timeout: 30_000 },
       );
       await this.audit.write({
         tenantId,

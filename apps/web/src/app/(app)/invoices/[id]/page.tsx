@@ -900,7 +900,7 @@ export default function InvoiceDetailPage() {
             )}
             {awaitingPayment && i.kind === 'invoice' && (
               <p className="max-w-2xl text-sm text-muted-foreground">
-                {i.amountPaid >= i.total
+                {i.amountPaid > 0
                   ? 'El cobro ya entró, pero la factura no se pudo emitir. Corrige el problema y pulsa «Emitir»: quedará pagada.'
                   : 'Primer pago de un contrato firmado por enlace (reserva online o contrato enviado a firmar): entra en vigor al pagarse. La factura se emite, con su número, al cobrarse (tarjeta, Bizum o «Registrar cobro»). Si no se paga en plazo, la reserva caduca y esto se anula sin factura. Con «Enviar por correo» le reenvías lo que tiene que pagar, con el PDF.'}
               </p>
@@ -912,7 +912,7 @@ export default function InvoiceDetailPage() {
               i.issuedBy !== 'holded' &&
               // El primer pago de una reserva se emite al cobrarse (salvo si el
               // cobro ya entró y la emisión falló: entonces sí, a mano).
-              (!awaitingPayment || i.amountPaid >= i.total) && (
+              (!awaitingPayment || i.amountPaid > 0 || i.total === 0) && (
                 <Button
                   disabled={issue.isPending}
                   onClick={() => safe(() => issue.mutateAsync({ id: i.id }), 'Factura emitida.')}
