@@ -57,6 +57,12 @@ export interface SendBatchResult {
   csv?: string | null;
   /** Segundos que la AEAT pide esperar antes del siguiente envío (solo `sent`). */
   waitSeconds?: number | null;
+  /**
+   * `failed` porque la AEAT devolvió el mensaje sin procesarlo por su contenido
+   * (SoapFault): puede bastar un registro mal formado. No lo es un fallo de
+   * red, del servidor o del certificado.
+   */
+  contentFault?: boolean;
   message?: string;
   /** Lo que ha pasado con cada registro pedido, por su id (también los que no salieron). */
   results: Record<string, SendInvoiceResult>;

@@ -8,11 +8,14 @@ import {
   AEAT_CLIENT,
   type AeatClient,
   type GetStatusResult,
+  type SendBatchResult,
   type SendInvoiceResult,
 } from './aeat-client';
+import { faultAsLineError } from './aeat-client/submission-response';
 import { formatSpanishDate } from './aeat-client/verifactu-xml-builder';
 import { PENDING_RECORD_WHERE, VerifactuDispatcher } from './verifactu-dispatcher.service';
 import {
+  ALONE_RETEST_MS,
   DEFAULT_WAIT_SECONDS,
   emitterKey,
   MAX_RECORDS_PER_SUBMISSION,
@@ -41,6 +44,26 @@ export interface SendPendingResult {
   busy?: boolean;
 }
 
+/** Lo que lleva un envío. */
+interface PendingBatch {
+  ids: string[];
+  incident: boolean;
+  /** Va solo a propósito: se busca el registro que tumba el lote. */
+  alone?: boolean;
+}
+
+/** Lo que cambia un envío en la búsqueda del registro que tumba el lote. */
+interface IsolationStep {
+  results: Record<string, SendInvoiceResult>;
+  emitter: Prisma.VerifactuEmitterUpdateInput;
+  /** Se ha apartado el registro: el emisor sigue con normalidad. */
+  setAside?: boolean;
+  /** Espera hasta el siguiente envío suelto (es otro registro, no una repetición). */
+  retryInMs?: number;
+}
+
+const BATCH_MODE = { isolatingSince: null, isolationOkAt: null };
+
 function toAeatStatus(status: SendInvoiceResult['status'] | GetStatusResult['status']): AeatStatus {
   return status === 'accepted'
     ? 'accepted'
@@ -63,7 +86,9 @@ function toAeatStatus(status: SendInvoiceResult['status'] | GetStatusResult['sta
  *   lo que diga la AEAT (art. 16.2 de la Orden). Lo que no llegó se repite con
  *   espera creciente, como mucho cada hora, y sale marcado como incidencia
  *   (art. 16.4); si un envío anterior sí llegó, la AEAT contesta «duplicado»
- *   con lo que tiene y se toma eso. Con la baja programada, cada envío lleva
+ *   con lo que tiene y se toma eso. Si la AEAT devuelve un lote entero por su
+ *   contenido (SoapFault), los registros salen de uno en uno hasta apartar el
+ *   que lo provoca (`isolationStep`). Con la baja programada, cada envío lleva
  *   la renuncia (`FechaFinVeriFactu`, art. 17.3).
  */
 @Injectable()
@@ -122,9 +147,16 @@ export class VerifactuService {
   async sendPending(tenantId: string, ownerId: string | null): Promise<SendPendingResult> {
     const out: SendPendingResult = { submissions: 0, records: 0, nextRunAt: null };
     const first = await this.pendingBatch(tenantId, ownerId, new Set());
-    if (first.ids.length === 0) return out;
+    if (first.ids.length === 0) {
+      // Nada por enviar: si se buscaba un registro, ya no está.
+      await this.admin.verifactuEmitter.updateMany({
+        where: { tenantId, ownerId, isolatingSince: { not: null } },
+        data: BATCH_MODE,
+      });
+      return out;
+    }
     const emitter = await this.ensureEmitter(tenantId, ownerId);
-    const at = sendableAt(emitter, first.ids.length);
+    const at = sendableAt(emitter, emitter.isolatingSince ? 1 : first.ids.length);
     if (at && at.getTime() > Date.now()) {
       out.nextRunAt = await this.dispatcher.schedule(tenantId, ownerId);
       return out;
@@ -153,7 +185,7 @@ export class VerifactuService {
         const state = await this.admin.verifactuEmitter.findUniqueOrThrow({
           where: { id: emitter.id },
         });
-        const next = await this.pendingBatch(tenantId, ownerId, attempted);
+        const next = await this.nextBatch(state, attempted);
         if (next.ids.length === 0) break;
         const when = sendableAt(state, next.ids.length);
         if ((when && when.getTime() > Date.now()) || batch >= MAX_BATCHES_PER_RUN) {
@@ -193,7 +225,7 @@ export class VerifactuService {
     tenantId: string,
     ownerId: string | null,
     exclude: ReadonlySet<string>,
-  ): Promise<{ ids: string[]; incident: boolean }> {
+  ): Promise<PendingBatch> {
     const rows = await this.admin.verifactuRecord.findMany({
       where: {
         tenantId,
@@ -212,6 +244,128 @@ export class VerifactuService {
       ids.push(r.id);
     }
     return { ids, incident };
+  }
+
+  /** El siguiente envío: un lote o, mientras se busca el que lo tumba, un solo registro. */
+  private async nextBatch(
+    state: VerifactuEmitter,
+    attempted: ReadonlySet<string>,
+  ): Promise<PendingBatch> {
+    if (state.isolatingSince) {
+      const okAt = state.isolationOkAt;
+      const one = await this.admin.verifactuRecord.findFirst({
+        where: {
+          tenantId: state.tenantId,
+          ownerId: state.ownerId,
+          ...PENDING_RECORD_WHERE,
+          ...(attempted.size > 0 ? { id: { notIn: [...attempted] } } : {}),
+          // Hasta que la AEAT procese alguno, los que no se han probado solos.
+          // Después también los que fallaron antes: ya se sabe que el resto del
+          // mensaje es válido y, si vuelven a fallar, son ellos.
+          OR: okAt ? [{ aloneFaultAt: null }, { aloneFaultAt: { lt: okAt } }] : this.untested(),
+        },
+        orderBy: { chainSeq: 'asc' },
+        select: { id: true, incident: true },
+      });
+      if (one) return { ids: [one.id], incident: one.incident, alone: true };
+      // Probados todos: vuelta a los lotes.
+      await this.backToBatches(state);
+    }
+    return this.pendingBatch(state.tenantId, state.ownerId, attempted);
+  }
+
+  /** Registros que no han fallado solos hace poco. */
+  private untested(): Prisma.VerifactuRecordWhereInput[] {
+    return [
+      { aloneFaultAt: null },
+      { aloneFaultAt: { lt: new Date(Date.now() - ALONE_RETEST_MS) } },
+    ];
+  }
+
+  private async backToBatches(state: VerifactuEmitter): Promise<void> {
+    await this.admin.verifactuEmitter.updateMany({
+      where: { id: state.id, tenantId: state.tenantId },
+      data: BATCH_MODE,
+    });
+  }
+
+  /**
+   * La AEAT devuelve el mensaje entero (SoapFault) si un solo registro está mal
+   * formado, y con él se quedaría sin enviar todo lo que el emisor emita
+   * después. Tras un lote devuelto, los registros salen de uno en uno, con la
+   * misma espera entre envíos:
+   *
+   * - Uno que falla solo es sospechoso, no culpable: también fallaría si el
+   *   problema fuera de la cabecera o del emisor. Se sigue con el siguiente.
+   * - Cuando la AEAT procesa otro, el resto del mensaje es válido: el que
+   *   vuelva a fallar solo se aparta como rechazado (con «Corregir y volver a
+   *   enviar» sale una subsanación) y lo demás vuelve a ir en lotes.
+   * - Si el sospechoso pasa ahora, el fallo era general y ya está resuelto:
+   *   vuelta a los lotes.
+   * - Si fallan todos, no se aparta ninguno: se repite como hasta ahora.
+   */
+  private async isolationStep(
+    state: VerifactuEmitter,
+    batch: PendingBatch,
+    result: SendBatchResult,
+    now: Date,
+  ): Promise<IsolationStep> {
+    const same: IsolationStep = { results: result.results, emitter: {} };
+    const fault = result.outcome === 'failed' && result.contentFault === true;
+
+    if (batch.ids.length > 1) {
+      if (!fault) return same;
+      const untested = await this.admin.verifactuRecord.count({
+        where: { id: { in: batch.ids }, tenantId: state.tenantId, OR: this.untested() },
+      });
+      if (untested === 0) return same;
+      return {
+        ...same,
+        emitter: { isolatingSince: now, isolationOkAt: null },
+        retryInMs: retryDelayMs(1),
+      };
+    }
+
+    const id = batch.ids[0]!;
+    if (batch.alone && result.outcome === 'sent') {
+      const suspect = await this.admin.verifactuRecord.count({
+        where: { id, tenantId: state.tenantId, aloneFaultAt: { not: null } },
+      });
+      return { ...same, emitter: suspect > 0 ? BATCH_MODE : { isolationOkAt: now } };
+    }
+    if (fault && batch.alone && state.isolationOkAt) {
+      const message = faultAsLineError(result.message);
+      this.logger.warn(
+        `[Verifactu ${this.aeat.mode}] tenant ${state.tenantId} emisor ${emitterKey(state.ownerId)}: ` +
+          `registro ${id} apartado, la AEAT devuelve el envío que lo lleva: ${message}`,
+      );
+      return {
+        results: {
+          ...result.results,
+          [id]: { status: 'rejected', message, raw: { isolated: true } },
+        },
+        emitter: BATCH_MODE,
+        setAside: true,
+      };
+    }
+    // Un registro que ni siquiera se puede armar tampoco para a los demás.
+    const unbuildable =
+      batch.alone && result.outcome === 'not_sent' && result.message === 'no_records';
+    if (!fault && !unbuildable) return same;
+    await this.admin.verifactuRecord.updateMany({
+      where: { id, tenantId: state.tenantId },
+      data: { aloneFaultAt: now },
+    });
+    if (!batch.alone || !state.isolatingSince) return same;
+    const tested = await this.admin.verifactuRecord.count({
+      where: {
+        tenantId: state.tenantId,
+        ownerId: state.ownerId,
+        ...PENDING_RECORD_WHERE,
+        aloneFaultAt: { gte: state.isolatingSince },
+      },
+    });
+    return { ...same, retryInMs: retryDelayMs(tested) };
   }
 
   /** Lo pendiente del emisor sale tarde por una incidencia técnica (art. 16.4). */
@@ -258,10 +412,7 @@ export class VerifactuService {
    * envío y el estado del emisor (la espera que pide la AEAT o, si falló, el
    * reintento). Devuelve false si hay que repetirlo.
    */
-  private async sendBatch(
-    state: VerifactuEmitter,
-    batch: { ids: string[]; incident: boolean },
-  ): Promise<boolean> {
+  private async sendBatch(state: VerifactuEmitter, batch: PendingBatch): Promise<boolean> {
     const { tenantId, ownerId } = state;
     const fechaFin = await this.renunciaDate(tenantId);
     const result = await this.aeat.sendBatch({
@@ -271,7 +422,8 @@ export class VerifactuService {
       remision: { fechaFinVerifactu: fechaFin, incidencia: batch.incident },
     });
     const now = new Date();
-    const results = await this.resolveDuplicates(result.results);
+    const step = await this.isolationStep(state, batch, result, now);
+    const results = await this.resolveDuplicates(step.results);
     const list = Object.values(results);
     const accepted = list.filter(
       (r) => r.status === 'accepted' || r.status === 'accepted_with_warnings',
@@ -307,7 +459,8 @@ export class VerifactuService {
 
     // Un registro sin resultado claro se repite más tarde (los rechazados no:
     // es la decisión de la AEAT).
-    const ok = result.outcome === 'sent' && !list.some((r) => r.status === 'error');
+    const ok =
+      step.setAside || (result.outcome === 'sent' && !list.some((r) => r.status === 'error'));
     // Lo que queda por enviar ya sale tarde: va como incidencia.
     if (!ok) await this.markIncident(tenantId, ownerId);
     const failures = ok ? 0 : state.consecutiveFailures + 1;
@@ -330,7 +483,8 @@ export class VerifactuService {
             }
           : {}),
         consecutiveFailures: failures,
-        retryAt: ok ? null : new Date(now.getTime() + retryDelayMs(failures)),
+        retryAt: ok ? null : new Date(now.getTime() + (step.retryInMs ?? retryDelayMs(failures))),
+        ...step.emitter,
         lastError: ok
           ? null
           : (result.message ?? list.find((r) => r.status === 'error')?.message ?? 'error').slice(
@@ -343,6 +497,7 @@ export class VerifactuService {
       `[Verifactu ${this.aeat.mode}] tenant ${tenantId} emisor ${emitterKey(ownerId)}: ` +
         `${result.outcome} ${result.recordCount} registros (${accepted} aceptados, ${rejected} rechazados)` +
         `${result.csv ? ` CSV=${result.csv}` : ''}${batch.incident ? ' incidencia' : ''}` +
+        `${batch.alone ? ' suelto' : ''}${step.setAside ? ' apartado' : ''}` +
         `${fechaFin ? ` renuncia ${fechaFin.toISOString().slice(0, 10)}` : ''}`,
     );
     return ok;
