@@ -3006,6 +3006,10 @@ model Invoice {
   chargeHeldAt        DateTime?         @map("charge_held_at") @db.Timestamptz(6)
   currency            String            @default("EUR") @db.Char(3)
   pdfUrl              String?           @map("pdf_url")
+  /// Emisor y cliente tal como estaban al emitir: los usa el PDF (ver
+  /// `common/invoice-parties.ts`). Null en borradores.
+  issuerSnapshot      Json?             @map("issuer_snapshot")
+  recipientSnapshot   Json?             @map("recipient_snapshot")
   notes               String?
   /// Lo que gastó al crearse (mes gratis, señal): vuelve al contrato si se cancela.
   consumedBenefits    Json?             @map("consumed_benefits")

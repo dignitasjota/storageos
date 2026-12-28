@@ -9,6 +9,7 @@ import {
   Post,
   Req,
   Res,
+  UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
@@ -29,6 +30,7 @@ import {
 import { Public } from '../../common/decorators/public.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { ThrottleLinkView, ThrottleLogin } from '../../common/decorators/throttle-presets';
+import { PanelOriginGuard } from '../../common/guards/panel-origin.guard';
 import { isInstalledAppRequest } from '../../common/http/app-mode';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
@@ -130,6 +132,7 @@ export class InvitationsController {
   @Public()
   @ThrottleLogin()
   @Post('token/:token/accept')
+  @UseGuards(PanelOriginGuard)
   @HttpCode(HttpStatus.OK)
   async accept(
     @Param('token') token: string,

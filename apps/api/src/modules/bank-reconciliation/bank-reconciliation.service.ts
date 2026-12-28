@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import {
   bankTextContains,
+  DEFAULT_CSV_ACCOUNT,
   findInvoiceSubset,
   findReturnCode,
   guessPayerPattern,
@@ -162,22 +163,39 @@ function sha256(text: string): string {
 export function fingerprints(account: N43Account): string[] {
   const seen = new Map<string, number>();
   return account.transactions.map((t) => {
-    const key = [
-      account.accountLabel,
-      t.operationDate ?? '',
-      t.valueDate ?? '',
-      t.amount,
-      t.conceptCommon,
-      t.conceptOwn,
-      t.documentNumber,
-      t.reference1,
-      t.reference2,
-      t.description,
-    ].join('|');
+    const key = `${account.accountLabel}|${movementKey(t)}`;
     const n = (seen.get(key) ?? 0) + 1;
     seen.set(key, n);
     return sha256(`${key}#${n}`);
   });
+}
+
+/** Los datos de un movimiento, sin la cuenta. */
+function movementKey(t: N43Account['transactions'][number]): string {
+  return [
+    t.operationDate ?? '',
+    t.valueDate ?? '',
+    t.amount,
+    t.conceptCommon,
+    t.conceptOwn,
+    t.documentNumber,
+    t.reference1,
+    t.reference2,
+    t.description,
+  ].join('|');
+}
+
+/** De qué se sabe la cuenta de un extracto. */
+type AccountKind = 'n43' | 'iban' | 'named' | 'unknown';
+
+/**
+ * `unknown`: los CSV sin IBAN importados antes de poder elegir la cuenta, que
+ * llevan por cuenta el nombre del fichero.
+ */
+function accountKind(s: { source: string; filename: string; accountLabel: string }): AccountKind {
+  if (s.source !== 'csv') return 'n43';
+  if (s.accountLabel.startsWith('IBAN ····')) return 'iban';
+  return s.accountLabel === s.filename ? 'unknown' : 'named';
 }
 
 function isoDate(d: Date | null): string | null {
@@ -245,18 +263,162 @@ export class BankReconciliationService {
         details: { headers: parsed.headers, sample: parsed.sample },
       });
     }
+    // El nombre del fichero no identifica la cuenta: manda el IBAN y, si no
+    // viene, la cuenta que se elija.
+    const accountLabel =
+      parsed.account.accountLabel ||
+      (await this.resolveCsvAccount(args.tenantId, args.input.account));
     return this.importAccounts({
       ...args,
       input: { filename: args.input.filename, content: args.input.content },
-      accounts: [
-        {
-          ...parsed.account,
-          accountLabel: parsed.account.accountLabel || args.input.filename,
-        },
-      ],
+      accounts: [{ ...parsed.account, accountLabel }],
       extraWarnings: [],
       source: 'csv',
     });
+  }
+
+  /** La cuenta de un CSV sin IBAN. */
+  private async resolveCsvAccount(tenantId: string, chosen: string | undefined): Promise<string> {
+    const statements = await this.prisma.withTenant(
+      (tx) =>
+        tx.bankStatement.findMany({
+          where: { tenantId },
+          orderBy: { createdAt: 'desc' },
+          select: { source: true, filename: true, accountLabel: true },
+        }),
+      tenantId,
+    );
+    // La última usada, primero.
+    const known = [
+      ...new Set(
+        statements
+          .filter((s) => s.accountLabel && accountKind(s) !== 'unknown')
+          .map((s) => s.accountLabel),
+      ),
+    ];
+    if (chosen) {
+      const same = normalizeBankText(chosen);
+      return known.find((label) => normalizeBankText(label) === same) ?? chosen;
+    }
+    if (known.length === 0) return DEFAULT_CSV_ACCOUNT;
+    throw new BadRequestException({
+      code: 'csv_account_required',
+      message: 'El fichero no trae el número de cuenta: indica de qué cuenta es.',
+      details: { accounts: known },
+    });
+  }
+
+  /**
+   * Los movimientos del CSV que aún no están. Se comparan por sus datos con los
+   * ya importados de la misma cuenta (y con los de cuenta desconocida, cuya
+   * huella llevaba el nombre del fichero). Si el fichero trae dos iguales y
+   * solo había uno, entra el otro.
+   */
+  private async newCsvMovements(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    account: N43Account,
+  ): Promise<{ transaction: N43Account['transactions'][number]; fingerprint: string }[]> {
+    const dates = account.transactions.flatMap((t) => (t.operationDate ? [t.operationDate] : []));
+    if (dates.length === 0) return [];
+    dates.sort();
+    const rows = await tx.bankStatementTransaction.findMany({
+      where: {
+        tenantId,
+        statement: { source: 'csv' },
+        operationDate: {
+          gte: new Date(`${dates[0]}T00:00:00Z`),
+          lte: new Date(`${dates[dates.length - 1]}T00:00:00Z`),
+        },
+      },
+      include: { statement: { select: { source: true, filename: true, accountLabel: true } } },
+    });
+    const existing = new Map<string, number>();
+    for (const r of rows) {
+      if (
+        r.statement.accountLabel !== account.accountLabel &&
+        accountKind(r.statement) !== 'unknown'
+      ) {
+        continue;
+      }
+      const key = movementKey({
+        operationDate: isoDate(r.operationDate),
+        valueDate: isoDate(r.valueDate),
+        amount: r.amount,
+        conceptCommon: r.conceptCommon ?? '',
+        conceptOwn: r.conceptOwn ?? '',
+        documentNumber: r.documentNumber ?? '',
+        reference1: r.reference1 ?? '',
+        reference2: r.reference2 ?? '',
+        description: r.description ?? '',
+      });
+      existing.set(key, (existing.get(key) ?? 0) + 1);
+    }
+    const taken = new Set(rows.map((r) => r.fingerprint));
+    const out: { transaction: N43Account['transactions'][number]; fingerprint: string }[] = [];
+    for (const transaction of account.transactions) {
+      const key = movementKey(transaction);
+      const left = existing.get(key) ?? 0;
+      if (left > 0) {
+        existing.set(key, left - 1);
+        continue;
+      }
+      // La primera huella libre: al borrar un extracto quedan huecos.
+      let n = 1;
+      let fingerprint = sha256(`${account.accountLabel}|${key}#${n}`);
+      while (taken.has(fingerprint)) {
+        n += 1;
+        fingerprint = sha256(`${account.accountLabel}|${key}#${n}`);
+      }
+      taken.add(fingerprint);
+      out.push({ transaction, fingerprint });
+    }
+    return out;
+  }
+
+  /**
+   * Aviso cuando entran movimientos de fechas que ya cubre otro extracto que
+   * podría ser de la misma cuenta: con otro formato o sin saber la cuenta, los
+   * repetidos no se reconocen.
+   */
+  private async overlapWarning(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    statement: { id: string; source: string; filename: string; accountLabel: string },
+    dates: string[],
+  ): Promise<string | null> {
+    if (dates.length === 0) return null;
+    const sorted = [...dates].sort();
+    const others = await tx.bankStatement.findMany({
+      where: {
+        tenantId,
+        id: { not: statement.id },
+        startDate: { lte: new Date(`${sorted[sorted.length - 1]}T00:00:00Z`) },
+        endDate: { gte: new Date(`${sorted[0]}T00:00:00Z`) },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    const kind = accountKind(statement);
+    const overlapping = others.filter((o) => {
+      const otherKind = accountKind(o);
+      // Dos cuentas identificadas del mismo modo y distintas no se solapan.
+      return !(
+        otherKind === kind &&
+        kind !== 'unknown' &&
+        o.accountLabel !== statement.accountLabel
+      );
+    });
+    const covered = sorted.filter((date) =>
+      overlapping.some((o) => isoDate(o.startDate)! <= date && date <= isoDate(o.endDate)!),
+    ).length;
+    if (covered === 0) return null;
+    const other = overlapping[0]!;
+    const day = (d: Date | null) => isoDate(d)!.split('-').reverse().join('/');
+    return (
+      `${covered === 1 ? '1 movimiento es' : `${covered} movimientos son`} de fechas que ya cubre ` +
+      `otro extracto (${other.filename}, del ${day(other.startDate)} al ${day(other.endDate)}): ` +
+      'antes de conciliar, comprueba que no estuvieran ya.'
+    );
   }
 
   private async importAccounts(args: {
@@ -275,6 +437,9 @@ export class BankReconciliationService {
     try {
       created = await this.prisma.withTenant(
         async (tx) => {
+          // Las importaciones de un negocio, de una en una: cada una compara con
+          // lo ya guardado.
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${args.tenantId}), hashtext('bank_statement_import'))`;
           const out: { id: string }[] = [];
           for (const [index, acc] of parsed.accounts.entries()) {
             const fileHash = sha256(`${base}#${index}`);
@@ -283,6 +448,14 @@ export class BankReconciliationService {
               select: { id: true },
             });
             if (existing) throw this.alreadyImported(existing.id);
+            const prints = fingerprints(acc);
+            const movements =
+              args.source === 'csv'
+                ? await this.newCsvMovements(tx, args.tenantId, acc)
+                : acc.transactions.map((transaction, i) => ({
+                    transaction,
+                    fingerprint: prints[i]!,
+                  }));
             const statement = await tx.bankStatement.create({
               data: {
                 tenantId: args.tenantId,
@@ -302,9 +475,8 @@ export class BankReconciliationService {
               },
               select: { id: true },
             });
-            const prints = fingerprints(acc);
             const { count } = await tx.bankStatementTransaction.createMany({
-              data: acc.transactions.map((t, i) => ({
+              data: movements.map(({ transaction: t, fingerprint }) => ({
                 tenantId: args.tenantId,
                 statementId: statement.id,
                 operationDate: t.operationDate ? new Date(`${t.operationDate}T00:00:00Z`) : null,
@@ -316,7 +488,7 @@ export class BankReconciliationService {
                 reference2: t.reference2 || null,
                 documentNumber: t.documentNumber || null,
                 description: t.description || null,
-                fingerprint: prints[i]!,
+                fingerprint,
                 status: 'pending',
               })),
               // Un movimiento que ya está en otro extracto (descargas que se
@@ -329,9 +501,29 @@ export class BankReconciliationService {
               await tx.bankStatement.delete({ where: { id: statement.id } });
               continue;
             }
+            const overlap = await this.overlapWarning(
+              tx,
+              args.tenantId,
+              {
+                id: statement.id,
+                source: args.source,
+                filename: args.input.filename,
+                accountLabel: acc.accountLabel,
+              },
+              // Solo lo que ha entrado: los repetidos saltados no cuentan.
+              (
+                await tx.bankStatementTransaction.findMany({
+                  where: { tenantId: args.tenantId, statementId: statement.id },
+                  select: { operationDate: true },
+                })
+              ).flatMap((r) => (r.operationDate ? [isoDate(r.operationDate)!] : [])),
+            );
             await tx.bankStatement.update({
               where: { id: statement.id },
-              data: { transactionCount: count },
+              data: {
+                transactionCount: count,
+                ...(overlap ? { warnings: [overlap, ...acc.warnings, ...parsed.warnings] } : {}),
+              },
             });
             out.push(statement);
           }

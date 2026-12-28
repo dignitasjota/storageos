@@ -39,6 +39,7 @@ import {
   zonedDayStart,
 } from '../../common/format';
 import { insensitiveContains } from '../../common/insensitive-match';
+import { frozenParties } from '../../common/invoice-parties';
 import {
   addAmounts,
   isAtLeast,
@@ -1042,7 +1043,11 @@ export class InvoicesService {
             ...(settled ? { amountPaid: total, paidAt: new Date() } : {}),
             ...(prepaid ? { paidAt: new Date() } : {}),
             issuedBy: 'holded',
-            ...(await customerSnapshot(tx, existing.customerId)),
+            ...(await frozenParties(tx, {
+              tenantId: args.tenantId,
+              ownerId: existing.ownerId,
+              customerId: existing.customerId,
+            })),
             holdedDocumentId: fromHolded.documentId,
             holdedSyncState: null,
             holdedSyncStartedAt: null,
@@ -1136,7 +1141,11 @@ export class InvoicesService {
             dueDate: settled ? null : dueDate,
             ...(settled ? { amountPaid: total, paidAt: new Date() } : {}),
             ...(prepaid ? { paidAt: new Date() } : {}),
-            ...(await customerSnapshot(tx, existing.customerId)),
+            ...(await frozenParties(tx, {
+              tenantId: args.tenantId,
+              ownerId: existing.ownerId,
+              customerId: existing.customerId,
+            })),
             ...record,
           },
           include: this.includeRelations(),
@@ -2650,7 +2659,15 @@ export class InvoicesService {
           kind: 'deposit_receipt',
           ...(args.awaitingPayment
             ? { status: 'draft' as const, issueOnPayment: true }
-            : { status: 'issued' as const, issueDate: new Date() }),
+            : {
+                status: 'issued' as const,
+                issueDate: new Date(),
+                ...(await frozenParties(tx, {
+                  tenantId: args.tenantId,
+                  ownerId: ownerOfContract?.ownerId ?? null,
+                  customerId: args.customerId,
+                })),
+              }),
           invoiceType: 'F1',
           ...(args.dueDate ? { dueDate: args.dueDate } : {}),
           bundledWithInvoiceId: args.bundledWithInvoiceId,
@@ -2762,6 +2779,11 @@ export class InvoicesService {
         new Set(taken.map((t) => t.invoiceNumber)),
       );
       const amount = toCents(args.amount) / 100;
+      const parties = await frozenParties(tx, {
+        tenantId: args.tenantId,
+        ownerId: contract?.ownerId ?? null,
+        customerId: args.customerId,
+      });
       return tx.invoice.create({
         data: {
           tenantId: args.tenantId,
@@ -2778,6 +2800,7 @@ export class InvoicesService {
           sequenceNumber: 0,
           invoiceNumber,
           kind: 'legacy_balance',
+          ...parties,
           status: args.dueDate < today ? 'overdue' : 'issued',
           invoiceType: 'F1',
           issueDate: args.legacyIssueDate ?? today,
@@ -3020,13 +3043,18 @@ export class InvoicesService {
           issueOnPayment: true,
           deletedAt: null,
         },
-        select: { id: true },
+        select: { id: true, ownerId: true, customerId: true },
       });
       const out: string[] = [];
       for (const r of pending) {
+        const parties = await frozenParties(tx, {
+          tenantId,
+          ownerId: r.ownerId,
+          customerId: r.customerId,
+        });
         const moved = await tx.invoice.updateMany({
           where: { id: r.id, status: 'draft' },
-          data: { status: 'issued', issueDate: new Date() },
+          data: { status: 'issued', issueDate: new Date(), ...parties },
         });
         if (moved.count === 1) out.push(r.id);
       }
@@ -5693,40 +5721,6 @@ export class InvoicesService {
  * usuario y, en la facturación recurrente (que trata el P2002 como "periodo ya
  * facturado"), una factura SALTADA en silencio.
  */
-/**
- * Datos del cliente tal como están al emitir: el libro de IVA, el 347 y las
- * exportaciones los usan, así no cambian si después se edita o se anonimiza la
- * ficha.
- */
-export async function customerSnapshot(
-  tx: Prisma.TransactionClient,
-  customerId: string | null,
-): Promise<{
-  customerNameSnapshot?: string;
-  customerTaxIdSnapshot?: string | null;
-  customerAddressSnapshot?: string | null;
-}> {
-  if (!customerId) return {};
-  const row = await tx.customer.findUnique({
-    where: { id: customerId },
-    select: BILL_TO_SELECT,
-  });
-  if (!row) return {};
-  // Con «Facturar a otros datos», la factura queda a nombre de esos datos.
-  const c = billToParty(row);
-  const name =
-    c.customerType === 'business'
-      ? (c.companyName ?? 'Empresa')
-      : [c.firstName, c.lastName].filter(Boolean).join(' ').trim() || 'Cliente';
-  const place = [c.postalCode, c.city].filter(Boolean).join(' ').trim();
-  const address = [c.address?.trim(), place].filter(Boolean).join(', ');
-  return {
-    customerNameSnapshot: name,
-    customerTaxIdSnapshot: c.documentNumber ?? null,
-    customerAddressSnapshot: address || null,
-  };
-}
-
 export function draftPlaceholderNumber(): string {
   return `DRAFT-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
 }
