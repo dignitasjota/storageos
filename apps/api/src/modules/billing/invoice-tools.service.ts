@@ -12,6 +12,7 @@ import { assertCashDayOpen, invoiceFacilityId } from '../../common/cash-day';
 import { todayInTimezone } from '../../common/format';
 import { auditActorName } from '../../common/impersonation/support-session';
 import { toCents } from '../../common/money';
+import { recurringContractWhere } from '../../common/recurring-billing';
 import { CHARGEABLE_MANDATE_WHERE, hasPaymentInFlight } from '../../common/sepa-remittance-guard';
 import { tenantFiscalDataMissing } from '../../common/tenant-readiness';
 import { AuditService } from '../auth/audit.service';
@@ -904,12 +905,12 @@ export class InvoiceToolsService {
       // Contratos vivos sin factura que toque este mes (la recurrente los generaría).
       const missingContracts = await tx.contract.count({
         where: {
-          deletedAt: null,
-          status: { in: ['active', 'ending'] },
           signedAt: { not: null },
           startDate: { lte: end },
           OR: [{ endDate: null }, { endDate: { gte: start } }],
           AND: [
+            // Los mismos que factura la mensual.
+            recurringContractWhere(tenantId),
             { OR: [{ billingStartsOn: null }, { billingStartsOn: { lte: end } }] },
             ...(facilityScope ? [{ unit: { facilityId: { in: facilityScope } } }] : []),
           ],

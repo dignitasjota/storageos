@@ -103,6 +103,13 @@ describe('Primer pago con el mes siguiente (e2e)', () => {
     const contract = await admin.contract.findUniqueOrThrow({ where: { id: contractId } });
     expect(contract.billingStartsOn?.toISOString().slice(0, 10)).toBe('2027-05-01');
 
+    // Con el primer pago el contrato entra en vigor (antes no se factura más).
+    await request(app.getHttpServer())
+      .post(`/invoices/${invoice.id}/mark-paid`)
+      .set(ctx.auth)
+      .send({ amount: 68.3, methodType: 'cash' })
+      .expect(200);
+
     // La recurrente de abril no factura otra vez; la de mayo sí.
     const jobs = app.get(BillingJobsService);
     await jobs.processGenerateRecurring({

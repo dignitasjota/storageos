@@ -1,10 +1,13 @@
+import { COMMITTED_CONTRACT_WHERE } from './online-booking';
 import { STARTED_CONTRACT_WHERE } from './pre-opening';
 
 import type { Prisma } from '@storageos/database';
 
 /**
  * Contratos que factura la facturación mensual: vivos, ya empezados (no las
- * reservas de un local por abrir) y sin los de prueba.
+ * reservas de un local por abrir), sin los de prueba y, si nacieron de una
+ * reserva online, con el primer pago hecho: hasta entonces el contrato no está
+ * en vigor y puede caducar.
  */
 export function recurringContractWhere(tenantId: string): Prisma.ContractWhereInput {
   return {
@@ -12,7 +15,20 @@ export function recurringContractWhere(tenantId: string): Prisma.ContractWhereIn
     status: { in: ['active', 'ending'] },
     deletedAt: null,
     customer: { isTest: false },
-    ...STARTED_CONTRACT_WHERE,
+    AND: [
+      STARTED_CONTRACT_WHERE,
+      {
+        OR: [
+          COMMITTED_CONTRACT_WHERE,
+          // Pagó y después se le devolvió algo: el contrato ya entró en vigor.
+          {
+            invoices: {
+              some: { kind: 'invoice', status: { in: ['partially_refunded', 'refunded'] } },
+            },
+          },
+        ],
+      },
+    ],
   };
 }
 
