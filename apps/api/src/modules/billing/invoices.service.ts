@@ -148,6 +148,12 @@ export interface ManualPaymentArgs {
    * con ella, 409 `payment_already_applied` en vez de registrarlo otra vez.
    */
   onceByNote?: boolean;
+  /**
+   * Se ejecuta en la misma transacción que crea el cobro, con la factura
+   * bloqueada: lo que tiene que quedar registrado con él o no quedar (el adeudo
+   * de una remesa). Si lanza, el cobro tampoco se registra.
+   */
+  onRegistered?: (tx: Prisma.TransactionClient, paymentId: string) => Promise<void>;
 }
 
 /** Tipo fiscal de la línea: el indicado (validado) o el de por defecto según el tipo. */
@@ -3758,6 +3764,7 @@ export class InvoicesService {
         select: { id: true },
       });
       paymentId = created.id;
+      await args.onRegistered?.(tx, paymentId);
       return tx.invoice.update({
         where: { id: args.invoiceId },
         data: {

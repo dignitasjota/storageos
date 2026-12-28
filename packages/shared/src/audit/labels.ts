@@ -135,6 +135,7 @@ const EXACT: Record<string, string> = {
   'support_ticket.incident_linked': 'Ticket de soporte · enlazado con una incidencia',
   'settings.redsys_changed': 'Ajustes de Redsys cambiados',
   'settings.gocardless_changed': 'Ajustes de GoCardless cambiados',
+  'sepa.item_unapplied_resolved': 'Adeudo SEPA cobrado sin aplicar · resuelto',
   'settings.sepa_creditor_changed': 'Acreedor de las remesas SEPA cambiado',
 };
 

@@ -133,6 +133,8 @@ export const STAFF_PUSH_TYPES: Record<string, string> = {
   'reservation.signal_credit_pending': 'Señal por devolver',
   'reservation.signal_partially_paid': 'Señal cobrada en parte',
   'sepa.item_unapplied': 'Un adeudo SEPA no se pudo aplicar',
+  'sepa.remittance_incomplete': 'Remesa SEPA registrada a medias',
+  'sepa.mandate_live_debit': 'Mandato retirado con un adeudo SEPA en el banco',
   'sepa.mandates_expiring': 'Mandatos SEPA a punto de caducar',
   'sepa.remittance_auto_failed': 'La remesa automática no se pudo preparar',
   'sepa.remittance_prepared': 'Remesa SEPA preparada',

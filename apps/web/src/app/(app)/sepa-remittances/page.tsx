@@ -194,7 +194,7 @@ export default function SepaRemittancesPage() {
                 {r.unappliedCount > 0 && (
                   <span className="text-red-700 dark:text-red-300">
                     {' '}
-                    · {r.unappliedCount} cobrados sin aplicar (a devolver)
+                    · {r.unappliedCount} cobrados sin aplicar
                   </span>
                 )}
               </span>

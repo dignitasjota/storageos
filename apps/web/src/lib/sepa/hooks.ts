@@ -72,7 +72,11 @@ export function useResendMandateSigning() {
 export function useCancelSepaMandate() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => apiFetch<void>(`/sepa/mandates/${id}`, { method: 'DELETE' }),
+    mutationFn: (args: { id: string; acknowledgeLiveDebits?: boolean }) =>
+      apiFetch<void>(
+        `/sepa/mandates/${args.id}${args.acknowledgeLiveDebits ? '?acknowledgeLiveDebits=true' : ''}`,
+        { method: 'DELETE' },
+      ),
     onSuccess: () => qc.invalidateQueries({ queryKey: mandatesKey }),
   });
 }
@@ -162,6 +166,22 @@ export function useMarkSepaItemReturned() {
       apiFetch<SepaRemittanceDto>(
         `/sepa/remittances/${args.remittanceId}/items/${args.itemId}/return`,
         { method: 'POST', json: args.input },
+      ),
+    onSuccess,
+  });
+}
+
+/**
+ * Un adeudo que el banco cobró y quedó sin aplicar: `apply` lo registra en su
+ * factura; `resolve` lo da por cerrado (dinero devuelto o cobro ya registrado).
+ */
+export function useSettleUnappliedItem() {
+  const onSuccess = useAfterRemittance();
+  return useMutation({
+    mutationFn: (args: { remittanceId: string; itemId: string; action: 'apply' | 'resolve' }) =>
+      apiFetch<SepaRemittanceDto>(
+        `/sepa/remittances/${args.remittanceId}/items/${args.itemId}/${args.action}`,
+        { method: 'POST' },
       ),
     onSuccess,
   });

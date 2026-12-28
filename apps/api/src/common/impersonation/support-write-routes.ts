@@ -868,6 +868,8 @@ export const SUPPORT_WRITE_ROUTES: Record<
   },
   SepaController: {
     allow: [
+      'applyItem',
+      'resolveItem',
       'bankResponse',
       'cancel',
       'cancelMandate',
