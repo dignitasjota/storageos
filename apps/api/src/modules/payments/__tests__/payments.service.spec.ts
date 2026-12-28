@@ -76,7 +76,8 @@ function buildTx(): TxMock {
       findFirst: jest.fn(),
       // Justificantes de fianza que se cobran junto a la factura: ninguno por defecto.
       findMany: jest.fn().mockResolvedValue([]),
-      findUniqueOrThrow: jest.fn(),
+      // Lectura fresca con la fila bloqueada: la misma factura.
+      findUniqueOrThrow: jest.fn((): unknown => tx.invoice.findFirst()),
       update: jest.fn().mockResolvedValue(undefined),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
@@ -560,7 +561,7 @@ describe('PaymentsService.chargeInvoice (SEPA)', () => {
     // La reserva (y las de la fianza cobrada junto, si las hubiera) pasa a failed.
     expect(tx.payment.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: { in: [PAYMENT_ID] } },
+        where: { id: { in: [PAYMENT_ID] }, status: 'processing' },
         data: expect.objectContaining({ status: 'failed' }),
       }),
     );

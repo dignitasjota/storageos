@@ -87,8 +87,16 @@ function buildService(deps: {
     },
     payment: {
       findFirst: jest.fn().mockResolvedValue(deps.gatewayPayment),
-      // Dinero cobrado de la factura (límite del reembolso).
-      findMany: jest.fn().mockResolvedValue([{ amount: 1000 }]),
+      // Con id de pasarela, el cobro de la prueba; si no, el dinero cobrado de la
+      // factura (límite del reembolso).
+      findMany: jest.fn(
+        async ({ where }: { where: { gatewayPaymentId?: unknown } }): Promise<unknown[]> =>
+          where.gatewayPaymentId
+            ? deps.gatewayPayment
+              ? [deps.gatewayPayment]
+              : []
+            : [{ amount: 1000 }],
+      ),
       update: jest.fn().mockResolvedValue(undefined),
     },
     invoiceRefund: {
@@ -249,11 +257,13 @@ describe('InvoicesService.refund — reembolso real vía pasarela', () => {
     const gatewayRefund = jest.fn();
     const { service, tx } = buildService({ gatewayPayment: null, gatewayRefund });
     // Cobros a mano de la factura (los que no tienen id de pasarela).
-    tx.payment.findMany.mockImplementation(({ where }: { where: { gatewayPaymentId?: null } }) =>
+    tx.payment.findMany.mockImplementation(({ where }) =>
       Promise.resolve(
         where.gatewayPaymentId === null
           ? [{ id: 'pay-tr', amount: 100, refundedAmount: 0, methodType: 'bank_transfer' }]
-          : [{ amount: 1000 }],
+          : where.gatewayPaymentId
+            ? []
+            : [{ amount: 1000 }],
       ),
     );
 

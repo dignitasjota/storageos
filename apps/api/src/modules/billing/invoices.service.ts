@@ -4451,7 +4451,8 @@ export class InvoicesService {
 
         // Si la factura se cobró por pasarela (Stripe/SEPA), devolvemos el dinero
         // DE VERDAD: el payment con `gatewayPaymentId` que tenga saldo reembolsable.
-        const gatewayPayment = await tx.payment.findFirst({
+        // Con varios (cuotas de un plan), el más reciente en el que quepa.
+        const gatewayPayments = await tx.payment.findMany({
           where: {
             invoiceId: args.invoiceId,
             gatewayPaymentId: { not: null },
@@ -4459,6 +4460,16 @@ export class InvoicesService {
           },
           orderBy: { createdAt: 'desc' },
         });
+        const gatewayPayment =
+          gatewayPayments.find(
+            (p) => toCents(p.amount) - toCents(p.refundedAmount) >= toCents(amount),
+          ) ??
+          gatewayPayments[0] ??
+          null;
+        const severalCharges =
+          gatewayPayments.length > 1
+            ? ' La factura se cobró en varios pagos: devuélvelos de uno en uno.'
+            : '';
 
         let via: 'gateway' | 'bank' | 'manual' | 'credit' = 'manual';
         let refundedPaymentId: string | null = null;
@@ -4493,7 +4504,7 @@ export class InvoicesService {
           if (isGreaterThan(amount, refundable)) {
             throw new BadRequestException({
               code: 'over_refund_gateway',
-              message: 'El importe excede lo cobrado en ese pago',
+              message: `El importe excede lo cobrado en ese pago.${severalCharges}`,
             });
           }
           const newPaymentRefunded = addAmounts(gatewayPayment.refundedAmount, amount);
@@ -4518,7 +4529,7 @@ export class InvoicesService {
           if (isGreaterThan(amount, paymentRefundable)) {
             throw new BadRequestException({
               code: 'over_refund_gateway',
-              message: 'El importe excede lo cobrado por la pasarela para este pago',
+              message: `El importe excede lo cobrado por la pasarela para este pago.${severalCharges}`,
             });
           }
           const newPaymentRefunded = addAmounts(gatewayPayment.refundedAmount, amount);

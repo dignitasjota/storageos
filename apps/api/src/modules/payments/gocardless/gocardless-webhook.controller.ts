@@ -91,7 +91,7 @@ export class GoCardlessWebhookController {
       if (!(await this.events.ownsPayment(tenantId, paymentId))) {
         let recovered = false;
         try {
-          recovered = await this.recover(tenantId, paymentId, ev.action);
+          recovered = await this.recover(tenantId, paymentId);
         } catch (err) {
           pending = err;
           continue;
@@ -169,11 +169,7 @@ export class GoCardlessWebhookController {
    * crearlo, los metadatos dicen qué pago nuestro es. Lanza si GoCardless no
    * responde.
    */
-  private async recover(
-    tenantId: string,
-    gatewayPaymentId: string,
-    action: string | undefined,
-  ): Promise<boolean> {
+  private async recover(tenantId: string, gatewayPaymentId: string): Promise<boolean> {
     // Sin ningún pago nuestro sin identificar no hace falta preguntar.
     if (!(await this.events.hasUnidentifiedPayment(tenantId))) return false;
     const found = await this.charges.findCharge({ tenantId, gatewayPaymentId });
@@ -185,12 +181,9 @@ export class GoCardlessWebhookController {
       paymentId,
       gatewayPaymentId,
     });
-    if (adopted === 'duplicated' && (action === 'confirmed' || action === 'paid_out')) {
-      await this.payments.noticeDuplicatedCharge(tenantId, paymentId, gatewayPaymentId);
-    }
-    if (adopted === 'adopted') {
+    if (adopted) {
       this.logger.warn(`Cobro GoCardless ${gatewayPaymentId} recuperado por sus metadatos`);
     }
-    return adopted === 'adopted';
+    return adopted;
   }
 }
