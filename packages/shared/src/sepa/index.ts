@@ -288,7 +288,8 @@ export interface SepaRemittanceDto {
   pendingCount: number;
   /**
    * Adeudos que el banco cobró pero no se pudieron aplicar (la factura ya
-   * estaba pagada o anulada): hay que devolver ese dinero al inquilino.
+   * estaba pagada o anulada) y siguen sin resolver: hay que devolver ese dinero
+   * al inquilino o volver a aplicarlo.
    */
   unappliedCount: number;
   /** Al generarla: facturas elegidas que ya no se podían domiciliar. */
@@ -350,6 +351,8 @@ export interface SepaRemittancePrenoticeDto {
   deliveryStatus: string | null;
   /** Estado del adeudo y, si falló, por qué. */
   itemStatus: SepaRemittanceItemStatus;
+  /** `unapplied` ya resuelto: se devolvió el dinero o se registró el cobro a mano. */
+  unappliedResolved: boolean;
   failureReason: string | null;
   /** Lo que el banco usa para identificar el adeudo en su respuesta. */
   endToEndId: string;

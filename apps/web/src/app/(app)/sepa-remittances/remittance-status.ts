@@ -8,6 +8,7 @@ export function statusOf(r: SepaRemittanceDto): {
   if (r.status === 'generated') return { label: 'Pendiente del banco', variant: 'secondary' };
   if (r.status === 'cancelled') return { label: 'Cancelada', variant: 'outline' };
   if (r.pendingCount > 0) return { label: 'Registro a medias', variant: 'secondary' };
-  if (r.collectedCount === 0) return { label: 'Rechazada', variant: 'destructive' };
+  if (r.collectedCount + r.unappliedCount === 0)
+    return { label: 'Rechazada', variant: 'destructive' };
   return { label: 'Cobrada', variant: 'default' };
 }

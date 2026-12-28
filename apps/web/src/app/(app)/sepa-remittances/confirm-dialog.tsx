@@ -48,9 +48,14 @@ export function ConfirmRemittanceDialog({
         id: remittance.id,
         rejectedItemIds: [...rejected],
       });
-      if (r.unappliedCount > 0) {
+      if (r.pendingCount > 0) {
         toast.warning(
-          `${r.collectedCount} cobrados y ${r.unappliedCount} que el banco cobró pero sus facturas ya estaban pagadas o anuladas: devuelve ese dinero (lo ves en «Preavisos»).`,
+          `${r.collectedCount} cobrados y ${r.pendingCount} sin registrar por un error. No devuelvas nada: pulsa «Terminar de registrar» para acabar.`,
+          { duration: 12_000 },
+        );
+      } else if (r.unappliedCount > 0) {
+        toast.warning(
+          `${r.collectedCount} cobrados y ${r.unappliedCount} que el banco cobró pero sus facturas ya estaban pagadas o anuladas: devuelve ese dinero o vuelve a aplicarlos desde «Preavisos y devoluciones».`,
           { duration: 12_000 },
         );
       } else if (r.failedCount > 0) {
@@ -80,7 +85,7 @@ export function ConfirmRemittanceDialog({
           </DialogTitle>
           <DialogDescription>
             {resuming
-              ? 'El registro anterior se cortó: marca otra vez los que el banco rechazó y termina.'
+              ? 'El registro anterior no terminó. Estos adeudos siguen por registrar: marca solo los que el banco rechazó y termina.'
               : `Cargo del ${formatDate(remittance?.collectionDate)}. Marca los adeudos que el banco rechazó (los identifica por su referencia); el resto quedará cobrado con esa fecha.`}
           </DialogDescription>
         </DialogHeader>

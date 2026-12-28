@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
@@ -40,6 +41,7 @@ import {
   renderMandateHtml,
 } from '../../common/sepa-mandate/sepa-mandate-html';
 import { SepaMandatePdfService } from '../../common/sepa-mandate/sepa-mandate-pdf.service';
+import { UNSETTLED_DEBIT_ITEM } from '../../common/sepa-remittance-guard';
 import { settingsChanges } from '../../common/settings-audit';
 import { AuditService } from '../auth/audit.service';
 import { DOMAIN_EVENTS, type SepaRemittanceCreatedPayload } from '../automations/domain-events';
@@ -55,7 +57,7 @@ import { buildPain008, type Pain008Transaction } from './sepa-pain008';
 
 import type { FacilityScope } from '../../common/facility-scope';
 import type { Env } from '../../config/env.schema';
-import type { Prisma, SepaMandate } from '@storageos/database';
+import type { Prisma, SepaMandate, SepaRemittance, SepaRemittanceItem } from '@storageos/database';
 import type {
   ConfirmRemittanceInput,
   CreateRemittanceInput,
@@ -99,6 +101,15 @@ const BANK_REJECTED = 'Rechazado por el banco';
 function mandateScope(scope: FacilityScope | undefined): Prisma.SepaMandateWhereInput {
   return scope ? { customer: customerScopeWhere(scope) } : {};
 }
+
+/** Errores técnicos seguidos con los que se deja de insistir al registrar. */
+const MAX_CONSECUTIVE_FAILURES = 5;
+/**
+ * Lo que responde la factura cuando de verdad no admite el cobro. Cualquier
+ * otro error es nuestro (base de datos, tiempo agotado…): no dice nada del
+ * adeudo, que el banco sí ha cobrado.
+ */
+const NOT_APPLICABLE_CODES = new Set(['invoice_not_payable', 'overpayment', 'invoice_not_found']);
 
 /** Una confirmación cortada a medias se puede reanudar pasado este tiempo. */
 const RESUME_AFTER_MS = 5 * 60_000;
@@ -866,8 +877,9 @@ export class SepaService {
             kind: RECEIVABLE_KIND,
             status: { in: ['issued', 'overdue'] },
             deletedAt: null,
-            // Ni en otra remesa viva ni con un cobro por pasarela en curso.
-            sepaRemittanceItems: { none: { status: { in: ['pending', 'collected'] } } },
+            // Ni en otra remesa viva, ni con un adeudo que el banco cobró y falta
+            // resolver, ni con un cobro por pasarela en curso.
+            sepaRemittanceItems: { none: UNSETTLED_DEBIT_ITEM },
             payments: { none: { status: { in: ['pending', 'processing'] } } },
             customerId: { not: null },
           },
@@ -1025,7 +1037,7 @@ export class SepaService {
             invoiceId: r.id,
             invoiceNumber: r.invoiceNumber,
             reason:
-              'Ya no se puede domiciliar: está pagada, en otra remesa, en un plan de pagos o con un cobro en curso.',
+              'Ya no se puede domiciliar: está pagada, en otra remesa (o cobrada por el banco sin aplicar), en un plan de pagos o con un cobro en curso.',
           });
         }
       }
@@ -1066,7 +1078,7 @@ export class SepaService {
             id: { in: ids },
             status: { in: ['issued', 'overdue'] },
             deletedAt: null,
-            sepaRemittanceItems: { none: { status: { in: ['pending', 'collected'] } } },
+            sepaRemittanceItems: { none: UNSETTLED_DEBIT_ITEM },
             payments: { none: { status: { in: ['pending', 'processing'] } } },
           },
           select: { id: true, total: true, amountPaid: true },
@@ -1253,6 +1265,7 @@ export class SepaService {
         text: i.prenoticeText,
         deliveryStatus: i.prenoticeCommunication?.status ?? null,
         itemStatus: i.status as SepaRemittanceItemStatus,
+        unappliedResolved: i.unappliedResolvedAt !== null,
         failureReason: i.failureReason,
         endToEndId: i.endToEndId,
         mandateReference: i.mandate.reference,
@@ -1411,6 +1424,27 @@ export class SepaService {
         }
         continue;
       }
+      if (item.status === 'unapplied' && !item.unappliedResolvedAt) {
+        // Se cobró sin aplicarse y el banco lo devuelve: ya no hay dinero que
+        // devolver ni que aplicar, y la factura puede ir en otra remesa.
+        const { count } = await this.prisma.withTenant(
+          (tx) =>
+            tx.sepaRemittanceItem.updateMany({
+              where: { id: item.id, status: 'unapplied', unappliedResolvedAt: null },
+              data: {
+                status: 'returned',
+                failureReason: detail
+                  ? `El banco devolvió el adeudo: ${detail}`
+                  : 'El banco devolvió el adeudo',
+                returnCode: known.success ? known.data : (e.code ?? null),
+              },
+            }),
+          tenantId,
+        );
+        if (count > 0) result.returned++;
+        else result.alreadyProcessed++;
+        continue;
+      }
       result.alreadyProcessed++;
     }
     if (remittance) {
@@ -1461,7 +1495,11 @@ export class SepaService {
       (tx) =>
         tx.sepaRemittanceItem.groupBy({
           by: ['remittanceId', 'status'],
-          where: { remittanceId: { in: remittanceIds } },
+          where: {
+            remittanceId: { in: remittanceIds },
+            // De los cobrados sin aplicar, los que siguen sin resolver.
+            OR: [{ status: { not: 'unapplied' } }, { unappliedResolvedAt: null }],
+          },
           _count: { _all: true },
         }),
       tenantId,
@@ -1500,8 +1538,9 @@ export class SepaService {
    * Registra el resultado del banco: los adeudos rechazados quedan fallidos y
    * los demás cobrados (factura pagada con la fecha del cargo). Uno que el
    * banco cobró pero la factura ya no admitía (pagada por otra vía, anulada)
-   * queda «cobrado sin aplicar»: hay que devolver ese dinero. Los mandatos con
-   * algún cobro pasan de FRST a RCUR.
+   * queda «cobrado sin aplicar»: hay que devolver ese dinero. Si lo que falla
+   * es nuestro (base de datos, tiempo agotado…), el adeudo sigue pendiente y se
+   * termina de registrar después: ni rechazado ni disponible para otra remesa.
    */
   async confirmRemittance(
     tenantId: string,
@@ -1523,22 +1562,12 @@ export class SepaService {
         details: { collectionDate: collectionDay },
       });
     }
-    // Reclamar la remesa ANTES de cobrar sus facturas: un doble clic no
-    // registra dos veces cada cobro; el segundo recibe 400.
-    await this.claimConfirmation(tenantId, remittance);
-    // Los rechazados, de una vez y antes de cobrar nada: si la confirmación se
-    // corta, al reanudarla no se cobran.
-    const rejected = [...new Set(input.rejectedItemIds ?? [])];
-    if (rejected.length > 0) {
-      await this.prisma.withTenant(
-        (tx) =>
-          tx.sepaRemittanceItem.updateMany({
-            where: { remittanceId: id, status: 'pending', id: { in: rejected } },
-            data: { status: 'failed', failureReason: BANK_REJECTED },
-          }),
-        tenantId,
-      );
-    }
+    // Reclamar la remesa ANTES de cobrar sus facturas (un doble clic recibe
+    // 400), con los rechazados marcados a la vez: si se corta, al reanudarla no
+    // se cobran.
+    const claimedAt = await this.claimConfirmation(tenantId, remittance, [
+      ...new Set(input.rejectedItemIds ?? []),
+    ]);
     const items = await this.prisma.withTenant(
       (tx) =>
         tx.sepaRemittanceItem.findMany({
@@ -1548,83 +1577,322 @@ export class SepaService {
       tenantId,
     );
     const paidAt = this.dayInstant(collectionDay, tz);
-    const collectedMandates = new Set<string>();
-    const unapplied: string[] = [];
+    let unapplied = 0;
+    let failures = 0;
+    let consecutive = 0;
     for (const item of items) {
       try {
-        // Reanudación: si el cobro de este adeudo ya se registró (la confirmación
-        // anterior se cortó justo después), solo falta marcarlo como cobrado.
-        const already = await this.prisma.withTenant(
-          (tx) =>
-            tx.payment.findFirst({
-              where: {
-                invoiceId: item.invoiceId,
-                methodType: 'sepa_debit',
-                notes: { contains: item.endToEndId },
-              },
-              select: { id: true },
-            }),
-          tenantId,
-        );
-        if (already) {
-          await this.setItemStatus(tenantId, item.id, 'collected', null, already.id);
-          collectedMandates.add(item.mandateId);
-          continue;
-        }
-        const { paymentId } = await this.invoices.registerManualPayment({
-          tenantId,
-          userId,
-          invoiceId: item.invoiceId,
-          input: {
-            amount: item.amount / 100,
-            paidAt: paidAt.toISOString(),
-            methodType: 'sepa_debit',
-            notes: `Remesa SEPA ${remittance.name} · ${item.endToEndId}`,
-            // Confirmación de un cobro real por remesa: salta el guard de adeudo en vuelo.
-            overridePaymentInFlight: true,
-            allowInSepaRemittance: true,
-            allowPartialNonCash: true,
-          },
-          meta: {},
-        });
-        await this.setItemStatus(tenantId, item.id, 'collected', null, paymentId);
-        collectedMandates.add(item.mandateId);
+        if (!(await this.settleItem({ tenantId, userId, remittance, item, paidAt }))) unapplied++;
+        consecutive = 0;
       } catch (err) {
-        // El banco lo ha cobrado, pero la factura ya no lo admite (se pagó por
-        // otra vía o se anuló): ese dinero hay que devolverlo al inquilino.
-        this.logger.warn(
-          `[sepa] adeudo ${item.id} (factura ${item.invoiceId}) cobrado sin aplicar: ${err instanceof Error ? err.message : String(err)}`,
+        failures++;
+        this.logger.error(
+          `[sepa] adeudo ${item.id} (factura ${item.invoiceId}) sin registrar por un error técnico: ${err instanceof Error ? err.message : String(err)}`,
         );
-        await this.setItemStatus(tenantId, item.id, 'unapplied', unappliedReason(err), null);
-        unapplied.push(item.id);
+        // Si no responde la base de datos, insistir con cientos de adeudos solo
+        // alarga la petición: quedan pendientes para terminarlos después.
+        if (++consecutive >= MAX_CONSECUTIVE_FAILURES) break;
       }
     }
-    // El primer cobro con éxito de un mandato pasa de FRST a RCUR.
-    const updated = await this.prisma.withTenant(async (tx) => {
-      if (collectedMandates.size > 0) {
-        await tx.sepaMandate.updateMany({
-          where: { id: { in: [...collectedMandates] }, sequenceType: 'FRST', status: 'active' },
-          data: { sequenceType: 'RCUR' },
-        });
-        // El último adeudo presentado: cuenta para la caducidad de 36 meses.
-        await tx.sepaMandate.updateMany({
-          where: { id: { in: [...collectedMandates] } },
-          data: { lastCollectedAt: remittance.collectionDate },
-        });
-      }
-      return tx.sepaRemittance.findUniqueOrThrow({ where: { id } });
-    }, tenantId);
-    if (unapplied.length > 0) {
+    if (failures > 0) await this.releaseIncomplete(tenantId, remittance, claimedAt);
+    if (unapplied > 0) {
       await this.notifications
         .create(tenantId, {
           type: 'sepa.item_unapplied',
-          title: `Remesa ${remittance.name}: ${unapplied.length} adeudo(s) cobrados sin aplicar`,
-          body: 'El banco los cobró pero sus facturas ya estaban pagadas o anuladas: devuelve ese dinero a los inquilinos.',
-          link: '/sepa-remittances',
+          title: `Remesa ${remittance.name}: ${unapplied} adeudo(s) cobrados sin aplicar`,
+          body: 'El banco los cobró pero sus facturas ya estaban pagadas o anuladas: devuelve ese dinero a los inquilinos y márcalos como resueltos, o vuelve a aplicarlos si la factura lo admite.',
+          link: `/sepa-remittances/${id}`,
         })
         .catch(() => undefined);
     }
-    return this.dtoWithCounts(tenantId, updated);
+    return this.dtoWithCounts(tenantId, await this.findOrThrow(tenantId, id));
+  }
+
+  /**
+   * Registra un adeudo que el banco cobró. `false` si la factura no lo admite
+   * (queda «cobrado sin aplicar»); lanza si el error es nuestro, y el adeudo
+   * sigue como estaba.
+   */
+  private async settleItem(args: {
+    tenantId: string;
+    userId: string;
+    remittance: SepaRemittance;
+    item: SepaRemittanceItem;
+    paidAt: Date;
+  }): Promise<boolean> {
+    const { tenantId, item } = args;
+    try {
+      await this.applyItem({ ...args, from: 'pending' });
+      return true;
+    } catch (err) {
+      const code = errorCode(err);
+      // Otra petición lo resolvió entretanto (o el banco lo ha rechazado).
+      if (code === 'item_already_settled') return true;
+      if (!code || !NOT_APPLICABLE_CODES.has(code)) throw err;
+      // El banco lo ha cobrado, pero la factura ya no lo admite (se pagó por
+      // otra vía o se anuló). Solo si sigue pendiente: quien la dejó pagada
+      // puede ser este mismo adeudo, registrado por una petición simultánea.
+      const { count } = await this.prisma.withTenant(
+        (tx) =>
+          tx.sepaRemittanceItem.updateMany({
+            where: { id: item.id, status: 'pending' },
+            data: { status: 'unapplied', failureReason: unappliedReason(code), paymentId: null },
+          }),
+        tenantId,
+      );
+      if (count === 0) return true;
+      this.logger.warn(
+        `[sepa] adeudo ${item.id} (factura ${item.invoiceId}) cobrado sin aplicar: ${code}`,
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Crea el cobro de un adeudo en su factura y lo marca cobrado, en la misma
+   * transacción: o quedan los dos o ninguno, y repetirlo no cobra dos veces.
+   */
+  private async applyItem(args: {
+    tenantId: string;
+    userId: string;
+    remittance: SepaRemittance;
+    item: SepaRemittanceItem;
+    paidAt: Date;
+    /** Estado del que parte: pendiente del banco o cobrado sin aplicar. */
+    from: 'pending' | 'unapplied';
+  }): Promise<void> {
+    const { tenantId, item, remittance, from } = args;
+    const collected = (tx: Prisma.TransactionClient, paymentId: string) =>
+      this.markCollected(tx, { item, from, paymentId, collectionDate: remittance.collectionDate });
+    // El cobro de este adeudo ya se registró, pero el adeudo no llegó a
+    // marcarse (registros cortados antes de que fuera una sola transacción).
+    const previous = await this.prisma.withTenant(
+      (tx) =>
+        tx.payment.findFirst({
+          where: {
+            invoiceId: item.invoiceId,
+            methodType: 'sepa_debit',
+            notes: { contains: item.endToEndId },
+            sepaRemittanceItems: { none: { id: { not: item.id } } },
+            OR: [
+              { status: { in: ['succeeded', 'partially_refunded', 'refunded'] } },
+              { returnedAt: { not: null } },
+            ],
+          },
+          orderBy: { createdAt: 'desc' },
+          select: { id: true, returnedAt: true },
+        }),
+      tenantId,
+    );
+    if (previous) {
+      await this.prisma.withTenant(async (tx) => {
+        await collected(tx, previous.id);
+        if (previous.returnedAt)
+          await markSepaItemReturned(tx, item.invoiceId, { itemId: item.id });
+      }, tenantId);
+      return;
+    }
+    await this.invoices.registerManualPayment({
+      tenantId,
+      userId: args.userId,
+      invoiceId: item.invoiceId,
+      input: {
+        amount: item.amount / 100,
+        paidAt: args.paidAt.toISOString(),
+        methodType: 'sepa_debit',
+        notes: `Remesa SEPA ${remittance.name} · ${item.endToEndId}`,
+        // Confirmación de un cobro real por remesa: salta el guard de adeudo en vuelo.
+        overridePaymentInFlight: true,
+        // Su propio adeudo pendiente no estorba; el de otra remesa, sí.
+        allowInSepaRemittance: from === 'pending',
+        allowPartialNonCash: true,
+      },
+      onRegistered: collected,
+      meta: {},
+    });
+  }
+
+  /** El adeudo pasa a cobrado con su cobro; el mandato, a recurrente y usado ese día. */
+  private async markCollected(
+    tx: Prisma.TransactionClient,
+    args: {
+      item: SepaRemittanceItem;
+      from: 'pending' | 'unapplied';
+      paymentId: string;
+      collectionDate: Date;
+    },
+  ): Promise<void> {
+    const { item, from, paymentId, collectionDate } = args;
+    const { count } = await tx.sepaRemittanceItem.updateMany({
+      where: {
+        id: item.id,
+        status: from,
+        ...(from === 'unapplied' ? { unappliedResolvedAt: null } : {}),
+      },
+      data: { status: 'collected', failureReason: null, paymentId },
+    });
+    if (count === 0) {
+      throw new ConflictException({
+        code: 'item_already_settled',
+        message: 'Este adeudo ya se ha resuelto',
+      });
+    }
+    // El primer cobro con éxito de un mandato pasa de FRST a RCUR.
+    await tx.sepaMandate.updateMany({
+      where: { id: item.mandateId, sequenceType: 'FRST', status: 'active' },
+      data: { sequenceType: 'RCUR' },
+    });
+    // El último adeudo presentado: cuenta para la caducidad de 36 meses.
+    await tx.sepaMandate.updateMany({
+      where: {
+        id: item.mandateId,
+        OR: [{ lastCollectedAt: null }, { lastCollectedAt: { lt: collectionDate } }],
+      },
+      data: { lastCollectedAt: collectionDate },
+    });
+  }
+
+  /**
+   * El registro terminó con adeudos sin registrar por un error nuestro: se
+   * puede reanudar ya (sin esperar como si se hubiera cortado) y se avisa. Si
+   * otra petición ya lo está reanudando, nada.
+   */
+  private async releaseIncomplete(
+    tenantId: string,
+    remittance: SepaRemittance,
+    claimedAt: Date,
+  ): Promise<void> {
+    const pending = await this.prisma
+      .withTenant(async (tx) => {
+        const n = await tx.sepaRemittanceItem.count({
+          where: { remittanceId: remittance.id, status: 'pending' },
+        });
+        if (n === 0) return 0;
+        const { count } = await tx.sepaRemittance.updateMany({
+          where: { id: remittance.id, status: 'confirmed', confirmedAt: claimedAt },
+          data: { confirmedAt: new Date(claimedAt.getTime() - RESUME_AFTER_MS) },
+        });
+        return count === 0 ? 0 : n;
+      }, tenantId)
+      .catch(() => 0);
+    if (pending === 0) return;
+    await this.notifications
+      .create(tenantId, {
+        type: 'sepa.remittance_incomplete',
+        title: `Remesa «${remittance.name}»: ${pending} adeudo(s) por registrar`,
+        body: 'Se produjo un error al registrar su cobro. No hay que devolver nada ni volver a domiciliar esas facturas: abre la remesa y pulsa «Terminar de registrar».',
+        link: `/sepa-remittances/${remittance.id}`,
+      })
+      .catch(() => undefined);
+  }
+
+  /**
+   * Vuelve a aplicar un adeudo «cobrado sin aplicar» a su factura, con la fecha
+   * del cargo: la factura ya lo admite, o se quedó así por un error nuestro.
+   */
+  async applyUnappliedItem(args: {
+    tenantId: string;
+    userId: string;
+    remittanceId: string;
+    itemId: string;
+  }): Promise<SepaRemittanceDto> {
+    const { tenantId } = args;
+    const { remittance, item } = await this.unappliedItem(args);
+    const tz = await this.tenantTimezone(tenantId);
+    try {
+      await this.applyItem({
+        tenantId,
+        userId: args.userId,
+        remittance,
+        item,
+        paidAt: this.dayInstant(remittance.collectionDate.toISOString().slice(0, 10), tz),
+        from: 'unapplied',
+      });
+    } catch (err) {
+      const code = errorCode(err);
+      if (code === 'item_already_settled') throw notUnapplied();
+      if (code === 'invoice_not_payable' || code === 'overpayment') {
+        // Una petición simultánea lo aplicó antes: la factura está pagada por él.
+        await this.unappliedItem(args);
+        throw new BadRequestException({
+          code,
+          message:
+            code === 'overpayment'
+              ? 'El adeudo supera lo que queda pendiente en la factura: devuelve el importe al inquilino y márcalo como resuelto.'
+              : 'La factura ya está pagada o anulada. Si se pagó por otra vía, devuelve este importe al inquilino; después, márcalo como resuelto.',
+        });
+      }
+      if (isUniqueViolation(err)) {
+        throw new ConflictException({
+          code: 'invoice_in_sepa_remittance',
+          message:
+            'La factura ya tiene otro adeudo cobrado en otra remesa: devuelve este importe al inquilino y márcalo como resuelto.',
+        });
+      }
+      throw err;
+    }
+    return this.dtoWithCounts(tenantId, remittance);
+  }
+
+  /**
+   * Un adeudo «cobrado sin aplicar» que ya no está pendiente de nada: se
+   * devolvió el dinero o el cobro se registró a mano en la factura. Deja de
+   * reclamarse y la factura (si sigue debiéndose) puede ir en otra remesa.
+   */
+  async resolveUnappliedItem(args: {
+    tenantId: string;
+    userId: string;
+    remittanceId: string;
+    itemId: string;
+    ipAddress?: string | null;
+    userAgent?: string | null;
+  }): Promise<SepaRemittanceDto> {
+    const { tenantId } = args;
+    const { remittance, item } = await this.unappliedItem(args);
+    const { count } = await this.prisma.withTenant(
+      (tx) =>
+        tx.sepaRemittanceItem.updateMany({
+          where: { id: item.id, status: 'unapplied', unappliedResolvedAt: null },
+          data: { unappliedResolvedAt: new Date() },
+        }),
+      tenantId,
+    );
+    if (count === 0) throw notUnapplied();
+    await this.audit.write({
+      tenantId,
+      userId: args.userId,
+      action: 'sepa.item_unapplied_resolved',
+      entityType: 'Invoice',
+      entityId: item.invoiceId,
+      changes: { remittance: remittance.name, amount: item.amount / 100, itemId: item.id },
+      ipAddress: args.ipAddress ?? null,
+      userAgent: args.userAgent ?? null,
+    });
+    return this.dtoWithCounts(tenantId, remittance);
+  }
+
+  /** Un adeudo cobrado sin aplicar y sin resolver, con su remesa. */
+  private async unappliedItem(args: {
+    tenantId: string;
+    remittanceId: string;
+    itemId: string;
+  }): Promise<{ remittance: SepaRemittance; item: SepaRemittanceItem }> {
+    const remittance = await this.findOrThrow(args.tenantId, args.remittanceId);
+    const item = await this.prisma.withTenant(
+      (tx) =>
+        tx.sepaRemittanceItem.findFirst({
+          where: { id: args.itemId, remittanceId: args.remittanceId },
+        }),
+      args.tenantId,
+    );
+    if (!item) {
+      throw new NotFoundException({
+        code: 'remittance_item_not_found',
+        message: 'Adeudo no encontrado',
+      });
+    }
+    if (item.status !== 'unapplied' || item.unappliedResolvedAt) throw notUnapplied();
+    return { remittance, item };
   }
 
   /**
@@ -1768,16 +2036,29 @@ export class SepaService {
   private async claimConfirmation(
     tenantId: string,
     remittance: { id: string; status: string; confirmedAt: Date | null },
-  ): Promise<void> {
-    const { count } = await this.prisma.withTenant(
-      (tx) =>
-        tx.sepaRemittance.updateMany({
-          where: { id: remittance.id, tenantId, status: 'generated' },
-          data: { status: 'confirmed', confirmedAt: new Date() },
-        }),
-      tenantId,
-    );
-    if (count === 1) return;
+    /** Adeudos que el banco rechazó: se marcan al reclamar, nunca después. */
+    rejectedItemIds: string[],
+  ): Promise<Date> {
+    const claimedAt = new Date();
+    const claim = (from: Prisma.SepaRemittanceWhereInput) =>
+      this.prisma.withTenant(async (tx) => {
+        const { count } = await tx.sepaRemittance.updateMany({
+          where: { id: remittance.id, tenantId, ...from },
+          data: { status: 'confirmed', confirmedAt: claimedAt },
+        });
+        if (count === 1 && rejectedItemIds.length > 0) {
+          await tx.sepaRemittanceItem.updateMany({
+            where: {
+              remittanceId: remittance.id,
+              status: 'pending',
+              id: { in: rejectedItemIds },
+            },
+            data: { status: 'failed', failureReason: BANK_REJECTED },
+          });
+        }
+        return count === 1;
+      }, tenantId);
+    if (await claim({ status: 'generated' })) return claimedAt;
     if (remittance.status === 'confirmed' && remittance.confirmedAt) {
       const pending = await this.prisma.withTenant(
         (tx) =>
@@ -1794,19 +2075,9 @@ export class SepaService {
               'La remesa se está confirmando. Si se interrumpió, vuelve a intentarlo en unos minutos.',
           });
         }
-        const resumed = await this.prisma.withTenant(
-          (tx) =>
-            tx.sepaRemittance.updateMany({
-              where: {
-                id: remittance.id,
-                status: 'confirmed',
-                confirmedAt: remittance.confirmedAt,
-              },
-              data: { confirmedAt: new Date() },
-            }),
-          tenantId,
-        );
-        if (resumed.count === 1) return;
+        if (await claim({ status: 'confirmed', confirmedAt: remittance.confirmedAt })) {
+          return claimedAt;
+        }
       }
     }
     throw new BadRequestException({
@@ -1840,23 +2111,6 @@ export class SepaService {
       return tx.sepaRemittance.findUniqueOrThrow({ where: { id } });
     }, tenantId);
     return this.dtoWithCounts(tenantId, updated);
-  }
-
-  private async setItemStatus(
-    tenantId: string,
-    itemId: string,
-    status: 'collected' | 'failed' | 'unapplied',
-    failureReason: string | null,
-    paymentId: string | null,
-  ): Promise<void> {
-    await this.prisma.withTenant(
-      (tx) =>
-        tx.sepaRemittanceItem.update({
-          where: { id: itemId },
-          data: { status, failureReason, paymentId },
-        }),
-      tenantId,
-    );
   }
 
   private async dtoWithCounts(
@@ -1910,17 +2164,27 @@ export class SepaService {
   }
 }
 
+/** El código de un error de la aplicación (`null` si es técnico). */
+function errorCode(err: unknown): string | null {
+  if (!(err instanceof HttpException)) return null;
+  const body = err.getResponse();
+  return typeof body === 'object' ? ((body as { code?: string }).code ?? null) : null;
+}
+
+function notUnapplied(): ConflictException {
+  return new ConflictException({
+    code: 'item_not_unapplied',
+    message: 'Este adeudo ya se ha aplicado o resuelto',
+  });
+}
+
 /** Por qué un adeudo cobrado no se pudo aplicar a su factura. */
-function unappliedReason(err: unknown): string {
-  const code =
-    err && typeof err === 'object' && 'getResponse' in err
-      ? ((err as { getResponse: () => unknown }).getResponse() as { code?: string } | null)?.code
-      : undefined;
-  if (code === 'invoice_not_payable') {
-    return 'La factura ya estaba pagada o anulada: el banco la ha cobrado igualmente y hay que devolver el importe al inquilino.';
-  }
+function unappliedReason(code: string): string {
   if (code === 'overpayment') {
-    return 'El cobro supera lo que quedaba pendiente: hay que devolver la diferencia al inquilino.';
+    return 'El adeudo supera lo que quedaba pendiente en la factura: hay que devolver el importe al inquilino.';
   }
-  return 'No se pudo registrar el cobro en su factura: revísala y devuelve el importe si ya estaba pagada.';
+  if (code === 'invoice_not_found') {
+    return 'La factura ya no existe: el banco la ha cobrado igualmente y hay que devolver el importe al inquilino.';
+  }
+  return 'La factura ya estaba pagada o anulada: el banco la ha cobrado igualmente y hay que devolver el importe al inquilino.';
 }

@@ -167,6 +167,22 @@ export function useMarkSepaItemReturned() {
   });
 }
 
+/**
+ * Un adeudo que el banco cobró y quedó sin aplicar: `apply` lo registra en su
+ * factura; `resolve` lo da por cerrado (dinero devuelto o cobro ya registrado).
+ */
+export function useSettleUnappliedItem() {
+  const onSuccess = useAfterRemittance();
+  return useMutation({
+    mutationFn: (args: { remittanceId: string; itemId: string; action: 'apply' | 'resolve' }) =>
+      apiFetch<SepaRemittanceDto>(
+        `/sepa/remittances/${args.remittanceId}/items/${args.itemId}/${args.action}`,
+        { method: 'POST' },
+      ),
+    onSuccess,
+  });
+}
+
 /** Reenvía los preavisos que no salieron de una remesa sin confirmar. */
 export function useResendPrenotices() {
   const qc = useQueryClient();

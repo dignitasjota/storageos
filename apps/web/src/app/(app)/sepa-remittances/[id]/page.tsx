@@ -10,7 +10,7 @@ import { toast } from 'sonner';
 
 import { BankResponseButton } from '../bank-response-dialog';
 import { ConfirmRemittanceDialog } from '../confirm-dialog';
-import { ITEM_STATUS, PRENOTICE_STATUS, PrenoticesDialog } from '../prenotices-dialog';
+import { itemStatusOf, PRENOTICE_STATUS, PrenoticesDialog } from '../prenotices-dialog';
 import { statusOf } from '../remittance-status';
 
 import { useConfirm } from '@/components/confirm-provider';
@@ -98,7 +98,7 @@ export default function SepaRemittanceDetailPage() {
         i.customerName,
         i.invoiceNumber ?? '',
         i.amount,
-        ITEM_STATUS[i.itemStatus].label,
+        itemStatusOf(i).label,
         i.returnCode ?? '',
         i.failureReason ?? '',
         i.status ? PRENOTICE_STATUS[i.status].label : 'Pendiente',
@@ -162,7 +162,7 @@ export default function SepaRemittanceDetailPage() {
       header: 'Estado',
       cell: ({ row }) => {
         const i = row.original;
-        const st = ITEM_STATUS[i.itemStatus];
+        const st = itemStatusOf(i);
         return (
           <div className="space-y-1">
             <Badge variant="outline" className={st.className}>
@@ -246,7 +246,8 @@ export default function SepaRemittanceDetailPage() {
                   `${r.collectedCount} cobrados`,
                   r.failedCount > 0 ? `${r.failedCount} rechazados` : null,
                   r.returnedCount > 0 ? `${r.returnedCount} devueltos` : null,
-                  r.unappliedCount > 0 ? `${r.unappliedCount} sin aplicar (a devolver)` : null,
+                  r.pendingCount > 0 ? `${r.pendingCount} por registrar` : null,
+                  r.unappliedCount > 0 ? `${r.unappliedCount} cobrados sin aplicar` : null,
                 ]
                   .filter(Boolean)
                   .join(' · ')}

@@ -135,6 +135,7 @@ export const NOTICE_GROUP_INFO: Record<NoticeGroup, NoticeGroupInfo> = {
       'sepa.item_unapplied',
       'sepa.mandates_expiring',
       'sepa.remittance_auto_failed',
+      'sepa.remittance_incomplete',
       'sepa.remittance_prepared',
       'sepa.remittance_unconfirmed',
       'aeat.certificate_expiring',

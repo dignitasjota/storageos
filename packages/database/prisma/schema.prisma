@@ -3873,13 +3873,17 @@ model SepaRemittanceItem {
   amount       Int
   sequenceType String @map("sequence_type")
   endToEndId   String @map("end_to_end_id")
-  /// pending | collected | failed | returned | cancelled (ver migración sepa_remittance_item_status).
+  /// pending | collected | failed | returned | cancelled (ver migración sepa_remittance_item_status)
+  /// | unapplied (el banco lo cobró, pero su factura ya no lo admitía).
   status        String  @default("pending")
   failureReason String? @map("failure_reason")
   /// Código de devolución SEPA (AM04, MD06…) si el banco lo rechazó.
   returnCode    String? @map("return_code")
   /// El cobro que registró este adeudo al confirmar la remesa.
   paymentId     String? @map("payment_id") @db.Uuid
+  /// «Cobrado sin aplicar» ya resuelto por el equipo (dinero devuelto o cobro
+  /// registrado a mano); null = la factura no entra en otra remesa.
+  unappliedResolvedAt DateTime? @map("unapplied_resolved_at") @db.Timestamptz(6)
   /// Constancia del preaviso: null = pendiente | sent | disabled | no_email | failed.
   prenoticeStatus          String?   @map("prenotice_status")
   prenoticeAt              DateTime? @map("prenotice_at") @db.Timestamptz(6)
