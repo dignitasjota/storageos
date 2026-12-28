@@ -132,6 +132,8 @@ export const NOTICE_GROUP_INFO: Record<NoticeGroup, NoticeGroupInfo> = {
       'invoice.refund_credit_note_failed',
       'payment.overpaid',
       'payment.stuck',
+      'redsys.notice_mismatch',
+      'redsys.overpayment_needs_review',
       'payment.dispute_won_unapplied',
       'reservation.signal_not_issued',
       'reservation.signal_credit_pending',

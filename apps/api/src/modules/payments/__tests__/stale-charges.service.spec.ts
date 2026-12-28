@@ -31,7 +31,9 @@ function build(rows: unknown[], found: unknown, orders: unknown[] = []) {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     redsysOrder: {
-      findMany: jest.fn().mockResolvedValue(orders),
+      findMany: jest.fn(async ({ where }: { where: { status?: unknown } }) =>
+        where.status === 'charging' ? orders : [],
+      ),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
   };
@@ -48,6 +50,7 @@ function build(rows: unknown[], found: unknown, orders: unknown[] = []) {
     {} as never,
     {} as never,
     {} as unknown as EventEmitter2,
+    { resume: jest.fn(), notifyReview: jest.fn() } as never,
   );
   return { admin, payments, gateway, service };
 }

@@ -297,7 +297,7 @@ export class Ga4MeasurementService {
       const order = await this.admin.redsysOrder.findFirst({
         where: {
           tenantId,
-          status: 'paid',
+          status: { in: ['applying', 'paid'] },
           OR: [{ invoiceId }, { extraInvoiceIds: { has: invoiceId } }],
         },
         select: { order: true },

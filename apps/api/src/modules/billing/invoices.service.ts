@@ -144,6 +144,11 @@ export interface ManualPaymentArgs {
    */
   silentPaidEvent?: boolean;
   /**
+   * La nota identifica el cobro (la orden de Redsys): si la factura ya tiene uno
+   * con ella, 409 `payment_already_applied` en vez de registrarlo otra vez.
+   */
+  onceByNote?: boolean;
+  /**
    * Se ejecuta en la misma transacción que crea el cobro, con la factura
    * bloqueada: lo que tiene que quedar registrado con él o no quedar (el adeudo
    * de una remesa). Si lanza, el cobro tampoco se registra.
@@ -3665,6 +3670,17 @@ export class InvoicesService {
     // el «pagado» sumado de menos, o un sobrecobro que pasa el control).
     const register = async (tx: Prisma.TransactionClient) => {
       await lockInvoiceRow(tx, args.invoiceId);
+      if (args.onceByNote && args.input.notes) {
+        const applied = await tx.payment.count({
+          where: { invoiceId: args.invoiceId, gateway: 'manual', notes: args.input.notes.trim() },
+        });
+        if (applied > 0) {
+          throw new ConflictException({
+            code: 'payment_already_applied',
+            message: 'Ese cobro ya está registrado en la factura',
+          });
+        }
+      }
       const fresh = await tx.invoice.findUniqueOrThrow({
         where: { id: args.invoiceId },
         select: { status: true, total: true, amountPaid: true, customerId: true },

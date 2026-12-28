@@ -24,7 +24,6 @@ export const REDSYS_REST_ENDPOINTS = {
 
 export const REDSYS_SIGNATURE_VERSION = 'HMAC_SHA256_V1';
 
-/** Número de pedido de Redsys: 4 cifras + 8 alfanuméricos (único por pago). */
 /**
  * ¿Operación autorizada? Solo un `Ds_Response` de 4 cifras entre 0000 y 0099
  * (antes un aviso firmado sin el código daba 0 —`Number('')`— y contaba como
@@ -35,6 +34,31 @@ export function isApprovedDsResponse(raw: string | null | undefined): boolean {
   return Number(raw) <= 99;
 }
 
+/**
+ * Lo que no cuadra entre un aviso aprobado y su orden (importe, comercio,
+ * terminal, moneda); null si todo cuadra. Solo se comparan los campos que
+ * vienen.
+ */
+export function notificationMismatch(
+  params: Record<string, string>,
+  amountCents: number,
+  cfg: { merchantCode: string; terminal: string },
+): string | null {
+  const get = (k: string) => params[k] ?? params[k.toUpperCase()];
+  const amount = get('Ds_Amount');
+  if (amount !== undefined && amount !== '' && Number(amount) !== amountCents) {
+    return `importe ${amount} céntimos frente a ${amountCents}`;
+  }
+  const merchant = get('Ds_MerchantCode');
+  if (merchant && merchant.trim() !== cfg.merchantCode.trim()) return 'otro código de comercio';
+  const terminal = get('Ds_Terminal');
+  if (terminal && Number(terminal) !== Number(cfg.terminal)) return 'otro terminal';
+  const currency = get('Ds_Currency');
+  if (currency && currency !== '978') return `moneda ${currency}`;
+  return null;
+}
+
+/** Número de pedido de Redsys: 4 cifras + 8 alfanuméricos (único por pago). */
 export function generateRedsysOrder(): string {
   const numeric = String(Math.floor(1000 + Math.random() * 9000));
   const rest = randomBytes(8).toString('hex').slice(0, 8);
