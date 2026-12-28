@@ -55,7 +55,7 @@ export class StripeGateway extends PaymentGateway {
       typescript: true,
       telemetry: false,
     });
-    this.stripe.on('request', (e) => {
+    this.stripe.on('request', (e: { idempotency_key?: string }) => {
       const calls = this.attempts.get(e.idempotency_key ?? '');
       if (calls) calls.sent += 1;
     });
