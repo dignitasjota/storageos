@@ -509,6 +509,11 @@ export const RefundInvoiceSchema = z.object({
    */
   method: z.enum(['original', 'credit']).optional(),
   /**
+   * Dejarlo como saldo a favor aunque haya una devolución anterior de la que no
+   * se sabe si se hizo (aviso leído).
+   */
+  ignoreUnconfirmed: z.boolean().optional(),
+  /**
    * Devolución a mano (cobros en efectivo, transferencia, Bizum o TPV del
    * local): cómo sale el dinero. Por defecto, la forma del cobro. La caja
    * descuenta las devueltas en efectivo el día en que se devuelven.

@@ -1,3 +1,7 @@
+import {
+  WHATSAPP_UNCERTAIN_MESSAGE,
+  WhatsappUncertainError,
+} from '../../src/common/whatsapp-uncertain';
 import { MetaWabaProvider } from '../../src/modules/communications/providers/meta-waba.provider';
 import {
   WHATSAPP_MEDIA_MAX_BYTES,
@@ -13,6 +17,10 @@ const client = new WhatsappCloudClient();
 const auth = { phoneNumberId: '1001', accessToken: 'token-prueba' };
 
 const sendText = () => client.sendText({ ...auth, to: '34600111222', body: 'Hola' });
+const metaDown: GatewayReply = {
+  status: 500,
+  json: { error: { message: 'Something went wrong', code: 131000 } },
+};
 const accepted: GatewayReply = { status: 200, json: { messages: [{ id: 'wamid.1' }] } };
 const rejected: GatewayReply = {
   status: 400,
@@ -43,24 +51,46 @@ describe('WhatsApp Cloud contra un servidor simulado', () => {
     it.each<[string, GatewayReply, number, string]>([
       ['rechazado por Meta', rejected, 400, 'Recipient not in allowed list'],
       ['token caducado', { status: 401, json: { error: { message: 'Expired' } } }, 401, 'Expired'],
-      ['5xx', { status: 503, text: HTML_ERROR }, 503, 'WhatsApp respondió 503'],
-      ['conexión cortada', 'cut', 0, 'No se pudo conectar'],
-      ['respuesta cortada a medias', 'cutBody', 502, 'no devolvió el id'],
-      ['200 ilegible', { status: 200, text: HTML_ERROR }, 502, 'no devolvió el id'],
-      ['200 sin mensaje', { status: 200, json: { messages: [] } }, 502, 'no devolvió el id'],
-    ])('%s: no enviado, con su motivo y sin repetir solo', async (_n, reply, status, message) => {
+      ['5xx con el error de Meta', metaDown, 500, 'Something went wrong'],
+    ])('%s: no enviado, con su motivo', async (_n, reply, status, message) => {
       gateway.reply(reply);
       const err = await sendText().catch((e: unknown) => e);
       expect(err).toBeInstanceOf(WhatsappCloudError);
-      expect(err).toMatchObject({ status, message: expect.stringContaining(message) });
+      expect(err).toMatchObject({ status, message, uncertain: false });
+      expect(gateway.requests).toHaveLength(1);
+    });
+
+    it.each<[string, GatewayReply]>([
+      ['5xx de un intermediario', { status: 503, text: HTML_ERROR }],
+      ['conexión cortada', 'cut'],
+      ['respuesta cortada a medias', 'cutBody'],
+      ['200 ilegible', { status: 200, text: HTML_ERROR }],
+      ['200 con null', { status: 200, json: null }],
+      ['200 sin mensaje', { status: 200, json: { messages: [] } }],
+    ])('%s: avisa de que pudo llegar y no repite solo', async (_n, reply) => {
+      gateway.reply(reply);
+      const err = await sendText().catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(WhatsappCloudError);
+      expect(err).toMatchObject({ uncertain: true, message: WHATSAPP_UNCERTAIN_MESSAGE });
       // Meta no tiene clave de idempotencia: repetir duplicaría el mensaje.
       expect(gateway.requests).toHaveLength(1);
     });
 
-    it('sin respuesta en 10 s: error de conexión', async () => {
+    it('sin llegar a conectar: no enviado', async () => {
+      const refused = Object.assign(new TypeError('fetch failed'), {
+        cause: { code: 'ECONNREFUSED' },
+      });
+      jest.spyOn(global, 'fetch').mockRejectedValue(refused);
+      await expect(sendText()).rejects.toMatchObject({
+        uncertain: false,
+        message: expect.stringContaining('No se pudo conectar'),
+      });
+    });
+
+    it('sin respuesta en 10 s: avisa de que pudo llegar', async () => {
       gateway.shortTimeouts();
       gateway.reply('hang');
-      await expect(sendText()).rejects.toMatchObject({ status: 0 });
+      await expect(sendText()).rejects.toMatchObject({ uncertain: true });
       expect(gateway.askedTimeouts).toEqual([10_000]);
     });
   });
@@ -213,27 +243,32 @@ describe('WhatsApp Cloud contra un servidor simulado', () => {
 
     it.each<[string, GatewayReply, string]>([
       ['rechazado', rejected, 'Recipient not in allowed list'],
-      ['5xx', { status: 503, text: HTML_ERROR }, 'HTTP 503'],
-      ['conexión cortada', 'cut', 'error de red'],
+      ['5xx con el error de Meta', metaDown, 'Something went wrong'],
     ])('%s: lanza, y el aviso queda como fallido', async (_name, reply, message) => {
       gateway.reply(reply);
       await expect(send()).rejects.toThrow(message);
       expect(gateway.requests).toHaveLength(1);
     });
 
+    it.each<GatewayReply>(['cut', { status: 503, text: HTML_ERROR }])(
+      'sin respuesta clara (%j): pudo llegar',
+      async (reply) => {
+        gateway.reply(reply);
+        await expect(send()).rejects.toBeInstanceOf(WhatsappUncertainError);
+        expect(gateway.requests).toHaveLength(1);
+      },
+    );
+
     it('200 sin id: aceptado, pero sin poder seguir su entrega', async () => {
       gateway.reply({ status: 200, text: HTML_ERROR });
       expect(await send()).toEqual({ providerMessageId: null });
     });
 
-    // Fallo conocido: este cliente no pone tiempo de espera y un envío sin
-    // respuesta ocupa la cola varios minutos.
-    it.failing('sin respuesta: se corta en un tiempo razonable', async () => {
+    it('sin respuesta en 10 s: se corta, y pudo llegar', async () => {
       gateway.shortTimeouts();
       gateway.reply('hang');
-      const pending = send().catch(() => 'cortado');
-      const waiting = new Promise((resolve) => setTimeout(resolve, 1_000, 'esperando'));
-      expect(await Promise.race([pending, waiting])).toBe('cortado');
+      await expect(send()).rejects.toBeInstanceOf(WhatsappUncertainError);
+      expect(gateway.askedTimeouts).toEqual([10_000]);
     });
   });
 });

@@ -1,6 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { templateParamCount, type WhatsappTemplateDto } from '@storageos/shared';
 
+import { neverSent, WHATSAPP_UNCERTAIN_MESSAGE } from '../../common/whatsapp-uncertain';
+
 const GRAPH_API_VERSION = 'v21.0';
 /** Tamaño máximo de un archivo recibido que se guarda (el resto se deja sin copia). */
 export const WHATSAPP_MEDIA_MAX_BYTES = 20 * 1024 * 1024;
@@ -18,6 +20,8 @@ export class WhatsappCloudError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** Pudo llegar: no se sabe si se envió. */
+    readonly uncertain = false,
   ) {
     super(message);
   }
@@ -72,19 +76,13 @@ export class WhatsappCloudClient {
     const url = `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(
       args.phoneNumberId,
     )}/messages`;
-    const json = await this.request(url, args.accessToken, {
-      method: 'POST',
-      body: JSON.stringify({
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to: args.to,
-        type: 'text',
-        text: { preview_url: true, body: args.body },
-      }),
+    return this.sendMessage(url, args.accessToken, {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: args.to,
+      type: 'text',
+      text: { preview_url: true, body: args.body },
     });
-    const id = (json.messages as { id?: string }[] | undefined)?.[0]?.id;
-    if (!id) throw new WhatsappCloudError('Meta no devolvió el id del mensaje', 502);
-    return { messageId: id };
   }
 
   /**
@@ -112,32 +110,26 @@ export class WhatsappCloudClient {
     const url = `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(
       args.phoneNumberId,
     )}/messages`;
-    const json = await this.request(url, args.accessToken, {
-      method: 'POST',
-      body: JSON.stringify({
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to: args.to,
-        type: 'template',
-        template: {
-          name: args.name,
-          language: { code: args.language },
-          ...(args.params.length > 0
-            ? {
-                components: [
-                  {
-                    type: 'body',
-                    parameters: args.params.map((text) => ({ type: 'text', text })),
-                  },
-                ],
-              }
-            : {}),
-        },
-      }),
+    return this.sendMessage(url, args.accessToken, {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: args.to,
+      type: 'template',
+      template: {
+        name: args.name,
+        language: { code: args.language },
+        ...(args.params.length > 0
+          ? {
+              components: [
+                {
+                  type: 'body',
+                  parameters: args.params.map((text) => ({ type: 'text', text })),
+                },
+              ],
+            }
+          : {}),
+      },
     });
-    const id = (json.messages as { id?: string }[] | undefined)?.[0]?.id;
-    if (!id) throw new WhatsappCloudError('Meta no devolvió el id del mensaje', 502);
-    return { messageId: id };
   }
 
   /** Plantillas aprobadas de la cuenta de WhatsApp Business (WABA). */
@@ -314,18 +306,33 @@ export class WhatsappCloudClient {
             filename: args.filename,
             ...(args.caption ? { caption: args.caption } : {}),
           };
-    const json = await this.request(`${base}/messages`, args.accessToken, {
-      method: 'POST',
-      body: JSON.stringify({
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to: args.to,
-        type: args.type,
-        [args.type]: payload,
-      }),
+    return this.sendMessage(`${base}/messages`, args.accessToken, {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: args.to,
+      type: args.type,
+      [args.type]: payload,
     });
-    const id = (json.messages as { id?: string }[] | undefined)?.[0]?.id;
-    if (!id) throw new WhatsappCloudError('Meta no devolvió el id del mensaje', 502);
+  }
+
+  /**
+   * Envía un mensaje. Un «no» de Meta (o no llegar a conectar) es un envío
+   * fallido; sin una respuesta clara, el mensaje pudo llegar.
+   */
+  private async sendMessage(
+    url: string,
+    accessToken: string,
+    payload: Record<string, unknown>,
+  ): Promise<{ messageId: string }> {
+    const json = await this.request(url, accessToken, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }).catch((err: unknown) => {
+      if (!(err instanceof WhatsappCloudError) || !err.uncertain) throw err;
+      throw new WhatsappCloudError(WHATSAPP_UNCERTAIN_MESSAGE, err.status, true);
+    });
+    const id = (json?.messages as { id?: string }[] | undefined)?.[0]?.id;
+    if (!id) throw new WhatsappCloudError(WHATSAPP_UNCERTAIN_MESSAGE, 502, true);
     return { messageId: id };
   }
 
@@ -350,12 +357,17 @@ export class WhatsappCloudClient {
       throw new WhatsappCloudError(
         `No se pudo conectar con WhatsApp: ${err instanceof Error ? err.message : String(err)}`,
         0,
+        !neverSent(err),
       );
     }
     const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok) {
-      const detail = (json.error as { message?: string } | undefined)?.message;
-      throw new WhatsappCloudError(detail ?? `WhatsApp respondió ${res.status}`, res.status);
+      const detail = (json?.error as { message?: string } | undefined)?.message;
+      throw new WhatsappCloudError(
+        detail ?? `WhatsApp respondió ${res.status}`,
+        res.status,
+        res.status >= 500 && !detail,
+      );
     }
     return json;
   }

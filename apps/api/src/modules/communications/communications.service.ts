@@ -42,6 +42,7 @@ import {
   RELEASABLE_TENANT,
   isTenantSuspended,
 } from '../../common/tenant-suspension';
+import { WhatsappUncertainError } from '../../common/whatsapp-uncertain';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 import { EmailSuppressionsService } from '../email/email-suppressions.service';
@@ -653,6 +654,9 @@ export class CommunicationsService {
           errorMessage: message.slice(0, 1000),
         },
       });
+      // Un WhatsApp que pudo llegar no se reintenta solo (llegaría dos veces);
+      // el historial lo avisa y se puede reenviar a mano.
+      if (err instanceof WhatsappUncertainError) return;
       // No re-tirar el error para que BullMQ no lo retire si queremos retry manual.
       // Si se quiere reintento automatico, recolocar dejando throw.
       throw err;

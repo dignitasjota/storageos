@@ -222,7 +222,12 @@ describe('GoCardless contra un servidor simulado', () => {
       expect(req!.path).toBe('/refunds');
       expect(req!.headers['idempotency-key']).toBe('refund-p1-7000');
       expect(JSON.parse(req!.body)).toEqual({
-        refunds: { amount: 5000, total_amount_confirmation: 7000, links: { payment: 'PM1' } },
+        refunds: {
+          amount: 5000,
+          total_amount_confirmation: 7000,
+          links: { payment: 'PM1' },
+          metadata: { refundKey: 'refund-p1-7000' },
+        },
       });
     });
 
@@ -231,40 +236,74 @@ describe('GoCardless contra un servidor simulado', () => {
       expect((await refund()).status).toBe('failed');
     });
 
-    // Fallo conocido: una devolución sin respuesta se da por rechazada aunque
-    // GoCardless la haya podido crear. Al corregirlo, `it.failing` avisa.
-    it.failing.each(['cut', { status: 500, text: '' }] as const)(
-      'sin respuesta clara (%j): no se da por rechazada',
+    it.each(['cut', 'cutBody', { status: 500, text: '' }, { status: 200, json: {} }] as const)(
+      'sin respuesta clara (%j): no se sabe si se hizo',
       async (reply) => {
         gateway.reply(reply);
-        const outcome = await refund().then(
-          (r) => r.status,
-          () => 'error',
-        );
-        expect(outcome).not.toBe('failed');
+        expect((await refund()).status).toBe('unknown');
+        expect(gateway.requests).toHaveLength(1);
       },
     );
 
-    it.failing('ya creada con la misma clave: no se da por rechazada', async () => {
-      gateway.reply((req) =>
-        req.method === 'GET'
-          ? { status: 200, json: { refunds: { id: 'RF1', status: 'submitted' } } }
-          : {
-              status: 409,
-              json: {
-                error: {
-                  message: 'conflict',
-                  errors: [
-                    {
-                      reason: 'idempotent_creation_conflict',
-                      links: { conflicting_resource_id: 'RF1' },
-                    },
-                  ],
-                },
-              },
-            },
-      );
-      expect((await refund()).status).not.toBe('failed');
+    const alreadyCreated = {
+      status: 409,
+      json: {
+        error: {
+          message: 'conflict',
+          errors: [
+            { reason: 'idempotent_creation_conflict', links: { conflicting_resource_id: 'RF1' } },
+          ],
+        },
+      },
+    } as const;
+
+    it.each([
+      ['y se lee', { status: 200, json: { refunds: { id: 'RF1', status: 'paid' } } }, 'succeeded'],
+      ['y no se puede leer', { status: 500, text: '' }, 'processing'],
+    ] as const)('la clave ya se usó %s: es la misma devolución', async (_name, read, status) => {
+      gateway.reply((req) => (req.method === 'GET' ? read : alreadyCreated));
+      expect(await refund()).toEqual({ gatewayRefundId: 'RF1', status });
+    });
+
+    describe('repetir una de la que no se supo nada', () => {
+      const repeat = () =>
+        service.refund({
+          tenantId: 't1',
+          paymentId: 'PM1',
+          amountCents: 5000,
+          totalAmountConfirmationCents: 7000,
+          idempotencyKey: 'refund-p1-7000',
+          checkExisting: true,
+        });
+      const list = (refunds: object[]) => ({ status: 200, json: { refunds } });
+
+      it('estaba hecha: la adopta sin pedir otra', async () => {
+        gateway.reply(
+          list([
+            { id: 'RF0', status: 'paid', metadata: { refundKey: 'refund-p1-2000' } },
+            { id: 'RF1', status: 'submitted', metadata: { refundKey: 'refund-p1-7000' } },
+          ]),
+        );
+        expect(await repeat()).toEqual({ gatewayRefundId: 'RF1', status: 'processing' });
+        expect(gateway.requests.map((r) => r.method)).toEqual(['GET']);
+        expect(gateway.requests[0]!.path).toBe('/refunds?payment=PM1&limit=500');
+      });
+
+      it('no estaba hecha: la pide con la misma clave', async () => {
+        gateway.reply((req) =>
+          req.method === 'GET'
+            ? list([])
+            : { status: 201, json: { refunds: { id: 'RF2', status: 'submitted' } } },
+        );
+        expect(await repeat()).toEqual({ gatewayRefundId: 'RF2', status: 'processing' });
+        expect(gateway.requests[1]!.headers['idempotency-key']).toBe('refund-p1-7000');
+      });
+
+      it('no se puede comprobar: sigue sin saberse y no pide otra', async () => {
+        gateway.reply({ status: 503, text: '' });
+        expect((await repeat()).status).toBe('unknown');
+        expect(gateway.requests.map((r) => r.method)).toEqual(['GET']);
+      });
     });
   });
 });
