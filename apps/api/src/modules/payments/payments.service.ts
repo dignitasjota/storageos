@@ -9,8 +9,10 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { ModuleRef } from '@nestjs/core';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { NON_CASH_PAYMENT_METHODS } from '@storageos/shared';
 
 import { assertFacilityAllowed, invoiceFacilityWhere } from '../../common/facility-scope';
+import { formatEur } from '../../common/format';
 import {
   insensitiveContains,
   literalContains,
@@ -34,7 +36,7 @@ import {
   type PaymentFailedPayload,
   type StaffNoticePayload,
 } from '../automations/domain-events';
-import { InvoicesService } from '../billing/invoices.service';
+import { InvoicesService, lockInvoiceRow } from '../billing/invoices.service';
 import { PrismaService } from '../database/prisma.service';
 
 import { GoCardlessChargeService } from './gocardless/gocardless-charge.service';
@@ -53,6 +55,24 @@ import type {
   PaymentStatusValue,
   PortalChargeResultDto,
 } from '@storageos/shared';
+
+/** Un cobro que ocupa la factura: hasta que se resuelve no se lanza otro. */
+const OPEN_GATEWAY_CHARGE = {
+  gateway: { in: ['stripe', 'gocardless', 'redsys'] },
+  status: { in: ['pending', 'processing'] },
+} satisfies Prisma.PaymentWhereInput;
+
+/** Otro cobro parcial de la misma factura tan seguido es un doble clic. */
+const PARTIAL_REPEAT_WINDOW_MS = 30_000;
+
+/** Lo que ha supuesto sumar un cobro a su factura. */
+interface AppliedCharge {
+  paidNow: boolean;
+  /** Céntimos cobrados de más: hay que devolverlos. */
+  excessCents: number;
+  /** La factura ya no se cobraba (anulada o rectificada). */
+  voided: boolean;
+}
 
 @Injectable()
 export class PaymentsService {
@@ -255,6 +275,8 @@ export class PaymentsService {
                     ...PAYABLE_INVOICE_WHERE,
                     deletedAt: null,
                   },
+                  // Mismo orden siempre: después se bloquean sus filas.
+                  orderBy: { id: 'asc' },
                   select: { id: true, total: true, amountPaid: true },
                 }),
               args.tenantId,
@@ -359,19 +381,23 @@ export class PaymentsService {
     // del 1º → 409 SIN llamar al gateway (evita el doble CARGO real).
     const reserved = await this.prisma.withTenant(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${args.tenantId}::text), hashtext(${invoice.id}::text))`;
-      const liveGatewayCharge = await tx.payment.count({
-        where: {
-          invoiceId: invoice.id,
-          gateway: { in: ['stripe', 'gocardless', 'redsys'] },
-          status: { in: ['pending', 'processing', 'succeeded'] },
-        },
+      const openGatewayCharge = await tx.payment.count({
+        where: { invoiceId: invoice.id, ...OPEN_GATEWAY_CHARGE },
       });
-      if (liveGatewayCharge > 0) {
+      if (openGatewayCharge > 0) {
         throw new ConflictException({
           code: 'payment_in_progress',
           message: 'Ya hay un cobro por pasarela para esta factura. Espera a que se confirme.',
         });
       }
+      // El cobro manual, la anulación y las remesas bloquean la fila de la
+      // factura: con ella bloqueada se comprueba que nada ha cambiado desde la
+      // lectura del principio (siempre primero el consultivo y después la fila).
+      await this.assertStillChargeable(tx, invoice.id, {
+        pending,
+        amount,
+        partial: args.input.amount !== undefined,
+      });
       // Redsys ya cobró esta factura y se está registrando. Los cobros
       // automáticos esperan también si hay un cobro suyo por revisar.
       const redsysUnresolved = await tx.redsysOrder.count({
@@ -427,11 +453,7 @@ export class PaymentsService {
       const bundledPaymentIds: { invoiceId: string; paymentId: string; amount: number }[] = [];
       for (const r of bundled) {
         const live = await tx.payment.count({
-          where: {
-            invoiceId: r.id,
-            gateway: { in: ['stripe', 'gocardless', 'redsys'] },
-            status: { in: ['pending', 'processing', 'succeeded'] },
-          },
+          where: { invoiceId: r.id, ...OPEN_GATEWAY_CHARGE },
         });
         if (live > 0) {
           throw new ConflictException({
@@ -439,6 +461,11 @@ export class PaymentsService {
             message: 'Ya hay un cobro en curso para la fianza. Espera a que se confirme.',
           });
         }
+        await this.assertStillChargeable(tx, r.id, {
+          pending: r.amount,
+          amount: r.amount,
+          partial: false,
+        });
         const row = await tx.payment.create({
           data: {
             tenantId: args.tenantId,
@@ -558,6 +585,8 @@ export class PaymentsService {
           tx.payment.updateMany({
             where: {
               id: { in: [reserved.paymentId, ...reserved.bundledPayments.map((b) => b.paymentId)] },
+              // Si entretanto un aviso lo ha confirmado, el cobro existe.
+              status: 'processing',
             },
             data: {
               status: 'failed',
@@ -635,6 +664,7 @@ export class PaymentsService {
         : {};
     let invoiceFullyPaid = false;
     const bundledPaidNow: string[] = [];
+    const applied: { invoiceId: string; result: AppliedCharge }[] = [];
     const paymentRow = await this.prisma.withTenant(async (tx) => {
       // Solo esta llamada pasa la reserva de `processing` a su estado final: si
       // el webhook ya la resolvió (también puede llegar antes), no se vuelve a
@@ -674,35 +704,15 @@ export class PaymentsService {
           },
         });
         if (status === 'succeeded' && bMoved.count === 1) {
-          const after = await tx.invoice.update({
-            where: { id: b.invoiceId },
-            data: { amountPaid: { increment: b.amount } },
-            select: { amountPaid: true, total: true },
-          });
-          if (isAtLeast(Number(after.amountPaid), Number(after.total))) {
-            const flipped = await tx.invoice.updateMany({
-              where: { id: b.invoiceId, status: { in: ['issued', 'overdue'] } },
-              data: { status: 'paid', paidAt: new Date() },
-            });
-            if (flipped.count > 0) bundledPaidNow.push(b.invoiceId);
-          }
+          const result = await this.applyCharge(tx, b.invoiceId, b.amount, new Date());
+          applied.push({ invoiceId: b.invoiceId, result });
+          if (result.paidNow) bundledPaidNow.push(b.invoiceId);
         }
       }
       if (status === 'succeeded' && moved.count === 1) {
-        // Incremento atómico (no «pagado leído al principio + importe»): un cobro
-        // manual o un webhook simultáneos sobre la misma factura no se pisan.
-        const after = await tx.invoice.update({
-          where: { id: invoice.id },
-          data: { amountPaid: { increment: amount } },
-          select: { amountPaid: true, total: true },
-        });
-        if (isAtLeast(Number(after.amountPaid), Number(after.total))) {
-          const flipped = await tx.invoice.updateMany({
-            where: { id: invoice.id, status: { in: ['issued', 'overdue'] } },
-            data: { status: 'paid', paidAt: new Date() },
-          });
-          invoiceFullyPaid = flipped.count > 0;
-        }
+        const result = await this.applyCharge(tx, invoice.id, amount, new Date());
+        applied.push({ invoiceId: invoice.id, result });
+        invoiceFullyPaid = result.paidNow;
       }
       return updated;
     }, args.tenantId);
@@ -715,6 +725,14 @@ export class PaymentsService {
       );
     }
     if (invoiceFullyPaid) await this.emitInvoicePaid(args.tenantId, invoice.id);
+    for (const a of applied) {
+      await this.emitOverpaid(
+        args.tenantId,
+        a.invoiceId,
+        chargeResult.gatewayPaymentId || reserved.paymentId,
+        a.result,
+      );
+    }
     if (reserved.gateway === 'redsys' && status === 'succeeded' && chargeResult.gatewayPaymentId) {
       await this.redsysCharge.markApplied(args.tenantId, chargeResult.gatewayPaymentId);
     }
@@ -749,6 +767,122 @@ export class PaymentsService {
       userAgent: args.meta.userAgent ?? null,
     });
     return { ...this.toDto(paymentRow), ...(authentication ? { authentication } : {}) };
+  }
+
+  /**
+   * Con la fila de la factura bloqueada: 409 si ha cambiado desde que se leyó
+   * (se ha pagado de otra forma, se ha anulado, ha entrado en una remesa…).
+   */
+  private async assertStillChargeable(
+    tx: Prisma.TransactionClient,
+    invoiceId: string,
+    expected: { pending: number; amount: number; partial: boolean },
+  ): Promise<void> {
+    await lockInvoiceRow(tx, invoiceId);
+    const fresh = await tx.invoice.findUniqueOrThrow({
+      where: { id: invoiceId },
+      select: {
+        status: true,
+        issueOnPayment: true,
+        deletedAt: true,
+        total: true,
+        amountPaid: true,
+      },
+    });
+    const payable =
+      !fresh.deletedAt &&
+      (fresh.status === 'issued' ||
+        fresh.status === 'overdue' ||
+        (fresh.status === 'draft' && fresh.issueOnPayment));
+    const pendingCents = toCents(fresh.total) - toCents(fresh.amountPaid);
+    const fits = expected.partial
+      ? toCents(expected.amount) <= pendingCents
+      : pendingCents === toCents(expected.pending);
+    if (!payable || !fits) {
+      throw new ConflictException({
+        code: 'invoice_changed',
+        message:
+          'La factura ha cambiado mientras se iba a cobrar (se ha pagado o anulado). No se ha cobrado nada: vuelve a cargarla.',
+      });
+    }
+    await assertNotInSepaRemittance(tx, invoiceId);
+    await assertNoUnappliedDebit(tx, invoiceId);
+    if (!expected.partial) return;
+    const justCharged = await tx.payment.count({
+      where: {
+        invoiceId,
+        gateway: { in: ['stripe', 'gocardless', 'redsys'] },
+        status: 'succeeded',
+        paidAt: { gte: new Date(Date.now() - PARTIAL_REPEAT_WINDOW_MS) },
+      },
+    });
+    if (justCharged > 0) {
+      throw new ConflictException({
+        code: 'duplicate_payment',
+        message:
+          'Se acaba de cobrar una parte de esta factura. Si es otro pago, espera unos segundos.',
+      });
+    }
+  }
+
+  /**
+   * Suma un cobro confirmado a su factura. El incremento es atómico (no «pagado
+   * leído antes + importe»): un cobro manual o un webhook simultáneos sobre la
+   * misma factura no se pisan. El dinero ya ha entrado, así que se suma siempre;
+   * lo que sobra se devuelve en `excessCents` para avisar.
+   */
+  private async applyCharge(
+    tx: Prisma.TransactionClient,
+    invoiceId: string,
+    amount: Prisma.Decimal | number,
+    paidAt: Date,
+  ): Promise<AppliedCharge> {
+    const after = await tx.invoice.update({
+      where: { id: invoiceId },
+      data: { amountPaid: { increment: amount } },
+      select: { amountPaid: true, total: true, status: true },
+    });
+    let paidNow = false;
+    if (isAtLeast(Number(after.amountPaid), Number(after.total))) {
+      // Solo la transición a `paid` avisa (un segundo pago sobre una factura ya
+      // pagada no vuelve a emitir el evento).
+      const flipped = await tx.invoice.updateMany({
+        where: { id: invoiceId, status: { in: ['issued', 'overdue'] } },
+        data: { status: 'paid', paidAt },
+      });
+      paidNow = flipped.count > 0;
+    }
+    const voided = after.status === 'cancelled' || after.status === 'rectified';
+    const excessCents = voided
+      ? toCents(amount)
+      : Math.min(toCents(amount), Math.max(0, toCents(after.amountPaid) - toCents(after.total)));
+    return { paidNow, excessCents, voided };
+  }
+
+  /** Se ha cobrado más de lo que se debía: avisa al equipo para que lo devuelva. */
+  private async emitOverpaid(
+    tenantId: string,
+    invoiceId: string,
+    gatewayPaymentId: string,
+    result: AppliedCharge,
+  ): Promise<void> {
+    if (result.excessCents <= 0) return;
+    this.logger.warn(
+      `Cobro ${gatewayPaymentId} confirmado sobre la factura ${invoiceId} ${result.voided ? 'anulada' : 'ya pagada'}: ${result.excessCents / 100} € de más`,
+    );
+    await this.events
+      .emitAsync(DOMAIN_EVENTS.payment_overpaid, {
+        tenantId,
+        invoiceId,
+        excess: result.excessCents / 100,
+        gatewayPaymentId,
+        ...(result.voided ? { invoiceVoided: true } : {}),
+      } satisfies PaymentOverpaidPayload)
+      .catch((err: unknown) =>
+        this.logger.error(
+          `payment_overpaid sin avisar (${gatewayPaymentId}): ${err instanceof Error ? err.message : String(err)}`,
+        ),
+      );
   }
 
   /**
@@ -926,15 +1060,15 @@ export class PaymentsService {
 
   /**
    * Anota el id de GoCardless en un pago nuestro que no lo tiene (se perdió la
-   * respuesta) y en el justificante de fianza que iba en el mismo cargo.
-   * `duplicated`: el pago se había dado por no hecho y la factura ya tiene otro
-   * cobro vivo; no se toca nada, hay que devolver uno.
+   * respuesta) y en el justificante de fianza que iba en el mismo cargo. También
+   * si el pago se había dado por no hecho y la factura ya se volvió a cobrar: el
+   * cobro es real y queda registrado (al confirmarse se avisa de lo que sobre).
    */
   async adoptGoCardlessPayment(args: {
     tenantId: string;
     paymentId: string;
     gatewayPaymentId: string;
-  }): Promise<'adopted' | 'duplicated' | null> {
+  }): Promise<boolean> {
     return this.prisma.withTenant(async (tx) => {
       const main = await tx.payment.findFirst({
         where: {
@@ -943,20 +1077,9 @@ export class PaymentsService {
           gateway: 'gocardless',
           OR: WITHOUT_GATEWAY_ID,
         },
-        select: { id: true, invoiceId: true, createdAt: true, status: true },
+        select: { id: true, invoiceId: true, createdAt: true },
       });
-      if (!main) return null;
-      if (main.status === 'failed' && main.invoiceId) {
-        const live = await tx.payment.count({
-          where: {
-            tenantId: args.tenantId,
-            invoiceId: main.invoiceId,
-            gateway: { in: ['stripe', 'gocardless', 'redsys'] },
-            status: { in: ['pending', 'processing', 'succeeded'] },
-          },
-        });
-        if (live > 0) return 'duplicated';
-      }
+      if (!main) return false;
       const ids = [
         main.id,
         ...(await bundledPaymentSiblings(tx, args.tenantId, 'gocardless', main)),
@@ -965,36 +1088,127 @@ export class PaymentsService {
         where: { tenantId: args.tenantId, id: { in: ids }, OR: WITHOUT_GATEWAY_ID },
         data: { gatewayPaymentId: args.gatewayPaymentId },
       });
-      return count > 0 ? 'adopted' : null;
+      return count > 0;
     }, args.tenantId);
   }
 
-  /** GoCardless ha cobrado algo que figuraba como no hecho y ya se volvió a cobrar. */
-  async noticeDuplicatedCharge(
+  /**
+   * Un cobro que figuraba como no hecho se ha confirmado y, mientras, la factura
+   * tuvo otro: aunque quepan los dos (cobros parciales), puede ser la misma
+   * cuota pagada dos veces.
+   */
+  private async noticeRecoveredCharge(
     tenantId: string,
-    paymentId: string,
+    payment: { id: string; invoiceId: string; createdAt: Date; amount: Prisma.Decimal },
     gatewayPaymentId: string,
   ): Promise<void> {
-    const found = await this.prisma.withTenant(async (tx) => {
-      const already = await tx.notification.findFirst({
-        where: { tenantId, type: 'payment.overpaid', body: literalContains(gatewayPaymentId) },
-        select: { id: true },
-      });
-      if (already) return null;
-      return tx.payment.findFirst({
-        where: { tenantId, id: paymentId },
-        select: { invoiceId: true },
-      });
-    }, tenantId);
-    if (!found?.invoiceId) return;
-    await this.events.emitAsync(DOMAIN_EVENTS.staff_notice, {
+    const others = await this.prisma.withTenant(
+      (tx) =>
+        tx.payment.count({
+          where: {
+            tenantId,
+            invoiceId: payment.invoiceId,
+            id: { not: payment.id },
+            createdAt: { gt: payment.createdAt },
+            status: { in: ['pending', 'processing', 'succeeded'] },
+            methodType: { notIn: [...NON_CASH_PAYMENT_METHODS] },
+          },
+        }),
       tenantId,
-      type: 'payment.overpaid',
-      title: 'Cobro duplicado en GoCardless',
-      body: `GoCardless ha cobrado ${gatewayPaymentId}, un cobro que figuraba como no hecho, y la factura tiene otro cobro. Compruébalo en GoCardless y devuelve el que sobre.`,
-      link: `/invoices/${found.invoiceId}`,
-      invoiceId: found.invoiceId,
-    } satisfies StaffNoticePayload);
+    );
+    if (others === 0) return;
+    await this.noticeReview({
+      tenantId,
+      invoiceId: payment.invoiceId,
+      title: 'Posible cobro duplicado',
+      body: `La pasarela ha confirmado ${gatewayPaymentId} (${formatEur(Number(payment.amount))}), un cobro que figuraba como no hecho, y la factura tiene otro posterior. Ha quedado registrado: comprueba si es el mismo pago dos veces y devuelve el que sobre.`,
+    });
+  }
+
+  private async noticeReview(args: {
+    tenantId: string;
+    invoiceId: string;
+    title: string;
+    body: string;
+    /** No repetir el aviso si ya hay uno igual que hable de esto. */
+    once?: string;
+  }): Promise<void> {
+    const { once } = args;
+    if (once) {
+      const already = await this.prisma.withTenant(
+        (tx) =>
+          tx.notification.findFirst({
+            where: {
+              tenantId: args.tenantId,
+              type: 'payment.overpaid',
+              title: args.title,
+              body: literalContains(once),
+            },
+            select: { id: true },
+          }),
+        args.tenantId,
+      );
+      if (already) return;
+    }
+    await this.events
+      .emitAsync(DOMAIN_EVENTS.staff_notice, {
+        tenantId: args.tenantId,
+        type: 'payment.overpaid',
+        title: args.title,
+        body: args.body,
+        link: `/invoices/${args.invoiceId}`,
+        invoiceId: args.invoiceId,
+      } satisfies StaffNoticePayload)
+      .catch((err: unknown) =>
+        this.logger.error(
+          `Aviso «${args.title}» sin enviar (factura ${args.invoiceId}): ${err instanceof Error ? err.message : String(err)}`,
+        ),
+      );
+  }
+
+  /**
+   * Aviso de GoCardless de que un cobro se ha hecho efectivo (`confirmed`,
+   * `paid_out`). Sus avisos pueden llegar desordenados: si aquí el cobro ya
+   * consta fallido o devuelto, manda lo que diga GoCardless ahora, no el aviso.
+   * Lanza si no se le puede preguntar (para que lo reenvíe).
+   */
+  async syncGoCardlessCollected(args: {
+    tenantId: string;
+    gatewayPaymentId: string;
+  }): Promise<void> {
+    const { tenantId, gatewayPaymentId } = args;
+    const collected = { tenantId, gatewayPaymentId, newStatus: 'succeeded' as const };
+    await this.syncFromWebhook({ ...collected, paidAt: new Date(), onlyOpen: true });
+    const closed = await this.prisma.withTenant(
+      (tx) =>
+        tx.payment.findMany({
+          where: { tenantId, gateway: 'gocardless', gatewayPaymentId, status: 'failed' },
+          select: { invoiceId: true, returnedAt: true, invoice: { select: { kind: true } } },
+        }),
+      tenantId,
+    );
+    if (closed.length === 0) return;
+    const found = await this.goCardlessCharge.findCharge({ tenantId, gatewayPaymentId });
+    if (found && found.status !== 'succeeded') {
+      this.logger.log(
+        `Aviso de cobro atrasado de ${gatewayPaymentId}: en GoCardless está ${found.status}`,
+      );
+      return;
+    }
+    const review = closed.filter((p) => !found || p.returnedAt);
+    // Un cargo conjunto se avisa por la factura, no por su fianza.
+    const target =
+      review.find((p) => p.invoice?.kind !== 'deposit_receipt')?.invoiceId ?? review[0]?.invoiceId;
+    if (target) {
+      await this.noticeReview({
+        tenantId,
+        invoiceId: target,
+        title: 'Cobro por comprobar en GoCardless',
+        body: `GoCardless avisa de que el cobro ${gatewayPaymentId} se ha hecho efectivo, pero aquí consta como devuelto o fallido. No se ha cambiado nada: compruébalo en GoCardless y, si el dinero ha entrado, regístralo en la factura.`,
+        once: gatewayPaymentId,
+      });
+    }
+    if (found) await this.syncFromWebhook({ ...collected, paidAt: new Date() });
   }
 
   /**
@@ -1006,7 +1220,8 @@ export class PaymentsService {
    * `succeeded` y suma a `invoice.amountPaid` cuando el cargo off-session se
    * confirma en sincrono. Solo la PRIMERA transicion a `succeeded` debe sumar
    * al `amountPaid`; un evento repetido o uno que llegue tras un estado
-   * terminal (succeeded/refunded) es no-op.
+   * terminal (succeeded/refunded) es no-op. Un cobro devuelto (`returnedAt`)
+   * tampoco vuelve a cobrado por un aviso atrasado: solo al ganar la disputa.
    */
   async syncFromWebhook(args: {
     tenantId: string;
@@ -1020,6 +1235,8 @@ export class PaymentsService {
      * Stripe: con ellos se recupera en vez de perder el dinero cobrado.
      */
     paymentIdsHint?: string[];
+    /** Solo si sigue en curso: uno que ya consta fallido no se toca. */
+    onlyOpen?: boolean;
   }): Promise<void> {
     const findGroup = () =>
       this.prisma.withTenant(
@@ -1076,6 +1293,7 @@ export class PaymentsService {
       newStatus: PaymentStatusValue;
       paidAt?: Date;
       failureReason?: string;
+      onlyOpen?: boolean;
     },
     existing: {
       id: string;
@@ -1083,18 +1301,22 @@ export class PaymentsService {
       invoiceId: string | null;
       customerId: string | null;
       amount: Prisma.Decimal;
+      createdAt: Date;
+      returnedAt: Date | null;
     },
     silent: boolean,
   ): Promise<void> {
     const terminalStatuses: PaymentStatus[] = ['succeeded', 'refunded', 'partially_refunded'];
-    let invoicePaidNow = false;
+    // Un cobro resuelto no vuelve a estar en curso.
+    if (args.newStatus === 'processing' || args.onlyOpen) terminalStatuses.push('failed');
+    let applied: AppliedCharge | null = null;
     let transitioned = false;
-    let excessCents = 0;
     // Cobro confirmado de la primera factura de una reserva online (borrador que
     // se emite al cobrarse): se emite antes de aplicar el cobro.
     if (
       args.newStatus === 'succeeded' &&
       existing.invoiceId &&
+      !existing.returnedAt &&
       !terminalStatuses.includes(existing.status)
     ) {
       await this.issueIfPendingPayment(args.tenantId, existing.invoiceId);
@@ -1108,6 +1330,7 @@ export class PaymentsService {
         where: {
           id: existing.id,
           status: { notIn: [...terminalStatuses, args.newStatus as PaymentStatus] },
+          returnedAt: null,
         },
         data: {
           status: args.newStatus as PaymentStatus,
@@ -1118,50 +1341,33 @@ export class PaymentsService {
       if (moved.count === 0) return;
       transitioned = true;
       if (args.newStatus === 'succeeded' && existing.invoiceId) {
-        // amountPaid ATÓMICO: `increment` en vez de leer-calcular-escribir, para
-        // que dos webhooks concurrentes de la misma factura no se pisen (lost
-        // update). El nuevo total lo devuelve el propio update → decide el status.
-        const updated = await tx.invoice.update({
-          where: { id: existing.invoiceId },
-          data: { amountPaid: { increment: existing.amount } },
-          select: { amountPaid: true, total: true },
-        });
-        // Factura ya pagada por otra vía (transferencia, efectivo…) mientras el
-        // cobro estaba en curso: lo cobrado de más hay que devolverlo.
-        excessCents = Math.min(
-          toCents(existing.amount),
-          Math.max(0, toCents(updated.amountPaid) - toCents(updated.total)),
+        applied = await this.applyCharge(
+          tx,
+          existing.invoiceId,
+          existing.amount,
+          args.paidAt ?? new Date(),
         );
-        if (isAtLeast(Number(updated.amountPaid), Number(updated.total))) {
-          // Solo la transición a `paid` avisa (un segundo pago sobre una
-          // factura ya pagada no vuelve a emitir el evento).
-          const flipped = await tx.invoice.updateMany({
-            where: { id: existing.invoiceId, status: { in: ['issued', 'overdue'] } },
-            data: { status: 'paid', paidAt: args.paidAt ?? new Date() },
-          });
-          invoicePaidNow = flipped.count > 0;
-        }
       }
     }, args.tenantId);
     if (!transitioned) {
       this.logger.log(
-        `Webhook ignorado para payment ${existing.id}: status ${existing.status} -> ${args.newStatus} (duplicado o estado terminal)`,
+        `Webhook ignorado para payment ${existing.id}: status ${existing.status} -> ${args.newStatus} (duplicado, devuelto o estado terminal)`,
       );
       return;
     }
-    if (invoicePaidNow && existing.invoiceId && !silent) {
-      await this.emitInvoicePaid(args.tenantId, existing.invoiceId);
-    }
-    if (excessCents > 0 && existing.invoiceId) {
-      this.logger.warn(
-        `Cobro ${args.gatewayPaymentId} confirmado sobre la factura ${existing.invoiceId} ya pagada: ${excessCents / 100} € de más`,
-      );
-      this.events.emit(DOMAIN_EVENTS.payment_overpaid, {
-        tenantId: args.tenantId,
-        invoiceId: existing.invoiceId,
-        excess: excessCents / 100,
-        gatewayPaymentId: args.gatewayPaymentId,
-      } satisfies PaymentOverpaidPayload);
+    // La asignación va dentro de la transacción: TypeScript no la ve.
+    const result = applied as AppliedCharge | null;
+    if (result && existing.invoiceId) {
+      if (result.paidNow && !silent) await this.emitInvoicePaid(args.tenantId, existing.invoiceId);
+      if (result.excessCents > 0) {
+        await this.emitOverpaid(args.tenantId, existing.invoiceId, args.gatewayPaymentId, result);
+      } else if (existing.status === 'failed' && !silent) {
+        await this.noticeRecoveredCharge(
+          args.tenantId,
+          { ...existing, invoiceId: existing.invoiceId },
+          args.gatewayPaymentId,
+        );
+      }
     }
     // Un adeudo o cobro que se resuelve rechazado después (SEPA, 3DS…): el
     // inquilino no estaba delante, así que se le avisa.
@@ -1356,9 +1562,10 @@ export class PaymentsService {
    * post-liquidacion (R-transactions): el banco del cliente revierte un
    * cargo que ya estaba `succeeded`, hasta 8 semanas despues.
    *
-   * Idempotente: solo actua sobre payments en `succeeded`; un dispute
+   * Idempotente: solo resta de la invoice un payment en `succeeded`; un dispute
    * duplicado (el primero ya dejo el payment en `failed`) es no-op, asi
-   * que nunca se resta dos veces de la invoice.
+   * que nunca se resta dos veces. Si llega antes que el aviso de «cobrado», el
+   * payment en curso queda devuelto sin haber contado nunca.
    */
   async syncDisputeFromWebhook(args: {
     tenantId: string;
@@ -1422,15 +1629,25 @@ export class PaymentsService {
     let reverted = false;
     let backToOverdue = false;
     await this.prisma.withTenant(async (tx) => {
+      const data = {
+        status: 'failed',
+        failureReason: `disputed: ${args.reason ?? 'unknown'}`,
+        returnedAt: new Date(),
+      } as const;
+      // La devolución se ha adelantado al aviso de «cobrado»: aún no se había
+      // sumado a la factura, así que no hay nada que restar. Va primero: si el
+      // «cobrado» se está aplicando a la vez, espera a que termine y entonces
+      // el pago ya está `succeeded`.
+      const early = await tx.payment.updateMany({
+        where: { id: existing.id, status: { in: ['pending', 'processing'] } },
+        data,
+      });
+      if (early.count > 0) return;
       // Solo el primero que pasa el pago de `succeeded` a `failed` resta el
       // importe: una disputa y un `charged_back` simultáneos no restan dos veces.
       const moved = await tx.payment.updateMany({
         where: { id: existing.id, status: 'succeeded' },
-        data: {
-          status: 'failed',
-          failureReason: `disputed: ${args.reason ?? 'unknown'}`,
-          returnedAt: new Date(),
-        },
+        data,
       });
       if (moved.count === 0) return;
       reverted = true;
@@ -1462,7 +1679,7 @@ export class PaymentsService {
     }, args.tenantId);
     if (!reverted) {
       this.logger.log(
-        `charge.dispute ignorado para payment ${existing.id}: no estaba cobrado (solo se revierte succeeded)`,
+        `charge.dispute ignorado para payment ${existing.id}: no había nada que restar (en curso o ya revertido)`,
       );
       return;
     }

@@ -91,7 +91,7 @@ export class GoCardlessWebhookController {
       if (!(await this.events.ownsPayment(tenantId, paymentId))) {
         let recovered = false;
         try {
-          recovered = await this.recover(tenantId, paymentId, ev.action);
+          recovered = await this.recover(tenantId, paymentId);
         } catch (err) {
           pending = err;
           continue;
@@ -114,12 +114,7 @@ export class GoCardlessWebhookController {
       try {
         if (ev.action === 'confirmed' || ev.action === 'paid_out') {
           // El cobro se ha hecho efectivo → marca la factura pagada (idempotente).
-          await this.payments.syncFromWebhook({
-            tenantId,
-            gatewayPaymentId: paymentId,
-            newStatus: 'succeeded',
-            paidAt: new Date(),
-          });
+          await this.payments.syncGoCardlessCollected({ tenantId, gatewayPaymentId: paymentId });
         } else if (
           ev.action === 'failed' ||
           ev.action === 'cancelled' ||
@@ -142,7 +137,8 @@ export class GoCardlessWebhookController {
             });
           }
         } else if (ev.action === 'charged_back' || ev.action === 'late_failure_settled') {
-          // Devolución SEPA tras un cobro ya confirmado: revierte el payment
+          // Devolución SEPA de un cobro confirmado (aunque ese aviso aún no haya
+          // llegado): revierte el payment
           // `succeeded` → `failed`, resta el `amountPaid` y devuelve la factura a
           // `overdue`/`issued` (idempotente; reusa el mismo flujo que los disputes
           // de Stripe).
@@ -169,11 +165,7 @@ export class GoCardlessWebhookController {
    * crearlo, los metadatos dicen qué pago nuestro es. Lanza si GoCardless no
    * responde.
    */
-  private async recover(
-    tenantId: string,
-    gatewayPaymentId: string,
-    action: string | undefined,
-  ): Promise<boolean> {
+  private async recover(tenantId: string, gatewayPaymentId: string): Promise<boolean> {
     // Sin ningún pago nuestro sin identificar no hace falta preguntar.
     if (!(await this.events.hasUnidentifiedPayment(tenantId))) return false;
     const found = await this.charges.findCharge({ tenantId, gatewayPaymentId });
@@ -185,12 +177,9 @@ export class GoCardlessWebhookController {
       paymentId,
       gatewayPaymentId,
     });
-    if (adopted === 'duplicated' && (action === 'confirmed' || action === 'paid_out')) {
-      await this.payments.noticeDuplicatedCharge(tenantId, paymentId, gatewayPaymentId);
-    }
-    if (adopted === 'adopted') {
+    if (adopted) {
       this.logger.warn(`Cobro GoCardless ${gatewayPaymentId} recuperado por sus metadatos`);
     }
-    return adopted === 'adopted';
+    return adopted;
   }
 }

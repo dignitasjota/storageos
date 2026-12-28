@@ -411,8 +411,12 @@ export class NotificationsService {
   async onPaymentOverpaid(p: PaymentOverpaidPayload): Promise<void> {
     await this.safe(p.tenantId, {
       type: 'payment.overpaid',
-      title: 'Cobro duplicado — requiere revisión',
-      body: `Se confirmó un cobro por pasarela (${p.gatewayPaymentId}) sobre una factura que ya estaba pagada por otra vía. Hay ${p.excess.toFixed(2)} € cobrados de más: reembólsalos desde la factura.`,
+      title: p.invoiceVoided
+        ? 'Cobro de una factura anulada — requiere revisión'
+        : 'Cobro duplicado — requiere revisión',
+      body: p.invoiceVoided
+        ? `Se confirmó un cobro por pasarela (${p.gatewayPaymentId}) de una factura que ya estaba anulada: hay que devolver ${p.excess.toFixed(2)} € desde el panel de la pasarela.`
+        : `Se confirmó un cobro por pasarela (${p.gatewayPaymentId}) sobre una factura que ya estaba pagada por otra vía. Hay ${p.excess.toFixed(2)} € cobrados de más: reembólsalos desde la factura.`,
       link: `/invoices/${p.invoiceId}`,
       invoiceId: p.invoiceId,
     });

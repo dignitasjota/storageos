@@ -362,7 +362,7 @@ export class StaleChargesService {
       paymentId: row.id,
       gatewayPaymentId: found.gatewayPaymentId,
     });
-    if (adopted !== 'adopted') return;
+    if (!adopted) return;
     if (found.status !== 'processing') {
       await this.payments.syncFromWebhook({
         tenantId: row.tenantId,

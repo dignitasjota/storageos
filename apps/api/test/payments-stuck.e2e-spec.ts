@@ -191,6 +191,15 @@ describe('Cobros en curso sin resolver (e2e)', () => {
       return { created, spy };
     }
 
+    /** GoCardless da por cobrado lo que se le pregunte. */
+    function nowCollected() {
+      const original = client.getPayment.bind(client);
+      jest.spyOn(client, 'getPayment').mockImplementation(async (...args) => {
+        const found = await original(...args);
+        return found && { ...found, status: 'confirmed' };
+      });
+    }
+
     const later = (minutes: number) => new Date(Date.now() + minutes * 60_000);
 
     it('queda en curso, no se puede volver a cobrar y el aviso lo aplica', async () => {
@@ -261,6 +270,7 @@ describe('Cobros en curso sin resolver (e2e)', () => {
       await stale.run(later(90));
       expect((await t.payments())[0]!.status).toBe('failed');
 
+      nowCollected();
       await t.webhook(created[0]!, 'confirmed');
       expect(await t.payments()).toMatchObject([
         { status: 'succeeded', gatewayPaymentId: created[0] },
@@ -298,23 +308,34 @@ describe('Cobros en curso sin resolver (e2e)', () => {
       expect(rows.map((p) => p.status)).toEqual(['failed', 'failed']);
     });
 
-    it('si aparece después de haber vuelto a cobrar, avisa del duplicado sin sumarlo', async () => {
+    it('si aparece después de haber vuelto a cobrar, se registra y avisa de lo que sobra', async () => {
       const t = await setup('timeout-duplicated');
       const { created } = loseResponse();
       await t.charge().expect(200);
       jest.spyOn(client, 'listPayments').mockResolvedValue([]);
       await stale.run(later(90));
       await t.charge().expect(200);
+      const second = (await t.payments())[1]!.gatewayPaymentId!;
+      const notices = () =>
+        admin.notification.findMany({
+          where: { tenantId: t.owner.tenantId, type: 'payment.overpaid' },
+          orderBy: { createdAt: 'asc' },
+        });
 
+      nowCollected();
       await t.webhook(created[0]!, 'confirmed');
       await t.webhook(created[0]!, 'paid_out');
-      expect((await t.payments()).map((p) => p.status)).toEqual(['failed', 'processing']);
-      expect((await t.invoice()).amountPaid).toBe(0);
-      const notices = await admin.notification.findMany({
-        where: { tenantId: t.owner.tenantId, type: 'payment.overpaid' },
-      });
-      expect(notices).toHaveLength(1);
-      expect(notices[0]!.body).toContain(created[0]);
+      expect((await t.payments()).map((p) => p.status)).toEqual(['succeeded', 'processing']);
+      expect(await t.invoice()).toMatchObject({ status: 'paid', amountPaid: 121 });
+      expect((await notices()).map((x) => x.title)).toEqual(['Posible cobro duplicado']);
+      expect((await notices())[0]!.body).toContain(created[0]);
+
+      // El otro también se cobra: queda registrado y sobra entero.
+      await t.webhook(second, 'confirmed');
+      expect((await t.payments()).map((p) => p.status)).toEqual(['succeeded', 'succeeded']);
+      expect((await t.invoice()).amountPaid).toBe(242);
+      expect(await notices()).toHaveLength(2);
+      expect((await notices())[1]!.body).toContain('121.00 €');
     });
 
     it('un rechazo de GoCardless sí es un cobro fallido', async () => {
