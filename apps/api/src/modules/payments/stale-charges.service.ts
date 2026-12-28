@@ -1,17 +1,43 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 
+import { formatEur } from '../../common/format';
+import { claimAlert } from '../admin/alert-state';
+import { DOMAIN_EVENTS, type StaffNoticePayload } from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
+import { PrismaService } from '../database/prisma.service';
 
+import { GoCardlessChargeService } from './gocardless/gocardless-charge.service';
 import { PAYMENT_GATEWAY, PaymentGateway } from './payment-gateway.interface';
-import { PaymentsService, paymentIdsFromMetadata } from './payments.service';
+import { PaymentMethodsService } from './payment-methods.service';
+import {
+  PaymentsService,
+  bundledPaymentSiblings,
+  paymentIdsFromMetadata,
+} from './payments.service';
 
 const MINUTE_MS = 60_000;
 /** Margen antes de consultar un cobro sin respuesta (el webhook suele llegar antes). */
 export const STALE_LOOKUP_AFTER_MS = 10 * MINUTE_MS;
 /** Sin rastro en Stripe pasado este tiempo: el cargo no llegó a hacerse. */
 export const STRIPE_NOT_FOUND_AFTER_MS = 60 * MINUTE_MS;
+/** Igual en GoCardless: comprobado que no está, el cargo no llegó a hacerse. */
+export const GOCARDLESS_NOT_FOUND_AFTER_MS = 60 * MINUTE_MS;
 /** Orden de Redsys sin respuesta ni notificación pasado este tiempo: no se cobró. */
 export const REDSYS_EXPIRE_AFTER_MS = 24 * 60 * MINUTE_MS;
+
+/** Un cobro con identificador tarda días en confirmarse: se consulta a partir de aquí. */
+export const REVIEW_IN_PROGRESS_AFTER_MS = 3 * 24 * 60 * MINUTE_MS;
+/** Días hábiles en curso a partir de los cuales se avisa al equipo. */
+export const STUCK_NOTICE_BUSINESS_DAYS = 10;
+/** El aviso de un mismo cobro no se repite. */
+const STUCK_NOTICE_ONCE_MINUTES = 10 * 365 * 24 * 60;
+
+export interface ReviewInProgressResult {
+  resolved: number;
+  failed: number;
+  noticed: number;
+}
 
 export interface StaleChargesResult {
   resolved: number;
@@ -24,6 +50,8 @@ export interface StaleChargesResult {
  * - Stripe sin respuesta (corte de red, error del servidor): se busca el cobro
  *   por nuestro id de pago; si existe se aplica su estado y si no aparece en
  *   una hora se da por no hecho.
+ * - GoCardless sin respuesta: igual, buscando entre los cobros del mandato; sin
+ *   poder comprobarlo, sigue en curso.
  * - Pagos `pending` antiguos (pendientes de autenticación): se cancelan.
  * - Redsys con tarjeta guardada sin respuesta del banco: si en 24 h no llega la
  *   notificación, la orden se da por no cobrada (si la notificación llega
@@ -39,13 +67,141 @@ export class StaleChargesService {
     private readonly admin: PrismaAdminService,
     private readonly payments: PaymentsService,
     @Inject(PAYMENT_GATEWAY) private readonly gateway: PaymentGateway,
+    private readonly goCardless: GoCardlessChargeService,
+    private readonly paymentMethods: PaymentMethodsService,
+    private readonly prisma: PrismaService,
+    private readonly events: EventEmitter2,
   ) {}
 
   async run(now = new Date()): Promise<StaleChargesResult> {
     const result: StaleChargesResult = { resolved: 0, failed: 0, expiredRedsysOrders: 0 };
     await this.resolveStripe(now, result);
+    await this.resolveGoCardless(now, result);
     await this.expireRedsys(now, result);
     return result;
+  }
+
+  /**
+   * Repaso diario de los cobros que llevan días en curso (Stripe y GoCardless):
+   * si el aviso de la pasarela se perdió, se le pregunta por su estado; si sigue
+   * sin resolverse a los 10 días hábiles, se avisa al equipo. Nunca da un cobro
+   * por fallido sin que la pasarela lo diga.
+   */
+  async reviewInProgress(now = new Date()): Promise<ReviewInProgressResult> {
+    const result: ReviewInProgressResult = { resolved: 0, failed: 0, noticed: 0 };
+    const rows = await this.admin.payment.findMany({
+      where: {
+        gateway: { in: ['stripe', 'gocardless'] },
+        status: 'processing',
+        createdAt: { lt: new Date(now.getTime() - REVIEW_IN_PROGRESS_AFTER_MS) },
+      },
+      orderBy: { createdAt: 'asc' },
+      select: {
+        id: true,
+        tenantId: true,
+        invoiceId: true,
+        amount: true,
+        gateway: true,
+        gatewayPaymentId: true,
+        stripeAccountId: true,
+        createdAt: true,
+        invoice: { select: { kind: true, invoiceNumber: true, sequenceNumber: true } },
+      },
+    });
+    // Un cargo conjunto (factura y fianza) se mira una vez, por la factura.
+    rows.sort(
+      (a, b) =>
+        Number(a.invoice?.kind === 'deposit_receipt') -
+        Number(b.invoice?.kind === 'deposit_receipt'),
+    );
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const key = row.gatewayPaymentId ?? row.id;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      try {
+        if (row.gatewayPaymentId) await this.askGateway(row, row.gatewayPaymentId, result);
+      } catch (err) {
+        this.logger.warn(
+          `[stale-charges] pago ${row.id} sin consultar: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      try {
+        await this.noticeIfStuck(row, now, result);
+      } catch (err) {
+        this.logger.warn(
+          `[stale-charges] pago ${row.id} sin avisar: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+    return result;
+  }
+
+  private async askGateway(
+    row: {
+      id: string;
+      tenantId: string;
+      gateway: string;
+      stripeAccountId: string | null;
+    },
+    gatewayPaymentId: string,
+    result: ReviewInProgressResult,
+  ): Promise<void> {
+    const account = row.stripeAccountId ? { stripeAccount: row.stripeAccountId } : {};
+    const found =
+      row.gateway === 'gocardless'
+        ? await this.goCardless.findCharge({ tenantId: row.tenantId, gatewayPaymentId })
+        : await this.gateway.findCharge({ paymentId: row.id, gatewayPaymentId, ...account });
+    if (!found || found.status === 'processing') return;
+    if (found.status === 'requires_action') {
+      // Si no se puede cancelar, todavía podría completarse: se deja en curso.
+      await this.gateway.cancelCharge({ gatewayPaymentId, ...account });
+    }
+    const newStatus = found.status === 'succeeded' ? 'succeeded' : 'failed';
+    await this.payments.syncFromWebhook({
+      tenantId: row.tenantId,
+      gatewayPaymentId,
+      newStatus,
+      ...(newStatus === 'succeeded' ? { paidAt: new Date() } : {}),
+      ...(newStatus === 'failed'
+        ? { failureReason: found.failureReason ?? 'authentication_required' }
+        : {}),
+    });
+    if (newStatus === 'failed') result.failed += 1;
+    else result.resolved += 1;
+  }
+
+  private async noticeIfStuck(
+    row: {
+      id: string;
+      tenantId: string;
+      invoiceId: string | null;
+      amount: unknown;
+      gateway: string;
+      createdAt: Date;
+      invoice: { invoiceNumber: string; sequenceNumber: number } | null;
+    },
+    now: Date,
+    result: ReviewInProgressResult,
+  ): Promise<void> {
+    if (businessDaysBetween(row.createdAt, now) < STUCK_NOTICE_BUSINESS_DAYS) return;
+    const still = await this.admin.payment.count({
+      where: { id: row.id, tenantId: row.tenantId, status: 'processing' },
+    });
+    if (still === 0) return;
+    if (!(await claimAlert(this.admin, 'payment.stuck', row.id, STUCK_NOTICE_ONCE_MINUTES))) return;
+    const gateway = row.gateway === 'gocardless' ? 'GoCardless' : 'Stripe';
+    const number =
+      row.invoice && row.invoice.sequenceNumber > 0 ? ` (${row.invoice.invoiceNumber})` : '';
+    await this.events.emitAsync(DOMAIN_EVENTS.staff_notice, {
+      tenantId: row.tenantId,
+      type: 'payment.stuck',
+      title: 'Un cobro lleva demasiado tiempo sin confirmarse',
+      body: `El cobro de ${formatEur(Number(row.amount))} por ${gateway}${number} lleva más de ${STUCK_NOTICE_BUSINESS_DAYS} días hábiles en curso. Compruébalo en ${gateway} y revisa que sus avisos (webhook) estén bien configurados. Mientras siga en curso no se vuelve a cobrar ni se reclama.`,
+      link: row.invoiceId ? `/invoices/${row.invoiceId}` : '/payments',
+      invoiceId: row.invoiceId,
+    } satisfies StaffNoticePayload);
+    result.noticed += 1;
   }
 
   private async resolveStripe(now: Date, result: StaleChargesResult): Promise<void> {
@@ -79,7 +235,7 @@ export class StaleChargesService {
         });
         if (!found) {
           if (now.getTime() - row.createdAt.getTime() < STRIPE_NOT_FOUND_AFTER_MS) continue;
-          await this.markFailed(row, 'stripe_no_charge');
+          await this.markFailed(row, 'stripe', 'stripe_no_charge');
           result.failed += 1;
           continue;
         }
@@ -118,31 +274,110 @@ export class StaleChargesService {
     }
   }
 
+  /** Cobros de GoCardless de los que no se llegó a conocer el identificador. */
+  private async resolveGoCardless(now: Date, result: StaleChargesResult): Promise<void> {
+    const rows = await this.admin.payment.findMany({
+      where: {
+        gateway: 'gocardless',
+        status: 'processing',
+        gatewayPaymentId: null,
+        createdAt: { lt: new Date(now.getTime() - STALE_LOOKUP_AFTER_MS) },
+      },
+      orderBy: { createdAt: 'asc' },
+      select: {
+        id: true,
+        tenantId: true,
+        invoiceId: true,
+        paymentMethodId: true,
+        createdAt: true,
+        invoice: { select: { kind: true } },
+      },
+    });
+    // La fianza cobrada junto a su factura se resuelve con el pago de la factura.
+    rows.sort(
+      (a, b) =>
+        Number(a.invoice?.kind === 'deposit_receipt') -
+        Number(b.invoice?.kind === 'deposit_receipt'),
+    );
+    for (const row of rows) {
+      try {
+        await this.resolveOneGoCardless(row, now, result);
+      } catch (err) {
+        this.logger.warn(
+          `[stale-charges] pago ${row.id} sin resolver: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+  }
+
+  private async resolveOneGoCardless(
+    row: {
+      id: string;
+      tenantId: string;
+      invoiceId: string | null;
+      paymentMethodId: string | null;
+      createdAt: Date;
+    },
+    now: Date,
+    result: StaleChargesResult,
+  ): Promise<void> {
+    const paymentMethodId = row.paymentMethodId;
+    if (!paymentMethodId) return;
+    // Puede que ya lo haya resuelto el aviso o el pago principal de su cargo.
+    const open = await this.admin.payment.count({
+      where: { id: row.id, tenantId: row.tenantId, status: 'processing', gatewayPaymentId: null },
+    });
+    if (open === 0) return;
+    const mandateId = await this.prisma.withTenant(
+      (tx) => this.paymentMethods.decryptToken(tx, paymentMethodId),
+      row.tenantId,
+    );
+    const found = await this.goCardless.findByPaymentId({
+      tenantId: row.tenantId,
+      paymentId: row.id,
+      mandateId,
+      // Margen por si los relojes no coinciden.
+      since: new Date(row.createdAt.getTime() - STALE_LOOKUP_AFTER_MS),
+    });
+    if (!found) {
+      if (now.getTime() - row.createdAt.getTime() < GOCARDLESS_NOT_FOUND_AFTER_MS) return;
+      await this.markFailed(row, 'gocardless', 'gocardless_no_charge');
+      result.failed += 1;
+      return;
+    }
+    const adopted = await this.payments.adoptGoCardlessPayment({
+      tenantId: row.tenantId,
+      paymentId: row.id,
+      gatewayPaymentId: found.gatewayPaymentId,
+    });
+    if (adopted !== 'adopted') return;
+    if (found.status !== 'processing') {
+      await this.payments.syncFromWebhook({
+        tenantId: row.tenantId,
+        gatewayPaymentId: found.gatewayPaymentId,
+        newStatus: found.status === 'succeeded' ? 'succeeded' : 'failed',
+        ...(found.status === 'succeeded' ? { paidAt: new Date() } : {}),
+        ...(found.failureReason ? { failureReason: found.failureReason } : {}),
+      });
+    }
+    if (found.status === 'failed') result.failed += 1;
+    else result.resolved += 1;
+  }
+
   /** Da por no hecho un cargo (y los justificantes que iban en él). */
   private async markFailed(
     row: { id: string; tenantId: string; invoiceId: string | null; createdAt: Date },
+    gateway: 'stripe' | 'gocardless',
     reason: string,
   ): Promise<void> {
-    const siblings = row.invoiceId
-      ? await this.admin.payment.findMany({
-          where: {
-            tenantId: row.tenantId,
-            gateway: 'stripe',
-            status: 'processing',
-            gatewayPaymentId: null,
-            invoice: { kind: 'deposit_receipt', bundledWithInvoiceId: row.invoiceId },
-            createdAt: {
-              gte: new Date(row.createdAt.getTime() - MINUTE_MS),
-              lte: new Date(row.createdAt.getTime() + MINUTE_MS),
-            },
-          },
-          select: { id: true },
-        })
-      : [];
+    const siblings = await bundledPaymentSiblings(this.admin, row.tenantId, gateway, row);
     await this.admin.payment.updateMany({
       where: {
-        id: { in: [row.id, ...siblings.map((s) => s.id)] },
+        tenantId: row.tenantId,
+        id: { in: [row.id, ...siblings] },
         status: { in: ['processing', 'pending'] },
+        // Si entretanto ha llegado su identificador, el cargo existe.
+        ...(gateway === 'gocardless' ? { gatewayPaymentId: null } : {}),
       },
       data: { status: 'failed', failureReason: reason },
     });
@@ -176,4 +411,15 @@ export class StaleChargesService {
       result.expiredRedsysOrders += 1;
     }
   }
+}
+
+/** Días de lunes a viernes transcurridos entre dos instantes (sin festivos). */
+export function businessDaysBetween(from: Date, to: Date): number {
+  const day = 24 * 60 * MINUTE_MS;
+  let count = 0;
+  for (let t = from.getTime() + day; t <= to.getTime(); t += day) {
+    const weekday = new Date(t).getUTCDay();
+    if (weekday !== 0 && weekday !== 6) count += 1;
+  }
+  return count;
 }

@@ -15,6 +15,16 @@ export class StaleChargesCron {
 
   constructor(private readonly stale: StaleChargesService) {}
 
+  @Cron('20 7 * * *', { name: 'payments.review-in-progress', timeZone: 'Europe/Madrid' })
+  async reviewInProgress(): Promise<void> {
+    const r = await this.stale.reviewInProgress();
+    if (r.resolved || r.failed || r.noticed) {
+      this.logger.log(
+        `[stale-charges] en curso: ${r.resolved} cobrados, ${r.failed} fallidos, ${r.noticed} avisos`,
+      );
+    }
+  }
+
   @Cron('*/15 * * * *', { name: 'payments.stale-charges' })
   async run(): Promise<void> {
     const r = await this.stale.run();

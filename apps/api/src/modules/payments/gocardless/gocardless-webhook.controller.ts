@@ -13,8 +13,9 @@ import {
 
 import { Public } from '../../../common/decorators/public.decorator';
 import { ThrottleWebhook } from '../../../common/decorators/throttle-presets';
-import { PaymentsService } from '../payments.service';
+import { PaymentsService, paymentIdsFromMetadata } from '../payments.service';
 
+import { GoCardlessChargeService } from './gocardless-charge.service';
 import { verifyGoCardlessSignature } from './gocardless-client';
 import { GoCardlessEventsService } from './gocardless-events.service';
 import { GoCardlessSettingsService } from './gocardless-settings.service';
@@ -46,6 +47,7 @@ export class GoCardlessWebhookController {
     private readonly settings: GoCardlessSettingsService,
     private readonly payments: PaymentsService,
     private readonly events: GoCardlessEventsService,
+    private readonly charges: GoCardlessChargeService,
   ) {}
 
   @Public()
@@ -78,14 +80,26 @@ export class GoCardlessWebhookController {
       `Webhook GoCardless verificado (tenant ${tenantId}): ${events.length} evento(s)`,
     );
 
+    // Avisos que no se han podido atender: se responde con error al final (los
+    // demás quedan hechos) para que GoCardless los reenvíe.
+    let pending: unknown = null;
     for (const ev of events) {
       if (ev.resource_type !== 'payments') continue;
       const paymentId = ev.links?.payment;
       if (!paymentId) continue;
       // Un cobro que no es de este negocio no se procesa ni se anota.
       if (!(await this.events.ownsPayment(tenantId, paymentId))) {
-        this.logger.warn(`Cobro GoCardless desconocido ${paymentId} (tenant ${tenantId})`);
-        continue;
+        let recovered = false;
+        try {
+          recovered = await this.recover(tenantId, paymentId, ev.action);
+        } catch (err) {
+          pending = err;
+          continue;
+        }
+        if (!recovered) {
+          this.logger.warn(`Cobro GoCardless desconocido ${paymentId} (tenant ${tenantId})`);
+          continue;
+        }
       }
       // Dedup: GoCardless reentrega el lote completo y puede desordenar. Si el
       // evento ya se procesó, se descarta (evita el doble conteo de amountPaid).
@@ -146,6 +160,37 @@ export class GoCardlessWebhookController {
       }
       if (ev.id) await this.events.markCompleted(tenantId, ev.id);
     }
+    if (pending) throw pending;
     return { received: true };
+  }
+
+  /**
+   * El aviso habla de un cobro cuyo id no tenemos: si se perdió la respuesta al
+   * crearlo, los metadatos dicen qué pago nuestro es. Lanza si GoCardless no
+   * responde.
+   */
+  private async recover(
+    tenantId: string,
+    gatewayPaymentId: string,
+    action: string | undefined,
+  ): Promise<boolean> {
+    // Sin ningún pago nuestro sin identificar no hace falta preguntar.
+    if (!(await this.events.hasUnidentifiedPayment(tenantId))) return false;
+    const found = await this.charges.findCharge({ tenantId, gatewayPaymentId });
+    if (!found || found.metadata.tenantId !== tenantId) return false;
+    const [paymentId] = paymentIdsFromMetadata(found.metadata);
+    if (!paymentId) return false;
+    const adopted = await this.payments.adoptGoCardlessPayment({
+      tenantId,
+      paymentId,
+      gatewayPaymentId,
+    });
+    if (adopted === 'duplicated' && (action === 'confirmed' || action === 'paid_out')) {
+      await this.payments.noticeDuplicatedCharge(tenantId, paymentId, gatewayPaymentId);
+    }
+    if (adopted === 'adopted') {
+      this.logger.warn(`Cobro GoCardless ${gatewayPaymentId} recuperado por sus metadatos`);
+    }
+    return adopted === 'adopted';
   }
 }
