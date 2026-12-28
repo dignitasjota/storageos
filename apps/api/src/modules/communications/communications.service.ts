@@ -479,7 +479,6 @@ export class CommunicationsService {
     return count > 0;
   }
 
-  /** Llamado por el worker (BullMQ) o por retry manual. */
   /**
    * ¿Existe ya el envío con este id? Si sigue pendiente se vuelve a encolar (pudo
    * cortarse antes); `dispatch` lo reclama una sola vez aunque haya dos trabajos.
@@ -509,6 +508,7 @@ export class CommunicationsService {
     return settings?.demoTenantId === tenantId;
   }
 
+  /** Llamado por el worker (BullMQ) o por retry manual. */
   async dispatch(tenantId: string, communicationId: string): Promise<void> {
     const comm = await this.admin.communication.findFirst({
       where: { id: communicationId, tenantId },
