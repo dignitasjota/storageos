@@ -105,19 +105,64 @@ export async function frozenParties(
     : null;
   if (!row) return { issuerSnapshot };
   // Con «Facturar a otros datos», la factura queda a nombre de esos datos.
-  const c = billToParty(row);
+  return { issuerSnapshot, ...recipientColumns(billToParty(row)) };
+}
+
+/** Las columnas de la factura con los datos congelados del cliente. */
+function recipientColumns(c: InvoiceRecipientData) {
   const name =
     c.customerType === 'business'
       ? (c.companyName ?? 'Empresa')
       : [c.firstName, c.lastName].filter(Boolean).join(' ').trim() || 'Cliente';
   const address = oneLine(c.address?.trim() ?? null, c.postalCode, c.city).trim();
   return {
-    issuerSnapshot,
     recipientSnapshot: { ...c },
     customerNameSnapshot: name,
     customerTaxIdSnapshot: c.documentNumber ?? null,
     customerAddressSnapshot: address || null,
   };
+}
+
+const ANONYMIZED = '*** ANONIMIZADO ***';
+
+/**
+ * El cliente que lleva la subsanación de un registro de Veri*Factu: el de su
+ * ficha, ya corregida. La factura guarda esos mismos datos, para que el PDF y
+ * los libros digan lo mismo que el registro. Si al cliente se le anonimizó, su
+ * ficha ya no sirve: valen los congelados, que no se tocan.
+ */
+export async function refreezeRecipient(
+  tx: Prisma.TransactionClient,
+  invoiceId: string,
+): Promise<{ recipient: InvoiceRecipientData | null; changed: boolean }> {
+  const invoice = await tx.invoice.findUniqueOrThrow({
+    where: { id: invoiceId },
+    select: {
+      customer: { select: BILL_TO_SELECT },
+      recipientSnapshot: true,
+      customerNameSnapshot: true,
+      customerTaxIdSnapshot: true,
+      customerAddressSnapshot: true,
+    },
+  });
+  const row = invoice.customer;
+  if (!row) return { recipient: null, changed: false };
+  const current = billToParty(row);
+  const frozen = frozenRecipient(invoice, current);
+  if (row.firstName === ANONYMIZED || row.companyName === ANONYMIZED) {
+    return { recipient: frozen ?? current, changed: false };
+  }
+  const next = recipientColumns(current);
+  const keys = Object.keys(current) as (keyof InvoiceRecipientData)[];
+  const changed =
+    !frozen ||
+    next.customerNameSnapshot !== invoice.customerNameSnapshot ||
+    next.customerTaxIdSnapshot !== invoice.customerTaxIdSnapshot ||
+    next.customerAddressSnapshot !== invoice.customerAddressSnapshot ||
+    (invoice.recipientSnapshot !== null &&
+      keys.some((k) => (frozen[k] ?? null) !== (current[k] ?? null)));
+  if (changed) await tx.invoice.update({ where: { id: invoiceId }, data: next });
+  return { recipient: current, changed };
 }
 
 /** El emisor congelado, o null si la factura no lo tiene (borradores). */
