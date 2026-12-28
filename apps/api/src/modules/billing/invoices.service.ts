@@ -58,7 +58,9 @@ import { tenantPortalLoginUrl } from '../../common/portal-url';
 import { isUniqueViolation } from '../../common/prisma-errors';
 import {
   assertNotInSepaRemittance,
+  assertNoUnappliedDebit,
   CHARGEABLE_MANDATE_WHERE,
+  hasIncomingPayment,
   hasPaymentInFlight,
   PAYABLE_INVOICE_WHERE,
 } from '../../common/sepa-remittance-guard';
@@ -1801,6 +1803,9 @@ export class InvoicesService {
         },
       });
       if (!invoice) return null;
+      if (invoice.status === 'issued' || invoice.status === 'overdue') {
+        await assertNoUnappliedDebit(tx, invoiceId);
+      }
       const [inFlight, plan, recent] = await Promise.all([
         hasPaymentInFlight(tx, invoiceId),
         tx.paymentPlan.findFirst({
@@ -1899,6 +1904,9 @@ export class InvoicesService {
         },
       });
       if (!invoice) return null;
+      if (invoice.status === 'issued' || invoice.status === 'overdue') {
+        await assertNoUnappliedDebit(tx, invoiceId);
+      }
       const tenant = await tx.tenant.findUniqueOrThrow({
         where: { id: tenantId },
         select: { name: true, slug: true, customDomain: true, customDomainVerifiedAt: true },
@@ -2136,6 +2144,7 @@ export class InvoicesService {
         message: 'Solo se aplica recargo a una factura ya vencida',
       });
     }
+    await assertNoUnappliedDebit(tx, invoiceId);
     if (!tenant.lateFeeEnabled) {
       throw new BadRequestException({
         code: 'late_fee_disabled',
@@ -2527,7 +2536,7 @@ export class InvoicesService {
       // SEPA, tarjeta sin respuesta): anularlo dejaría ese cobro sin factura.
       if (existing.issueOnPayment) {
         await lockInvoiceRow(tx, args.invoiceId);
-        if (await hasPaymentInFlight(tx, args.invoiceId)) {
+        if (await hasIncomingPayment(tx, args.invoiceId)) {
           throw new ConflictException({
             code: 'payment_in_progress',
             message: 'Hay un cobro en curso para esta factura: espera a que se resuelva',
@@ -2968,7 +2977,7 @@ export class InvoicesService {
           message: 'El saldo ya está cobrado o anulado',
         });
       }
-      if (await hasPaymentInFlight(tx, args.invoiceId)) {
+      if (await hasIncomingPayment(tx, args.invoiceId)) {
         throw new ConflictException({
           code: 'payment_in_progress',
           message: 'Hay un cobro en curso para este saldo: espera a que se resuelva',

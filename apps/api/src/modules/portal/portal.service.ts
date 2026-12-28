@@ -41,6 +41,7 @@ import { applyMarketingOptOutByEmail } from '../../common/marketing/opt-out';
 import { planInstallmentDue, type PlanInstallmentDue } from '../../common/payment-plan-guard';
 import { withWildcardSubdomains } from '../../common/platform-subdomains';
 import { respondThenRun } from '../../common/security/respond-then-run';
+import { UNAPPLIED_DEBIT_ITEM } from '../../common/sepa-remittance-guard';
 import { escapeHtml, tenantEmailShell } from '../../common/tenant-email-layout';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { tenantPublicUrl } from '../../common/tenant-web-origin';
@@ -1703,9 +1704,14 @@ export class PortalService {
         invoiceId: { in: rows.map((r) => r.id) },
       },
     });
-    // Un adeudo en una remesa SEPA sin confirmar también se está cobrando.
+    // Un adeudo en una remesa SEPA sin confirmar también se está cobrando, y uno
+    // que el banco ya cobró y falta aplicar no se le vuelve a pedir.
     const inRemittance = await this.admin.sepaRemittanceItem.findMany({
-      where: { tenantId, status: 'pending', invoiceId: { in: rows.map((r) => r.id) } },
+      where: {
+        tenantId,
+        invoiceId: { in: rows.map((r) => r.id) },
+        OR: [{ status: 'pending' }, UNAPPLIED_DEBIT_ITEM],
+      },
       select: { invoiceId: true },
     });
     const inFlightIds = new Set([

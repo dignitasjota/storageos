@@ -8,6 +8,7 @@ import { Queue } from 'bullmq';
 import { type EmailLocale, emailLocale, formatDateLong, formatEur } from '../../common/format';
 import { isPendingOnlineBookingInvoice } from '../../common/online-booking';
 import { tenantPortalLoginUrl } from '../../common/portal-url';
+import { hasPaymentInFlight } from '../../common/sepa-remittance-guard';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { AuditService } from '../auth/audit.service';
 import { CommunicationsService } from '../communications/communications.service';
@@ -259,6 +260,16 @@ export class AutomationsService {
     });
     if (!rule) {
       this.logger.warn(`Regla ${job.ruleId} inactiva/borrada, skip`);
+      return;
+    }
+    // Un aviso de impago con un cobro en marcha (o ya cobrado por el banco y sin
+    // aplicar) espera, como el escalado: se vuelve a mirar al día siguiente.
+    if (
+      job.trigger === 'invoice_overdue' &&
+      job.entityType === 'invoice' &&
+      (await hasPaymentInFlight(this.admin.forTenant(job.tenantId), job.entityId))
+    ) {
+      await this.queue.add(JOB_AUTOMATIONS_RUN, job, { delay: 86_400_000 });
       return;
     }
     const run = await this.admin.automationRun.create({

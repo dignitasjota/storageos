@@ -21,6 +21,7 @@ import { pageArgs, type PageRequest } from '../../common/pagination';
 import {
   PAYABLE_INVOICE_WHERE,
   assertNotInSepaRemittance,
+  assertNoUnappliedDebit,
 } from '../../common/sepa-remittance-guard';
 import { AuditService } from '../auth/audit.service';
 import {
@@ -909,6 +910,8 @@ export class PaymentsService {
     const inFlight = await this.prisma.withTenant(async (tx) => {
       // En una remesa SEPA sin confirmar: el banco la cobrará (409 propio).
       await assertNotInSepaRemittance(tx, invoiceId);
+      // Ni si el banco ya la cobró y falta aplicarlo: sería cobrarla dos veces.
+      await assertNoUnappliedDebit(tx, invoiceId);
       return tx.payment.count({
         where: { invoiceId, status: { in: ['processing', 'pending'] } },
       });

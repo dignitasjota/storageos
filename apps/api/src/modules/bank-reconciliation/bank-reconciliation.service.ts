@@ -1918,7 +1918,9 @@ export class BankReconciliationService {
             status: true,
             collectionDate: true,
             items: {
-              where: { status: { in: ['pending', 'collected'] } },
+              // También lo cobrado sin aplicar (resuelto o no): el banco lo
+              // ingresó con los demás.
+              where: { status: { in: ['pending', 'collected', 'unapplied'] } },
               select: { amount: true },
             },
             _count: { select: { bankTransactions: { where: { status: 'matched' } } } },

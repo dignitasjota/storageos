@@ -13,7 +13,11 @@ import { leadScopeWhere } from '../../common/lead-scope';
 import { MARKETING_RENEWAL_SOON_DAYS } from '../../common/marketing/renewal-soon';
 import { CONFIRMED_START_WHERE } from '../../common/pre-opening';
 import { nextPriceChange, pendingPriceChanges } from '../../common/price-changes';
-import { NO_PAYMENT_IN_FLIGHT, PAYABLE_INVOICE_WHERE } from '../../common/sepa-remittance-guard';
+import {
+  NO_PAYMENT_IN_FLIGHT,
+  PAYABLE_INVOICE_WHERE,
+  UNAPPLIED_DEBIT_ITEM,
+} from '../../common/sepa-remittance-guard';
 import { tenantFeatures } from '../../common/tenant-features';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
@@ -266,7 +270,10 @@ export class TodayService {
         select: { id: true },
         take: 1,
       },
-      sepaRemittanceItems: { where: { status: 'pending' }, select: { id: true }, take: 1 },
+      sepaRemittanceItems: {
+        where: { OR: [{ status: 'pending' }, UNAPPLIED_DEBIT_ITEM] },
+        select: { status: true },
+      },
       customer: {
         select: {
           customerType: true,
@@ -714,11 +721,13 @@ export class TodayService {
         );
         const invoiceItem = (i: (typeof overdueRows)[number], overdue: boolean): TodayItemDto => {
           const note =
-            i.payments.length > 0 || i.sepaRemittanceItems.length > 0
+            i.payments.length > 0 || i.sepaRemittanceItems.some((x) => x.status === 'pending')
               ? 'Cobro en curso'
-              : planInvoiceIds.has(i.id)
-                ? 'En plan de pagos'
-                : null;
+              : i.sepaRemittanceItems.length > 0
+                ? 'Adeudo cobrado sin aplicar'
+                : planInvoiceIds.has(i.id)
+                  ? 'En plan de pagos'
+                  : null;
           return {
             id: i.id,
             label: i.customer ? customerName(i.customer) : 'Sin cliente',

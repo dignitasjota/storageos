@@ -73,6 +73,7 @@ function isActionable(r: ArrearsRowDto): boolean {
 function collectionState(r: ArrearsRowDto): string {
   if (r.paymentInFlight === 'remittance') return 'Va en una remesa SEPA';
   if (r.paymentInFlight === 'charge') return 'Cobro en curso';
+  if (r.paymentInFlight === 'unapplied') return 'Adeudo cobrado sin aplicar';
   if (r.plan?.status === 'active') return 'Plan de pago al día';
   if (r.plan?.status === 'broken') return 'Plan de pago incumplido';
   if (r.snoozed) return `Apartado hasta el ${day(r.snoozed.until)}`;
@@ -81,6 +82,7 @@ function collectionState(r: ArrearsRowDto): string {
 
 function nextStepText(r: ArrearsRowDto): string {
   if (r.plan?.status === 'active') return 'en pausa por el plan';
+  if (r.paymentInFlight === 'unapplied') return 'en pausa hasta aplicar el adeudo';
   if (r.paymentInFlight) return 'en pausa mientras se cobra';
   if (!r.nextStep) return '—';
   return r.nextStep.postponed
@@ -91,10 +93,14 @@ function nextStepText(r: ArrearsRowDto): string {
 /** El mensaje de WhatsApp para reclamar: importe y dónde pagarlo. */
 function whatsappMessage(r: ArrearsRowDto, portalUrl: string): string {
   const first = r.customerName.split(' ')[0] ?? '';
+  // Lo que el banco ya cobró y falta aplicar no se le pide.
+  const claimed = r.invoices.filter((i) => !i.unappliedDebit);
+  if (claimed.length === 0) return `Hola${first ? ` ${first}` : ''}`;
+  const amount = claimed.reduce((sum, i) => sum + Math.round(i.pending * 100), 0) / 100;
   const facturas =
-    r.invoiceCount === 1 ? '1 factura vencida' : `${r.invoiceCount} facturas vencidas`;
+    claimed.length === 1 ? '1 factura vencida' : `${claimed.length} facturas vencidas`;
   return [
-    `Hola${first ? ` ${first}` : ''}, tienes pendiente de pago ${eur(r.amount)} (${facturas}).`,
+    `Hola${first ? ` ${first}` : ''}, tienes pendiente de pago ${eur(amount)} (${facturas}).`,
     portalUrl ? `Puedes pagarlo desde tu área de clientes: ${portalUrl}` : '',
     'Si ya lo has pagado, dínoslo y lo revisamos. Gracias.',
   ]
@@ -362,9 +368,7 @@ export default function ArrearsPage() {
                             <div className="mt-1 flex flex-wrap gap-1">
                               {r.paymentInFlight && (
                                 <Badge className="bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300">
-                                  {r.paymentInFlight === 'remittance'
-                                    ? 'Va en una remesa SEPA'
-                                    : 'Cobro en curso'}
+                                  {collectionState(r)}
                                 </Badge>
                               )}
                               {r.snoozed && (
@@ -505,6 +509,11 @@ export default function ArrearsPage() {
                                 <Link href={`/invoices/${i.id}`} className="hover:underline">
                                   {i.invoiceNumber}
                                 </Link>
+                                {i.unappliedDebit && (
+                                  <span className="text-xs text-muted-foreground">
+                                    El banco ya cobró su adeudo: aplícalo en la remesa
+                                  </span>
+                                )}
                                 <span className="text-muted-foreground">
                                   {i.dueDate ? `venció el ${day(i.dueDate)}` : 'sin vencimiento'}
                                 </span>

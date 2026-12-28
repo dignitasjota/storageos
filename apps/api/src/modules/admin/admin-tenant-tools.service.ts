@@ -18,10 +18,12 @@ import {
   PLATFORM_TENANT_REGISTERED,
   type PlatformTenantRegisteredEvent,
 } from '../../common/platform-lead-events';
+import { UNAPPLIED_DEBIT_ITEM } from '../../common/sepa-remittance-guard';
 import { AuthService } from '../auth/auth.service';
 import { SessionsService } from '../auth/sessions.service';
 import { InvoicesService } from '../billing/invoices.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
+import { tenantUpcomingDebits, tenantUpcomingDebitsText } from '../sepa/live-debits';
 import { CustomDomainCheckService } from '../users/custom-domain-check.service';
 
 import { AdminTenantInteractionsService } from './admin-tenant-interactions.service';
@@ -242,6 +244,22 @@ export class AdminTenantToolsService {
       warnings.push({
         code: 'sepa_evidence_retained',
         message: `Le domiciliamos la cuota hasta el ${formatDateLong(lastDebit.lastCollectedAt)}: la prueba de su mandato (texto firmado, firma y cuenta) se conserva sin mostrarse hasta el ${formatDateLong(since)} por si reclama un adeudo, y después se borra sola.`,
+      });
+    }
+    const unapplied = await this.admin.sepaRemittanceItem.count({
+      where: { tenantId, ...UNAPPLIED_DEBIT_ITEM },
+    });
+    if (unapplied > 0) {
+      warnings.push({
+        code: 'customer_debits_unapplied',
+        message: `El banco cobró a sus inquilinos ${unapplied === 1 ? 'un adeudo que sigue' : `${unapplied} adeudos que siguen`} sin aplicar ni resolver: puede que tenga que devolver ese dinero, y después ya no sabrá a quién.`,
+      });
+    }
+    const customerDebits = await tenantUpcomingDebits(this.admin, tenantId);
+    if (customerDebits) {
+      warnings.push({
+        code: 'customer_debits_pending',
+        message: tenantUpcomingDebitsText(customerDebits),
       });
     }
     if (activeContracts > 0) {
