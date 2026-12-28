@@ -62,6 +62,13 @@ export interface GoCardlessPayment {
   metadata: Record<string, string>;
 }
 
+/** Devolución leída en GoCardless. */
+export interface GoCardlessRefund {
+  id: string;
+  status: string;
+  metadata: Record<string, string>;
+}
+
 /** Cuenta bancaria del cliente (para mostrar los últimos 4 del IBAN). */
 export interface GoCardlessBankAccount {
   id: string;
@@ -352,10 +359,7 @@ export class GoCardlessClient {
     }
     const { status, data } = await this.request<{
       payments?: { id: string; status: string };
-      error?: {
-        message?: string;
-        errors?: { reason?: string; links?: { conflicting_resource_id?: string } }[];
-      };
+      error?: GoCardlessApiError;
     }>({
       accessToken,
       environment,
@@ -373,22 +377,18 @@ export class GoCardlessClient {
       idempotencyKey: args.idempotencyKey,
     });
     // La clave ya se usó: GoCardless dice cuál es el cobro que creó con ella.
-    const conflict = data.error?.errors?.find((e) => e.reason === 'idempotent_creation_conflict');
+    const conflict = idempotencyConflict(data?.error);
     if (conflict) {
-      const existingId = conflict.links?.conflicting_resource_id;
-      const existing = existingId
-        ? await this.getPayment(accessToken, environment, existingId)
+      const existing = conflict.id
+        ? await this.getPayment(accessToken, environment, conflict.id)
         : null;
       if (!existing) throw new Error('createPayment: cobro ya creado y sin poder leerlo');
       return { id: existing.id, status: existing.status };
     }
-    const p = data.payments;
-    if (status >= 300 || !p) {
-      const message = `createPayment: ${data.error?.message ?? `HTTP ${status}`}`;
-      // Solo es un «no» si GoCardless lo dice: un 4xx con su error.
-      if (status >= 400 && status < 500 && status !== 408 && data.error) {
-        throw new GoCardlessRejectedError(message);
-      }
+    const p = data?.payments;
+    if (status >= 300 || !p?.id) {
+      const message = `createPayment: ${data?.error?.message ?? `HTTP ${status}`}`;
+      if (isRejection(status, data?.error)) throw new GoCardlessRejectedError(message);
       throw new Error(message);
     }
     return { id: p.id, status: p.status };
@@ -466,6 +466,9 @@ export class GoCardlessClient {
    * este reembolso, en céntimos) como salvaguarda contra dobles reembolsos: si
    * no cuadra con sus registros, la API responde 422 y no devuelve el dinero.
    * El reembolso es asíncrono (SEPA): arranca en `submitted` y liquida en días.
+   * Si la clave ya se usó, devuelve el reembolso que se creó con ella. Lanza
+   * `GoCardlessRejectedError` solo si GoCardless lo niega; cualquier otro error
+   * deja sin saber si se creó.
    */
   async createRefund(
     accessToken: string,
@@ -475,7 +478,8 @@ export class GoCardlessClient {
       amountCents: number;
       totalAmountConfirmationCents: number;
       metadata?: Record<string, string>;
-      idempotencyKey?: string;
+      /** Ligada a esta devolución: repetir la petición no crea otra. */
+      idempotencyKey: string;
     },
   ): Promise<{ id: string; status: string }> {
     if (this.stub) {
@@ -483,7 +487,7 @@ export class GoCardlessClient {
     }
     const { status, data } = await this.request<{
       refunds?: { id: string; status: string };
-      error?: { message?: string };
+      error?: GoCardlessApiError;
     }>({
       accessToken,
       environment,
@@ -497,13 +501,65 @@ export class GoCardlessClient {
           ...(args.metadata ? { metadata: args.metadata } : {}),
         },
       },
-      idempotencyKey: args.idempotencyKey ?? `refund-${stubSuffix()}`,
+      idempotencyKey: args.idempotencyKey,
     });
-    const r = data.refunds;
-    if (status >= 300 || !r) {
-      throw new Error(`createRefund: ${data.error?.message ?? `HTTP ${status}`}`);
+    const conflict = idempotencyConflict(data?.error);
+    if (conflict) {
+      if (!conflict.id) throw new Error('createRefund: ya creado y sin identificar');
+      // Ya existe: si ahora no se puede leer, está creada igualmente.
+      const existing = await this.getRefund(accessToken, environment, conflict.id).catch(
+        () => null,
+      );
+      return { id: conflict.id, status: existing?.status ?? 'submitted' };
+    }
+    const r = data?.refunds;
+    if (status >= 300 || !r?.id) {
+      const message = `createRefund: ${data?.error?.message ?? `HTTP ${status}`}`;
+      if (isRejection(status, data?.error)) throw new GoCardlessRejectedError(message);
+      throw new Error(message);
     }
     return { id: r.id, status: r.status };
+  }
+
+  /** Lee una devolución; lanza si no se pudo. */
+  private async getRefund(
+    accessToken: string,
+    environment: GoCardlessEnvironment,
+    refundId: string,
+  ): Promise<GoCardlessRefund> {
+    const { status, data } = await this.request<{
+      refunds?: { id: string; status: string; metadata?: Record<string, string> };
+    }>({
+      accessToken,
+      environment,
+      method: 'GET',
+      path: `/refunds/${encodeURIComponent(refundId)}`,
+    });
+    const r = data?.refunds;
+    if (status >= 300 || !r?.id) throw new Error(`getRefund: HTTP ${status}`);
+    return { ...r, metadata: r.metadata ?? {} };
+  }
+
+  /** Las devoluciones de un cobro; lanza si no se pueden leer. */
+  async listRefunds(
+    accessToken: string,
+    environment: GoCardlessEnvironment,
+    paymentId: string,
+  ): Promise<GoCardlessRefund[]> {
+    if (this.stub) return [];
+    const { status, data } = await this.request<{
+      refunds?: { id: string; status: string; metadata?: Record<string, string> }[];
+    }>({
+      accessToken,
+      environment,
+      method: 'GET',
+      // GoCardless admite muy pocas devoluciones por cobro: caben en una página.
+      path: `/refunds?${new URLSearchParams({ payment: paymentId, limit: '500' }).toString()}`,
+    });
+    if (status >= 300 || !Array.isArray(data?.refunds)) {
+      throw new Error(`listRefunds: HTTP ${status}`);
+    }
+    return data.refunds.map((r) => ({ ...r, metadata: r.metadata ?? {} }));
   }
 
   /** Lee la cuenta bancaria del cliente (para los últimos 4 del IBAN). */
@@ -534,6 +590,22 @@ export class GoCardlessClient {
       bankName: ba.bank_name ?? null,
     };
   }
+}
+
+interface GoCardlessApiError {
+  message?: string;
+  errors?: { reason?: string; links?: { conflicting_resource_id?: string } }[];
+}
+
+/** Solo es un «no» si GoCardless lo dice: un 4xx con su error. */
+function isRejection(status: number, error: GoCardlessApiError | undefined): boolean {
+  return status >= 400 && status < 500 && status !== 408 && !!error;
+}
+
+/** La clave ya se usó: GoCardless dice qué se creó con ella (null = no la había usado). */
+function idempotencyConflict(error: GoCardlessApiError | undefined): { id: string | null } | null {
+  const conflict = error?.errors?.find((e) => e.reason === 'idempotent_creation_conflict');
+  return conflict ? { id: conflict.links?.conflicting_resource_id ?? null } : null;
 }
 
 /** Sufijo pseudoaleatorio para ids/idempotency keys (no usado en prod-crypto). */

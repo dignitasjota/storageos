@@ -21,7 +21,7 @@ import {
   type FirstPaymentDue,
 } from '../../common/first-payment';
 import { invoiceDownloadKey, invoiceDownloadUrl } from '../../common/invoice-download-token';
-import { loadInvoicePaymentHint } from '../../common/invoice-payment-hint';
+import { loadInvoicePaymentHint, manualPaymentHint } from '../../common/invoice-payment-hint';
 import { isPendingOnlineBookingInvoice } from '../../common/online-booking';
 import { withWildcardSubdomains } from '../../common/platform-subdomains';
 import { tenantBookingUrl, tenantPortalLoginUrl } from '../../common/portal-url';
@@ -1062,6 +1062,7 @@ export class CustomerEmailsService {
         contractId: true,
         kind: true,
         amountPaid: true,
+        dunningPaused: true,
         legacyNumber: true,
         legacyIssueDate: true,
         legacySource: true,
@@ -1129,7 +1130,9 @@ export class CustomerEmailsService {
             pending: pending ? Math.max(0, Number(inv.total) - Number(inv.amountPaid)) : 0,
             dueDate: pending ? inv.dueDate : null,
             paidAt: paid ? (inv.paidAt ?? null) : null,
-            payment: pending ? await this.legacyPaymentHint(args.tenantId, inv.customerId) : null,
+            payment: pending
+              ? await this.legacyPaymentHint(args.tenantId, inv.customerId, inv.dunningPaused)
+              : null,
             pdfUrl: this.pdfUrl(args.tenantId, invoiceId),
           }
         : {
@@ -1199,19 +1202,19 @@ export class CustomerEmailsService {
   /**
    * Forma de pago de un saldo anterior: nace sin cobros automáticos, así que no
    * se promete un cargo en la tarjeta; sí la remesa SEPA (los saldos se
-   * domicilian) o pagar desde el área de clientes / por transferencia.
+   * domicilian, salvo con la reclamación pausada) o pagar desde el área de
+   * clientes / por transferencia.
    */
   private async legacyPaymentHint(
     tenantId: string,
     customerId: string,
+    paused: boolean,
   ): Promise<InvoicePaymentHint> {
-    const hint = await this.paymentHint(tenantId, customerId);
-    if (hint.via !== 'auto_card' && hint.via !== 'auto_debit') return hint;
-    const tenant = await this.admin.tenant.findUnique({
-      where: { id: tenantId },
-      select: { transferIban: true },
-    });
-    return { via: 'manual', transferIban: tenant?.transferIban ?? null };
+    if (!paused) {
+      const hint = await this.paymentHint(tenantId, customerId);
+      if (hint.via !== 'auto_card' && hint.via !== 'auto_debit') return hint;
+    }
+    return manualPaymentHint(this.admin, tenantId);
   }
 
   /** Descarga de la factura sin iniciar sesión (enlace firmado). */

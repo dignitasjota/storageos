@@ -502,14 +502,18 @@ export default function InvoiceDetailPage() {
     try {
       const options = await fetchRefundOptions(i.id);
       setRefundOptions(options);
-      setRefundAmount(options.refundable);
+      // Con una devolución sin confirmar solo se puede repetir por ese importe.
+      setRefundAmount(options.unconfirmed?.amount ?? options.refundable);
       setRefundMethod(defaultRefundMethod(options));
     } catch {
       // Sin las opciones se puede devolver igual: el API elige la vía.
     }
   }
 
-  async function submitRefund(registeredExternally = false): Promise<void> {
+  async function submitRefund(
+    registeredExternally = false,
+    ignoreUnconfirmed = false,
+  ): Promise<void> {
     try {
       await refund.mutateAsync({
         id: i.id,
@@ -517,6 +521,7 @@ export default function InvoiceDetailPage() {
           amount: refundAmount,
           reason: refundReason,
           ...(refundAsCredit ? { method: 'credit' as const } : {}),
+          ...(ignoreUnconfirmed ? { ignoreUnconfirmed: true } : {}),
           ...(!refundAsCredit && registeredExternally ? { registeredExternally: true } : {}),
           ...(!refundAsCredit && refundOptions?.how === 'manual' ? { refundMethod } : {}),
         },
@@ -544,6 +549,29 @@ export default function InvoiceDetailPage() {
           await submitRefund(true);
         }
         return;
+      }
+      // Hay otra devolución que puede haberse hecho ya: dejarlo como saldo sería
+      // dárselo dos veces.
+      if (
+        refundAsCredit &&
+        err instanceof ApiError &&
+        err.body.code === 'refund_unconfirmed_pending'
+      ) {
+        if (
+          await ask({
+            title: 'Puede que ya se le haya devuelto',
+            description: `${err.body.message} Si lo dejas como saldo a favor y aquella se hizo, lo recibirá dos veces.`,
+            confirmLabel: 'Dejarlo como saldo igualmente',
+            destructive: true,
+          })
+        ) {
+          await submitRefund(false, true);
+        }
+        return;
+      }
+      // No se sabe si se hizo: se vuelve a leer para enseñar el aviso.
+      if (err instanceof ApiError && err.body.code === 'refund_unconfirmed') {
+        await openRefund();
       }
       toast.error(err instanceof ApiError ? err.body.message : 'No se ha podido devolver.');
     }
@@ -1772,6 +1800,17 @@ export default function InvoiceDetailPage() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
+            {refundOptions?.unconfirmed && (
+              <p
+                role="alert"
+                className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200"
+              >
+                El {formatDateTime(refundOptions.unconfirmed.since)} se pidió devolver{' '}
+                {formatEur(refundOptions.unconfirmed.amount)} y la pasarela no contestó: no sabemos
+                si se hizo. No lo devuelvas por otra vía. Repítelo por ese importe y lo
+                comprobaremos: si ya estaba hecho, no se devolverá dos veces.
+              </p>
+            )}
             {!refundOptions ? (
               <p className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="size-4 animate-spin" /> Comprobando cómo se cobró…

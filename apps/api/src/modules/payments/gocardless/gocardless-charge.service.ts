@@ -115,11 +115,10 @@ export class GoCardlessChargeService {
   }
 
   /**
-   * Reembolsa (total o parcial) un cobro de GoCardless ya confirmado. Devuelve
-   * `failed` si GoCardless no está activo o la API rechaza el reembolso (p. ej.
-   * la cuenta no tiene reembolsos habilitados o el confirmation no cuadra) → el
-   * llamador (InvoicesService) no toca la BD y avisa. `processing` = enviado
-   * (liquidación SEPA en días); `succeeded` = ya devuelto.
+   * Reembolsa (total o parcial) un cobro de GoCardless ya confirmado. `failed`
+   * solo si GoCardless lo niega (o no está activo): no se ha devuelto nada. Sin
+   * una respuesta clara es `unknown`: puede haberse creado. `processing` =
+   * enviado (liquidación SEPA en días); `succeeded` = ya devuelto.
    */
   async refund(args: {
     tenantId: string;
@@ -129,34 +128,59 @@ export class GoCardlessChargeService {
     /** Suma total reembolsada del payment (incluido este reembolso), en céntimos. */
     totalAmountConfirmationCents: number;
     reason?: string;
-    idempotencyKey?: string;
+    idempotencyKey: string;
+    /** Ya se pidió y no se supo si se hizo: se busca antes de pedirla otra vez. */
+    checkExisting?: boolean;
   }): Promise<RefundResult> {
     const resolved = await this.settings.getResolved(args.tenantId);
     if (!resolved?.enabled) {
-      return { gatewayRefundId: `gc_refund_failed_${args.paymentId}`, status: 'failed' };
+      // Sin poder preguntar, una devolución sin confirmar sigue sin confirmar.
+      return {
+        gatewayRefundId: `gc_refund_failed_${args.paymentId}`,
+        status: args.checkExisting ? 'unknown' : 'failed',
+      };
     }
     try {
-      const res = await this.client.createRefund(resolved.accessToken, resolved.environment, {
-        paymentId: args.paymentId,
-        amountCents: args.amountCents,
-        totalAmountConfirmationCents: args.totalAmountConfirmationCents,
-        ...(args.reason ? { metadata: { reason: args.reason.slice(0, 200) } } : {}),
-        ...(args.idempotencyKey ? { idempotencyKey: args.idempotencyKey } : {}),
-      });
-      const status: RefundResult['status'] =
-        res.status === 'paid' || res.status === 'funds_returned'
-          ? 'succeeded'
-          : res.status === 'failed' || res.status === 'bounced'
-            ? 'failed'
-            : 'processing';
-      return { gatewayRefundId: res.id, status };
+      const existing = args.checkExisting
+        ? (
+            await this.client.listRefunds(
+              resolved.accessToken,
+              resolved.environment,
+              args.paymentId,
+            )
+          ).find((r) => r.metadata.refundKey === args.idempotencyKey)
+        : undefined;
+      const res =
+        existing ??
+        (await this.client.createRefund(resolved.accessToken, resolved.environment, {
+          paymentId: args.paymentId,
+          amountCents: args.amountCents,
+          totalAmountConfirmationCents: args.totalAmountConfirmationCents,
+          metadata: {
+            refundKey: args.idempotencyKey,
+            ...(args.reason ? { reason: args.reason.slice(0, 200) } : {}),
+          },
+          idempotencyKey: args.idempotencyKey,
+        }));
+      return { gatewayRefundId: res.id, status: refundStatus(res.status) };
     } catch (err) {
       this.logger.warn(
         `Reembolso GoCardless falló (tenant ${args.tenantId}): ${(err as Error).message}`,
       );
-      return { gatewayRefundId: `gc_refund_failed_${args.paymentId}`, status: 'failed' };
+      return {
+        gatewayRefundId: `gc_refund_failed_${args.paymentId}`,
+        status: err instanceof GoCardlessRejectedError ? 'failed' : 'unknown',
+      };
     }
   }
+}
+
+/** Solo los estados finales sin dinero devuelto dan la devolución por no hecha. */
+function refundStatus(status: string): RefundResult['status'] {
+  if (status === 'paid') return 'succeeded';
+  return ['failed', 'bounced', 'cancelled', 'funds_returned'].includes(status)
+    ? 'failed'
+    : 'processing';
 }
 
 /**

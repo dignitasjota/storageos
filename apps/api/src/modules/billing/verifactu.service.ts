@@ -48,8 +48,8 @@ export interface SendPendingResult {
 interface PendingBatch {
   ids: string[];
   incident: boolean;
-  /** Va solo a propósito: se busca el registro que tumba el lote. */
-  alone?: boolean;
+  /** Es parte de la búsqueda del registro que tumba el lote. */
+  searching?: boolean;
 }
 
 /** Lo que cambia un envío en la búsqueda del registro que tumba el lote. */
@@ -58,11 +58,11 @@ interface IsolationStep {
   emitter: Prisma.VerifactuEmitterUpdateInput;
   /** Se ha apartado el registro: el emisor sigue con normalidad. */
   setAside?: boolean;
-  /** Espera hasta el siguiente envío suelto (es otro registro, no una repetición). */
+  /** Espera hasta el siguiente envío (son otros registros, no una repetición). */
   retryInMs?: number;
 }
 
-const BATCH_MODE = { isolatingSince: null, isolationOkAt: null };
+const BATCH_MODE = { isolatingSince: null, isolationOkAt: null, isolationSpan: null };
 
 function toAeatStatus(status: SendInvoiceResult['status'] | GetStatusResult['status']): AeatStatus {
   return status === 'accepted'
@@ -87,7 +87,7 @@ function toAeatStatus(status: SendInvoiceResult['status'] | GetStatusResult['sta
  *   espera creciente, como mucho cada hora, y sale marcado como incidencia
  *   (art. 16.4); si un envío anterior sí llegó, la AEAT contesta «duplicado»
  *   con lo que tiene y se toma eso. Si la AEAT devuelve un lote entero por su
- *   contenido (SoapFault), los registros salen de uno en uno hasta apartar el
+ *   contenido (SoapFault), se parte por la mitad hasta encontrar y apartar el
  *   que lo provoca (`isolationStep`). Con la baja programada, cada envío lleva
  *   la renuncia (`FechaFinVeriFactu`, art. 17.3).
  */
@@ -237,41 +237,88 @@ export class VerifactuService {
       take: MAX_RECORDS_PER_SUBMISSION,
       select: { id: true, incident: true },
     });
-    const incident = rows[0]?.incident ?? false;
-    const ids: string[] = [];
-    for (const r of rows) {
-      if (r.incident !== incident) break;
-      ids.push(r.id);
-    }
-    return { ids, incident };
+    return this.sameIncident(rows);
   }
 
-  /** El siguiente envío: un lote o, mientras se busca el que lo tumba, un solo registro. */
+  /** Los primeros registros con la misma marca de incidencia. */
+  private sameIncident(rows: readonly { id: string; incident: boolean }[]): PendingBatch {
+    const incident = rows[0]?.incident ?? false;
+    const end = rows.findIndex((r) => r.incident !== incident);
+    return { ids: rows.slice(0, end < 0 ? rows.length : end).map((r) => r.id), incident };
+  }
+
+  /** El siguiente envío: un lote o, mientras se busca el que lo tumba, una parte. */
   private async nextBatch(
     state: VerifactuEmitter,
     attempted: ReadonlySet<string>,
   ): Promise<PendingBatch> {
     if (state.isolatingSince) {
-      const okAt = state.isolationOkAt;
-      const one = await this.admin.verifactuRecord.findFirst({
-        where: {
-          tenantId: state.tenantId,
-          ownerId: state.ownerId,
-          ...PENDING_RECORD_WHERE,
-          ...(attempted.size > 0 ? { id: { notIn: [...attempted] } } : {}),
-          // Hasta que la AEAT procese alguno, los que no se han probado solos.
-          // Después también los que fallaron antes: ya se sabe que el resto del
-          // mensaje es válido y, si vuelven a fallar, son ellos.
-          OR: okAt ? [{ aloneFaultAt: null }, { aloneFaultAt: { lt: okAt } }] : this.untested(),
-        },
-        orderBy: { chainSeq: 'asc' },
-        select: { id: true, incident: true },
-      });
-      if (one) return { ids: [one.id], incident: one.incident, alone: true };
-      // Probados todos: vuelta a los lotes.
+      const part = await this.searchBatch(state, state.isolatingSince, attempted);
+      if (part) return part;
+      // Nada más que probar: vuelta a los lotes.
       await this.backToBatches(state);
     }
     return this.pendingBatch(state.tenantId, state.ownerId, attempted);
+  }
+
+  /** El siguiente envío de la búsqueda (ver `isolationStep`); null si no queda nada que probar. */
+  private async searchBatch(
+    state: VerifactuEmitter,
+    since: Date,
+    attempted: ReadonlySet<string>,
+  ): Promise<PendingBatch | null> {
+    const { tenantId, isolationOkAt: okAt } = state;
+    const pending: Prisma.VerifactuRecordWhereInput = {
+      ownerId: state.ownerId,
+      ...PENDING_RECORD_WHERE,
+      ...(attempted.size > 0 ? { id: { notIn: [...attempted] } } : {}),
+    };
+    const select = { id: true, incident: true };
+
+    if (okAt) {
+      // La AEAT acaba de procesar otro: ya se puede decidir sobre el sospechoso.
+      const suspect = await this.admin.verifactuRecord.findFirst({
+        where: { ...pending, tenantId, aloneFaultAt: { gte: since, lt: okAt } },
+        orderBy: { aloneFaultAt: 'asc' },
+        select,
+      });
+      if (suspect) return { ids: [suspect.id], incident: suspect.incident, searching: true };
+    }
+    // Con un sospechoso, basta uno suelto para saber si la AEAT procesa algo.
+    const probing = !okAt && (await this.suspectCount(state, new Date())) > 0;
+    // Los que no han fallado solos en esta búsqueda.
+    const others = { ...pending, OR: [{ aloneFaultAt: null }, { aloneFaultAt: { lt: since } }] };
+    const span = Math.min(
+      state.isolationSpan ??
+        (await this.admin.verifactuRecord.count({ where: { ...others, tenantId } })),
+      MAX_RECORDS_PER_SUBMISSION,
+    );
+    const rows = await this.admin.verifactuRecord.findMany({
+      where: { ...others, tenantId },
+      orderBy: { chainSeq: 'asc' },
+      take: probing ? 1 : Math.max(1, Math.ceil(span / 2)),
+      select,
+    });
+    if (rows.length === 0) return null;
+    const { ids, incident } = this.sameIncident(rows);
+    return { ids, incident, searching: true };
+  }
+
+  /** Pendientes que fallaron solos en esta búsqueda, hasta ese momento. */
+  private suspectCount(
+    state: VerifactuEmitter,
+    until: Date,
+    where: Prisma.VerifactuRecordWhereInput = {},
+  ): Promise<number> {
+    return this.admin.verifactuRecord.count({
+      where: {
+        ...PENDING_RECORD_WHERE,
+        ...where,
+        tenantId: state.tenantId,
+        ownerId: state.ownerId,
+        aloneFaultAt: { gte: state.isolatingSince!, lte: until },
+      },
+    });
   }
 
   /** Registros que no han fallado solos hace poco. */
@@ -292,15 +339,17 @@ export class VerifactuService {
   /**
    * La AEAT devuelve el mensaje entero (SoapFault) si un solo registro está mal
    * formado, y con él se quedaría sin enviar todo lo que el emisor emita
-   * después. Tras un lote devuelto, los registros salen de uno en uno, con la
-   * misma espera entre envíos:
+   * después. Tras un lote devuelto se busca el registro partiendo por la mitad,
+   * en el orden de la cadena y con la misma espera entre envíos:
    *
-   * - Uno que falla solo es sospechoso, no culpable: también fallaría si el
-   *   problema fuera de la cabecera o del emisor. Se sigue con el siguiente.
-   * - Cuando la AEAT procesa otro, el resto del mensaje es válido: el que
-   *   vuelva a fallar solo se aparta como rechazado (con «Corregir y volver a
-   *   enviar» sale una subsanación) y lo demás vuelve a ir en lotes.
-   * - Si el sospechoso pasa ahora, el fallo era general y ya está resuelto:
+   * - La mitad que falla lo contiene; si pasa, está en lo que queda.
+   * - Uno que falla solo se aparta como rechazado (con «Corregir y volver a
+   *   enviar» sale una subsanación) si el envío justo anterior sí se procesó:
+   *   el resto del mensaje es válido. Lo demás vuelve a ir en lotes.
+   * - Si el envío anterior también falló, es solo sospechoso: también fallaría
+   *   si el problema fuera de la cabecera o del emisor. Salen otros, de uno en
+   *   uno, hasta que la AEAT procese alguno, y se le vuelve a probar.
+   * - Si el sospechoso pasa entonces, el fallo era general y ya está resuelto:
    *   vuelta a los lotes.
    * - Si fallan todos, no se aparta ninguno: se repite como hasta ahora.
    */
@@ -312,29 +361,70 @@ export class VerifactuService {
   ): Promise<IsolationStep> {
     const same: IsolationStep = { results: result.results, emitter: {} };
     const fault = result.outcome === 'failed' && result.contentFault === true;
+    const size = batch.ids.length;
 
-    if (batch.ids.length > 1) {
+    if (!batch.searching) {
       if (!fault) return same;
+      if (size === 1) {
+        await this.markAloneFault(state, batch.ids[0]!, now);
+        return same;
+      }
       const untested = await this.admin.verifactuRecord.count({
         where: { id: { in: batch.ids }, tenantId: state.tenantId, OR: this.untested() },
       });
       if (untested === 0) return same;
       return {
         ...same,
-        emitter: { isolatingSince: now, isolationOkAt: null },
+        emitter: { isolatingSince: now, isolationOkAt: null, isolationSpan: size },
+        retryInMs: retryDelayMs(1),
+      };
+    }
+
+    if (result.outcome === 'sent') {
+      const suspects = await this.suspectCount(state, now);
+      const passed = await this.suspectCount(state, now, { id: { in: batch.ids } });
+      if (passed > 0) return { ...same, emitter: BATCH_MODE };
+      const done = Object.values(result.results).filter((r) => r.status !== 'error').length;
+      const span = state.isolationSpan === null ? null : state.isolationSpan - done;
+      // Han pasado todos los del tramo: el fallo del lote no era de ninguno.
+      if (span !== null && span <= 0 && suspects === 0) return { ...same, emitter: BATCH_MODE };
+      return {
+        ...same,
+        emitter: { isolationOkAt: now, isolationSpan: span === null ? null : Math.max(1, span) },
+      };
+    }
+
+    // Un registro que ni siquiera se puede armar tampoco para a los demás. No
+    // ha salido nada: lo que se sabía de la AEAT sigue valiendo.
+    if (size === 1 && result.outcome === 'not_sent' && result.message === 'no_records') {
+      // No es sospechoso: se deja fuera de la búsqueda un tiempo.
+      await this.markAloneFault(state, batch.ids[0]!, new Date(now.getTime() + ALONE_RETEST_MS));
+      return {
+        ...same,
+        emitter:
+          state.isolationSpan === null
+            ? {}
+            : { isolationSpan: Math.max(1, state.isolationSpan - 1) },
+        retryInMs: retryDelayMs(1),
+      };
+    }
+
+    // Un corte no dice nada de los registros, pero ya no se sabe si la AEAT
+    // procesa los envíos: antes de apartar a nadie tiene que volver a hacerlo.
+    if (!fault) return { ...same, emitter: { isolationOkAt: null } };
+
+    if (size > 1) {
+      return {
+        ...same,
+        emitter: { isolationOkAt: null, isolationSpan: size },
         retryInMs: retryDelayMs(1),
       };
     }
 
     const id = batch.ids[0]!;
-    if (batch.alone && result.outcome === 'sent') {
-      const suspect = await this.admin.verifactuRecord.count({
-        where: { id, tenantId: state.tenantId, aloneFaultAt: { not: null } },
-      });
-      return { ...same, emitter: suspect > 0 ? BATCH_MODE : { isolationOkAt: now } };
-    }
-    if (fault && batch.alone && state.isolationOkAt) {
+    if (state.isolationOkAt) {
       const message = faultAsLineError(result.message);
+      const moreSuspects = await this.suspectCount(state, state.isolationOkAt, { id: { not: id } });
       this.logger.warn(
         `[Verifactu ${this.aeat.mode}] tenant ${state.tenantId} emisor ${emitterKey(state.ownerId)}: ` +
           `registro ${id} apartado, la AEAT devuelve el envío que lo lleva: ${message}`,
@@ -344,28 +434,22 @@ export class VerifactuService {
           ...result.results,
           [id]: { status: 'rejected', message, raw: { isolated: true } },
         },
-        emitter: BATCH_MODE,
+        // Otro que también falló solo antes de ese envío: se decide ahora.
+        emitter: moreSuspects > 0 ? {} : BATCH_MODE,
         setAside: true,
       };
     }
-    // Un registro que ni siquiera se puede armar tampoco para a los demás.
-    const unbuildable =
-      batch.alone && result.outcome === 'not_sent' && result.message === 'no_records';
-    if (!fault && !unbuildable) return same;
+    await this.markAloneFault(state, id, now);
+    const tested = await this.suspectCount(state, now);
+    return { ...same, retryInMs: retryDelayMs(tested) };
+  }
+
+  /** El registro salió solo y la AEAT devolvió el envío. */
+  private async markAloneFault(state: VerifactuEmitter, id: string, at: Date): Promise<void> {
     await this.admin.verifactuRecord.updateMany({
       where: { id, tenantId: state.tenantId },
-      data: { aloneFaultAt: now },
+      data: { aloneFaultAt: at },
     });
-    if (!batch.alone || !state.isolatingSince) return same;
-    const tested = await this.admin.verifactuRecord.count({
-      where: {
-        tenantId: state.tenantId,
-        ownerId: state.ownerId,
-        ...PENDING_RECORD_WHERE,
-        aloneFaultAt: { gte: state.isolatingSince },
-      },
-    });
-    return { ...same, retryInMs: retryDelayMs(tested) };
   }
 
   /** Lo pendiente del emisor sale tarde por una incidencia técnica (art. 16.4). */
@@ -497,7 +581,7 @@ export class VerifactuService {
       `[Verifactu ${this.aeat.mode}] tenant ${tenantId} emisor ${emitterKey(ownerId)}: ` +
         `${result.outcome} ${result.recordCount} registros (${accepted} aceptados, ${rejected} rechazados)` +
         `${result.csv ? ` CSV=${result.csv}` : ''}${batch.incident ? ' incidencia' : ''}` +
-        `${batch.alone ? ' suelto' : ''}${step.setAside ? ' apartado' : ''}` +
+        `${batch.searching ? ' búsqueda' : ''}${step.setAside ? ' apartado' : ''}` +
         `${fechaFin ? ` renuncia ${fechaFin.toISOString().slice(0, 10)}` : ''}`,
     );
     return ok;

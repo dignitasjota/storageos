@@ -39,7 +39,11 @@ import {
   zonedDayStart,
 } from '../../common/format';
 import { insensitiveContains } from '../../common/insensitive-match';
-import { frozenParties } from '../../common/invoice-parties';
+import {
+  frozenParties,
+  refreezeRecipient,
+  type InvoiceRecipientData,
+} from '../../common/invoice-parties';
 import {
   addAmounts,
   isAtLeast,
@@ -85,9 +89,11 @@ import { PAYMENT_GATEWAY, type PaymentGateway } from '../payments/payment-gatewa
 import { applicationFeeRefundCents } from '../payments/stripe-connect/application-fee';
 import { markSepaItemReturned } from '../sepa/sepa-items';
 
+import { isSimplifiedInvoice } from './aeat-client/verifactu-xml-builder';
 import { InvoiceSeriesService } from './invoice-series.service';
 import { InvoicingModeService } from './invoicing-mode.service';
 import { buildReminderSummary, remindersOfInvoice } from './reminder-summary';
+import { assertRefundRepeats, unconfirmedRefund } from './unconfirmed-refund';
 import { VerifactuDispatcher } from './verifactu-dispatcher.service';
 import { VerifactuRecordsService } from './verifactu-records.service';
 import { VerifactuService } from './verifactu.service';
@@ -2457,6 +2463,7 @@ export class InvoicesService {
     this.assertVerifactuRecord(existing);
     const ownerId = existing.ownerId ?? null;
     const reason = opts.reason?.trim() || null;
+    let recipientChanged = false;
     const subsanacion = await this.prisma.withTenant(async (tx) => {
       await lockInvoiceRow(tx, invoiceId);
       const latest = await this.verifactuRecords.latest(tx, invoiceId);
@@ -2515,10 +2522,21 @@ export class InvoicesService {
           userId: opts.userId ?? null,
         });
       } else {
+        // El cliente ya corregido va en el registro y queda en la factura. En
+        // una simplificada el registro no lleva cliente: no hay nada que cambiar.
+        let recipient: InvoiceRecipientData | null = null;
+        if (!isSimplifiedInvoice(existing.invoiceType)) {
+          ({ recipient, changed: recipientChanged } = await refreezeRecipient(tx, invoiceId));
+          // Sin identificar al cliente, la AEAT lo rechazaría otra vez.
+          if (this.verifactu.realMode) {
+            this.assertPartyIdentifiable(existing.invoiceType, recipient);
+          }
+        }
         await this.verifactuRecords.createAlta(tx, {
           tenantId,
           invoiceId,
           ownerId,
+          recipient,
           subsanacion: true,
           // Aceptada con avisos: subsanación sin rechazo previo.
           rechazoPrevio: latest.status === 'rejected' ? (registered ? 'S' : 'X') : null,
@@ -2539,10 +2557,18 @@ export class InvoicesService {
         action: 'invoice.verifactu_corrected',
         entityType: 'Invoice',
         entityId: invoiceId,
-        changes: { reason },
+        changes: { reason, ...(recipientChanged ? { recipientUpdated: true } : {}) },
         ipAddress: null,
         userAgent: null,
       });
+    }
+    if (recipientChanged) {
+      // El PDF guardado lleva los datos anteriores del cliente.
+      this.events.emit(INVOICE_PDF_REQUESTED, {
+        tenantId,
+        invoiceId,
+        refresh: true,
+      } satisfies InvoicePdfRequestedPayload);
     }
     this.logger.log(
       `[verifactu] ${subsanacion ? 'subsanación' : 'reenvío'} encolado para invoice ${invoiceId} (tenant ${tenantId})`,
@@ -3203,7 +3229,8 @@ export class InvoicesService {
       if (list.length === 0) return list;
       await tx.invoice.updateMany({
         where: { id: { in: list } },
-        data: { dunningPaused: !args.enabled },
+        // Su recibo en PDF dice cómo se cobra: se vuelve a generar al pedirlo.
+        data: { dunningPaused: !args.enabled, pdfUrl: null },
       });
       if (!args.enabled) {
         await tx.dunningAction.updateMany({
@@ -3721,28 +3748,33 @@ export class InvoicesService {
   /**
    * Envío real a la AEAT: una factura completa o rectificativa necesita un
    * destinatario identificado (NIF español válido, o documento extranjero
-   * con país). Una simplificada sin cliente no.
+   * con país). Una simplificada (F2) o su rectificativa (R5), no: su registro
+   * va sin destinatario.
    */
   private async assertRecipientIdentifiable(
     tx: Prisma.TransactionClient,
     invoice: { invoiceType: string; customerId: string | null },
   ): Promise<void> {
-    if (invoice.invoiceType === 'F2' && !invoice.customerId) return;
-    if (!invoice.customerId) {
+    const row = invoice.customerId
+      ? await tx.customer.findUnique({
+          where: { id: invoice.customerId },
+          select: BILL_TO_SELECT,
+        })
+      : null;
+    this.assertPartyIdentifiable(invoice.invoiceType, row ? billToParty(row) : null);
+  }
+
+  private assertPartyIdentifiable(invoiceType: string, c: InvoiceRecipientData | null): void {
+    if (isSimplifiedInvoice(invoiceType)) return;
+    if (!c) {
       throw new BadRequestException({
         code: 'customer_required',
         message: 'Una factura completa necesita un cliente identificado',
       });
     }
-    const row = await tx.customer.findUnique({
-      where: { id: invoice.customerId },
-      select: BILL_TO_SELECT,
-    });
-    const c = row ? billToParty(row) : null;
-    const doc = (c?.documentNumber ?? '').trim();
-    const spanish = (c?.country ?? 'ES').toUpperCase() === 'ES';
+    const doc = (c.documentNumber ?? '').trim();
+    const spanish = (c.country ?? 'ES').toUpperCase() === 'ES';
     if (!doc || (spanish && !isValidSpanishTaxId(doc))) {
-      if (invoice.invoiceType === 'F2') return; // simplificada: el NIF es opcional
       throw new BadRequestException({
         code: 'customer_tax_id_required',
         message:
@@ -4696,8 +4728,14 @@ export class InvoicesService {
             gatewayPaymentId: { not: null },
             status: { in: ['succeeded', 'partially_refunded'] },
           },
-          orderBy: { createdAt: 'desc' },
+          // Primero el que tenga una devolución sin confirmar.
+          orderBy: [
+            { refundUnconfirmedAt: { sort: 'desc', nulls: 'last' } },
+            { createdAt: 'desc' },
+          ],
         });
+        const unconfirmed = unconfirmedRefund(gatewayPayment);
+        if (unconfirmed) assertRefundRepeats(unconfirmed, args.input);
 
         let via: 'gateway' | 'bank' | 'manual' | 'credit' = 'manual';
         let refundedPaymentId: string | null = null;
@@ -4776,6 +4814,22 @@ export class InvoicesService {
                   refundedAfterCents: toCents(newPaymentRefunded),
                 })
               : 0;
+          // Anotada ANTES de pedirla y fuera de esta transacción: si no llega la
+          // respuesta (o se cae el proceso), consta que puede haberse hecho.
+          const markUnconfirmed = (total: number | null) =>
+            this.prisma.withTenant(
+              (own) =>
+                own.payment.update({
+                  where: { id: gatewayPayment.id },
+                  data: {
+                    refundUnconfirmedTotal: total,
+                    refundUnconfirmedAt: total === null ? null : new Date(),
+                  },
+                }),
+              args.tenantId,
+            );
+          if (!unconfirmed) await markUnconfirmed(newPaymentRefunded);
+          const checkExisting = unconfirmed ? { checkExisting: true } : {};
           // GoCardless usa su propia API (SEPA, reembolso asíncrono); el resto
           // (Stripe) va por el `PAYMENT_GATEWAY` inyectado.
           const result =
@@ -4788,12 +4842,14 @@ export class InvoicesService {
                   // salvaguarda `total_amount_confirmation` de GoCardless.
                   totalAmountConfirmationCents: toCents(newPaymentRefunded),
                   idempotencyKey,
+                  ...checkExisting,
                   ...(args.input.reason ? { reason: args.input.reason } : {}),
                 })
               : await this.gateway.refund({
                   gatewayPaymentId: gatewayPayment.gatewayPaymentId,
                   amountCents: toCents(amount),
                   idempotencyKey,
+                  ...checkExisting,
                   ...(args.input.reason ? { reason: args.input.reason } : {}),
                   // Stripe Connect: el cobro está en la cuenta del tenant.
                   ...(gatewayPayment.stripeAccountId
@@ -4803,7 +4859,15 @@ export class InvoicesService {
                       }
                     : {}),
                 });
+          if (result.status === 'unknown') {
+            throw new ConflictException({
+              code: 'refund_unconfirmed',
+              message: `No sabemos si la devolución de ${formatEur(amount)} se ha hecho: la pasarela no ha contestado. No la hagas por otra vía. Repítela aquí por el mismo importe dentro de un rato: si ya estaba hecha, no se devolverá dos veces.`,
+              details: { amount },
+            });
+          }
           if (result.status === 'failed') {
+            await markUnconfirmed(null);
             throw new BadRequestException({
               code: 'gateway_refund_failed',
               message: 'La pasarela rechazó el reembolso; no se ha devuelto el dinero',
@@ -4827,6 +4891,8 @@ export class InvoicesService {
           await tx.payment.update({
             where: { id: gatewayPayment.id },
             data: {
+              refundUnconfirmedTotal: null,
+              refundUnconfirmedAt: null,
               refundedAmount: newPaymentRefunded,
               refundedAt: new Date(),
               status: isAtLeast(newPaymentRefunded, gatewayPayment.amount)

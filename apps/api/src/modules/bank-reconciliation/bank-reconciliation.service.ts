@@ -21,6 +21,7 @@ import {
 import { zonedDayStart } from '../../common/format';
 import { toCents } from '../../common/money';
 import { isUniqueViolation } from '../../common/prisma-errors';
+import { UNAPPLIED_DEBIT_ITEM } from '../../common/sepa-remittance-guard';
 import { AuditService } from '../auth/audit.service';
 import { InvoicesService } from '../billing/invoices.service';
 import { PrismaService } from '../database/prisma.service';
@@ -60,6 +61,11 @@ interface CandidateInvoice {
   amountPendingCents: number;
   /** En una remesa SEPA sin confirmar o con un cobro por pasarela en curso. */
   inFlight: boolean;
+  /**
+   * El banco ya cobró un adeudo suyo y falta aplicarlo o resolverlo: el ingreso
+   * puede ser ese mismo cobro, así que ni se concilia solo ni se sugiere.
+   */
+  unappliedDebit: { remittanceId: string; remittanceName: string } | null;
 }
 
 interface RuleRow {
@@ -669,7 +675,8 @@ export class BankReconciliationService {
     const hasPendingDebit = statement.transactions.some(
       (t) => t.status === 'pending' && t.amount < 0,
     );
-    const candidates = hasPendingCredit ? await this.loadCandidates(tenantId) : [];
+    const pendingInvoices = hasPendingCredit ? await this.loadCandidates(tenantId) : [];
+    const candidates = pendingInvoices.filter((c) => !c.unappliedDebit);
     const returnCandidates = hasPendingDebit ? await this.loadReturnCandidates(tenantId) : [];
     const remittances = hasPendingCredit ? await this.loadRemittanceCandidates(tenantId) : [];
     const rules = hasPendingCredit || hasPendingDebit ? await this.loadRules(tenantId) : [];
@@ -727,7 +734,23 @@ export class BankReconciliationService {
     });
     const matchedCount = statement.transactions.filter((t) => t.status === 'matched').length;
     const pendingCount = statement.transactions.filter((t) => t.status === 'pending').length;
-    return { ...this.toDto(statement, matchedCount, pendingCount), transactions };
+    return {
+      ...this.toDto(statement, matchedCount, pendingCount),
+      transactions,
+      unappliedDebits: pendingInvoices.flatMap((c) =>
+        c.unappliedDebit
+          ? [
+              {
+                invoiceId: c.id,
+                invoiceNumber: c.invoiceNumber,
+                customerName: c.customerName,
+                amountPending: c.amountPendingCents / 100,
+                ...c.unappliedDebit,
+              },
+            ]
+          : [],
+      ),
+    };
   }
 
   /** Lo conciliado, devuelto o ignorado que se puede deshacer. */
@@ -1566,7 +1589,8 @@ export class BankReconciliationService {
     let matched = 0;
     for (const t of txs) {
       const hits = uniqueAutoMatch(t.amount, t, candidates).filter((c) => !used.has(c.id));
-      if (hits.length !== 1) continue;
+      // Con un adeudo cobrado sin aplicar, este ingreso puede ser ese mismo cobro.
+      if (hits.length !== 1 || hits[0]!.unappliedDebit) continue;
       const invoice = hits[0]!;
       const { count } = await this.prisma.withTenant(
         (tx) =>
@@ -1746,7 +1770,11 @@ export class BankReconciliationService {
             customer: {
               select: { customerType: true, firstName: true, lastName: true, companyName: true },
             },
-            sepaRemittanceItems: { where: { status: 'pending' }, select: { id: true } },
+            sepaRemittanceItems: {
+              where: { OR: [{ status: 'pending' }, UNAPPLIED_DEBIT_ITEM] },
+              select: { status: true, remittance: { select: { id: true, name: true } } },
+              orderBy: { id: 'desc' },
+            },
             payments: {
               where: { status: { in: ['pending', 'processing'] } },
               select: { id: true },
@@ -1756,15 +1784,22 @@ export class BankReconciliationService {
       tenantId,
     );
     return invoices
-      .map((inv) => ({
-        id: inv.id,
-        invoiceNumber: inv.invoiceNumber,
-        legacyNumber: inv.legacyNumber,
-        customerId: inv.customerId,
-        customerName: customerName(inv.customer),
-        amountPendingCents: toCents(inv.total) - toCents(inv.amountPaid),
-        inFlight: inv.sepaRemittanceItems.length > 0 || inv.payments.length > 0,
-      }))
+      .map((inv) => {
+        const unapplied = inv.sepaRemittanceItems.find((i) => i.status === 'unapplied');
+        return {
+          id: inv.id,
+          invoiceNumber: inv.invoiceNumber,
+          legacyNumber: inv.legacyNumber,
+          customerId: inv.customerId,
+          customerName: customerName(inv.customer),
+          amountPendingCents: toCents(inv.total) - toCents(inv.amountPaid),
+          inFlight:
+            inv.sepaRemittanceItems.some((i) => i.status === 'pending') || inv.payments.length > 0,
+          unappliedDebit: unapplied
+            ? { remittanceId: unapplied.remittance.id, remittanceName: unapplied.remittance.name }
+            : null,
+        };
+      })
       .filter((c) => c.amountPendingCents > 0);
   }
 

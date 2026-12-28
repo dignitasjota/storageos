@@ -16,6 +16,18 @@ export type InvoicePaymentHint =
 
 type Db = Pick<Prisma.TransactionClient, 'tenant' | 'paymentMethod' | 'sepaMandate'>;
 
+/** Lo paga él: ni cobro automático ni remesa. */
+export async function manualPaymentHint(
+  db: Pick<Db, 'tenant'>,
+  tenantId: string,
+): Promise<InvoicePaymentHint> {
+  const tenant = await db.tenant.findUnique({
+    where: { id: tenantId },
+    select: { transferIban: true },
+  });
+  return { via: 'manual', transferIban: tenant?.transferIban ?? null };
+}
+
 export async function loadInvoicePaymentHint(
   db: Db,
   tenantId: string,

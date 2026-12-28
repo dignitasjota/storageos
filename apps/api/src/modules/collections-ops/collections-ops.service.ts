@@ -26,7 +26,11 @@ import { gatewayCutPendingSince } from '../../common/gateway-cut';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { toCents } from '../../common/money';
 import { tenantPortalLoginUrl } from '../../common/portal-url';
-import { CHARGEABLE_MANDATE_WHERE, UNAPPLIED_DEBIT_ITEM } from '../../common/sepa-remittance-guard';
+import {
+  CHARGEABLE_MANDATE_WHERE,
+  isPausedLegacyBalance,
+  UNAPPLIED_DEBIT_ITEM,
+} from '../../common/sepa-remittance-guard';
 import { InvoicesService } from '../billing/invoices.service';
 import { REMINDER_SOURCES, SUMMARY_REMINDER_SOURCES } from '../billing/reminder-summary';
 import { PrismaService } from '../database/prisma.service';
@@ -232,6 +236,8 @@ export class CollectionsOpsService {
             id: true,
             invoiceNumber: true,
             customerId: true,
+            kind: true,
+            dunningPaused: true,
             status: true,
             total: true,
             amountPaid: true,
@@ -301,12 +307,12 @@ export class CollectionsOpsService {
       ]);
       const chargeable = new Set(methods.map((p) => p.customerId));
       const mandate = new Set(mandates.map((p) => p.customerId));
-      const viaOf = (customerId: string | null): ExpectedVia =>
-        customerId && tenant?.autoChargeOnIssue && chargeable.has(customerId)
-          ? 'auto'
-          : customerId && mandate.has(customerId)
-            ? 'remittance'
-            : 'manual';
+      const viaOf = (inv: (typeof invoices)[number]): ExpectedVia => {
+        // Un saldo pausado ni se cobra solo ni va en la remesa.
+        if (!inv.customerId || isPausedLegacyBalance(inv)) return 'manual';
+        if (tenant?.autoChargeOnIssue && chargeable.has(inv.customerId)) return 'auto';
+        return mandate.has(inv.customerId) ? 'remittance' : 'manual';
+      };
 
       // Todo en céntimos; a euros al final.
       const cents: Record<ExpectedVia | 'total' | 'outstanding', { count: number; c: number }> = {
@@ -329,7 +335,7 @@ export class CollectionsOpsService {
       const manualPending: MonthCollectionsItemDto[] = [];
       for (const inv of invoices) {
         const amount = toCents(inv.total) - toCents(inv.withholdingAmount);
-        const via = viaOf(inv.customerId);
+        const via = viaOf(inv);
         cents[via].count++;
         cents[via].c += amount;
         cents.total.count++;

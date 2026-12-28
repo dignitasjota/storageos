@@ -49,6 +49,30 @@ describe('preferencias de avisos del equipo', () => {
     expect(wantsNotice({}, 'push', 'task.assigned', [])).toBe(true);
   });
 
+  it('los cobros sin colocar le llegan al propietario, y nada más de facturación', () => {
+    const perms = ['invoices:read'];
+    for (const channel of ['push', 'telegram'] as const) {
+      for (const type of ['redsys.notice_mismatch', 'redsys.overpayment_needs_review']) {
+        expect(wantsNotice({}, channel, type, perms, true)).toBe(true);
+        expect(wantsNotice({}, channel, type, perms)).toBe(false);
+      }
+      for (const type of NOTICE_GROUP_INFO.billing.types) {
+        expect(wantsNotice({}, channel, type, perms, true)).toBe(false);
+      }
+    }
+  });
+
+  it('quien ya eligió en «Problemas de facturación» sigue igual hasta que elija en el nuevo', () => {
+    const type = 'redsys.notice_mismatch';
+    const perms = ['invoices:read'];
+    expect(wantsNotice({ push: { billing: false } }, 'push', type, perms, true)).toBe(false);
+    expect(wantsNotice({ push: { billing: true } }, 'push', type, perms)).toBe(true);
+    // Lo elegido en un canal no cambia el otro.
+    expect(wantsNotice({ push: { billing: false } }, 'telegram', type, perms, true)).toBe(true);
+    const both = { push: { billing: false, unplaced_payments: true } };
+    expect(wantsNotice(both, 'push', type, perms)).toBe(true);
+  });
+
   it('lo que no tiene grupo llega siempre', () => {
     expect(noticeGroupOf('today.daily_summary')).toBeNull();
     expect(wantsNotice({}, 'push', 'today.daily_summary', [])).toBe(true);
