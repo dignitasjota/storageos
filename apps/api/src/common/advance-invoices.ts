@@ -33,7 +33,7 @@ export async function discardExpiredAdvances(
   const awaiting = await db.redsysOrder.findMany({
     where: {
       tenantId,
-      status: { in: ['pending', 'charging'] },
+      status: { in: ['pending', 'charging', 'applying', 'review'] },
       createdAt: { gt: new Date(now.getTime() - 2 * DAY) },
     },
     select: { invoiceId: true, extraInvoiceIds: true },

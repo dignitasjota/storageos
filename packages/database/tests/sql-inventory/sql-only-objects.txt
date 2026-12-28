@@ -54,7 +54,7 @@ check | platform_webhook_settings | platform_webhook_settings_retention_range | 
 check | platform_webhook_settings | platform_webhook_settings_single_row | CHECK ((id = 1))
 check | product_update_reactions | product_update_reactions_value_check | CHECK ((value = ANY (ARRAY['up'::text, 'down'::text])))
 check | push_subscriptions | push_subscriptions_owner_check | CHECK (((customer_id IS NULL) <> (user_id IS NULL)))
-check | redsys_orders | redsys_orders_status_check | CHECK ((status = ANY (ARRAY['pending'::text, 'charging'::text, 'replaced'::text, 'expired'::text, 'paid'::text, 'failed'::text])))
+check | redsys_orders | redsys_orders_status_check | CHECK ((status = ANY (ARRAY['pending'::text, 'charging'::text, 'applying'::text, 'review'::text, 'replaced'::text, 'expired'::text, 'paid'::text, 'failed'::text])))
 check | reviews | reviews_nps_score_range | CHECK (((nps_score IS NULL) OR ((nps_score >= 0) AND (nps_score <= 10))))
 check | reviews | reviews_rating_range | CHECK (((rating IS NULL) OR ((rating >= 1) AND (rating <= 5))))
 check | sales_assignments | sales_assignments_target_check | CHECK (((tenant_id IS NOT NULL) OR (lead_id IS NOT NULL)))
@@ -242,7 +242,7 @@ foreign_key | units | units_facility_id_tenant_fkey | FOREIGN KEY (tenant_id, fa
 function |  | contracts_sync_unit_tenancy() | md5:3c7f1c36922c98eabe655885e1f22336
 function |  | integrity_add(integer) | md5:34b1f670ab6d1876c5fef2dd8e7467cd
 function |  | integrity_check() | md5:41ed4de58b47590c6d344a861c791381
-function |  | integrity_list() | md5:7c4b42945f5760ece3ab6f1c6893b97c
+function |  | integrity_list() | md5:5cba54fa8bbefcc4972023976223b597
 function |  | integrity_validate() | md5:c482acee4b2ceef947311ff08277c032
 function |  | invoice_payment_mismatches() | md5:ee3c81bcae8736257a8ef983182abaff
 function |  | seo_migrate_search_console() | md5:677a766134596be2eb2c1658276797ef

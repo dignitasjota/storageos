@@ -371,6 +371,20 @@ export class PaymentsService {
           message: 'Ya hay un cobro por pasarela para esta factura. Espera a que se confirme.',
         });
       }
+      // Redsys ya cobró esta factura y se está registrando. Los cobros
+      // automáticos esperan también si hay un cobro suyo por revisar.
+      const redsysUnresolved = await tx.redsysOrder.count({
+        where: {
+          status: { in: args.notifyCustomerOnFailure ? ['applying', 'review'] : ['applying'] },
+          OR: [{ invoiceId: invoice.id }, { extraInvoiceIds: { has: invoice.id } }],
+        },
+      });
+      if (redsysUnresolved > 0) {
+        throw new ConflictException({
+          code: 'payment_in_progress',
+          message: 'Hay un cobro de Redsys de esta factura sin terminar de registrar.',
+        });
+      }
       const pm = await tx.paymentMethod.findUniqueOrThrow({ where: { id: pmId } });
       // El método elegido tiene que ser del inquilino de la factura: si no, se
       // cobraría a otra persona.
@@ -700,6 +714,9 @@ export class PaymentsService {
       );
     }
     if (invoiceFullyPaid) await this.emitInvoicePaid(args.tenantId, invoice.id);
+    if (reserved.gateway === 'redsys' && status === 'succeeded' && chargeResult.gatewayPaymentId) {
+      await this.redsysCharge.markApplied(args.tenantId, chargeResult.gatewayPaymentId);
+    }
     // Un cobro de Redsys sin respuesta clara no es un rechazo: no se avisa al
     // inquilino (la notificación de Redsys lo aplicará si se cobró).
     const uncertain = (REDSYS_UNCERTAIN_REASONS as readonly string[]).includes(

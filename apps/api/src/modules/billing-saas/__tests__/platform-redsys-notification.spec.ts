@@ -1,5 +1,5 @@
 import { isApprovedDsResponse } from '../../payments/redsys/redsys-signature';
-import { notificationMismatch } from '../platform-redsys/platform-redsys.service';
+import { notificationMismatch } from '../../payments/redsys/redsys-signature';
 
 describe('aviso del TPV de la plataforma', () => {
   it('solo cuenta como cobrado un código de 4 cifras entre 0000 y 0099', () => {

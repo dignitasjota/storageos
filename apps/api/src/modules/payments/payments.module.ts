@@ -16,6 +16,7 @@ import { PaymentRetryService } from './payment-retry.service';
 import { PaymentsController } from './payments.controller';
 import { PaymentsService } from './payments.service';
 import { RedsysCoreModule } from './redsys/redsys-core.module';
+import { RedsysOrdersService } from './redsys/redsys-orders.service';
 import { ReturnedReceiptsService } from './returned-receipts.service';
 import { SavedMethodsSummaryController } from './saved-methods-summary.controller';
 import { SavedMethodsSummaryService } from './saved-methods-summary.service';
@@ -63,6 +64,7 @@ import { StripeGateway } from './stripe.gateway';
     AutoChargeService,
     PaymentRetryService,
     StaleChargesService,
+    RedsysOrdersService,
     ...(WORKERS_ENABLED_IN_API
       ? [StripeEventsCleanupCron, AutoChargeProcessor, PaymentRetryCron, StaleChargesCron]
       : []),
@@ -73,6 +75,7 @@ import { StripeGateway } from './stripe.gateway';
     PaymentMethodsService,
     PaymentsService,
     AutoChargeService,
+    RedsysOrdersService,
   ],
 })
 export class PaymentsModule {}
