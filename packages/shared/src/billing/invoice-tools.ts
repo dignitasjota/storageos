@@ -297,6 +297,16 @@ export interface MonthCloseDto {
   issuerMissing: string[];
 }
 
+export interface MonthCloseFailureDto {
+  contractId: string;
+  contractNumber: string;
+  reason: string;
+}
+
 export interface MonthCloseGenerateResultDto {
   created: number;
+  /** Contratos que se han quedado sin factura, con el motivo. */
+  failed: MonthCloseFailureDto[];
+  /** Creadas pero sin emitir (solo con la emisión automática). */
+  notIssued: MonthCloseFailureDto[];
 }
