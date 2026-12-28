@@ -42,6 +42,7 @@ function withFallback(tx: TxMock): TxMock {
       if (prop in target) return target[prop as keyof TxMock];
       // SQL crudo (la retención de la prueba del mandato SEPA).
       if (prop === '$executeRaw') return jest.fn().mockResolvedValue(0);
+      if (prop === '$queryRaw') return jest.fn().mockResolvedValue([]);
       if (!extra.has(prop)) {
         extra.set(prop, {
           findMany: jest.fn().mockResolvedValue([]),
@@ -107,6 +108,8 @@ function buildService(opts: { tx: TxMock; tenantFindUnique: jest.Mock }): {
     invitation: { findMany: jest.fn().mockResolvedValue([]) },
     // Sin gateways conectados (con uno, se rechaza: e2e `gateway-revision`).
     gateway: { findMany: jest.fn().mockResolvedValue([]) },
+    // Ni adeudos de sus inquilinos por cargar (con ellos: e2e `admin-anonymize-safeguards`).
+    sepaRemittanceItem: { findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn().mockImplementation(async (cb: (tx: TxMock) => unknown) => cb(opts.tx)),
   } as unknown as PrismaAdminService;
   const audit = jest.fn().mockResolvedValue(undefined);

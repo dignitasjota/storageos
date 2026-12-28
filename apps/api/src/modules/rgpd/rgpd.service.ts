@@ -35,6 +35,7 @@ import { ContractsService } from '../contracts/contracts.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 import { FilesService } from '../files/files.service';
+import { assertNoDebitsBeforeAnonymize, debitsBlockingAnonymize } from '../sepa/live-debits';
 
 import type { RequestMeta } from '../auth/auth.service';
 import type { DataSubjectRequest, Prisma } from '@storageos/database';
@@ -457,6 +458,8 @@ export class RgpdService {
           message: 'No se puede anonimizar un cliente con contratos activos',
         });
       }
+      // Otra vez, ya con sus mandatos bloqueados: pudo entrar en una remesa.
+      await assertNoDebitsBeforeAnonymize(tx, args.customerId);
       // Ficheros de sus documentos (DNI, justificantes…): se borran del almacén.
       const documents = await tx.customerDocument.findMany({
         where: { customerId: args.customerId },
@@ -820,7 +823,7 @@ export class RgpdService {
 
   /**
    * Lo mismo que impide borrar a un inquilino: contratos vivos, reservas y deuda
-   * (salvo que se confirme). Devuelve sus borradores, que se cancelan antes.
+   * (salvo que se confirme); y los adeudos de una remesa sin resolver. Devuelve sus borradores, que se cancelan antes.
    */
   private async assertCanAnonymize(args: {
     tenantId: string;
@@ -888,6 +891,7 @@ export class RgpdService {
           message: 'Tiene una reserva en curso: cancélala antes de anonimizarlo.',
         });
       }
+      await assertNoDebitsBeforeAnonymize(tx, args.customerId);
       const debt = await tx.invoice.aggregate({
         where: {
           customerId: args.customerId,
@@ -1059,6 +1063,7 @@ export class RgpdService {
         reservations,
         drafts,
         debt,
+        debits,
       ] = await Promise.all([
         tx.customerDocument.count({ where: { customerId } }),
         tx.customerDocumentRequest.count({ where: { customerId } }),
@@ -1093,6 +1098,7 @@ export class RgpdService {
           where: { customerId, status: { in: ['issued', 'overdue'] }, deletedAt: null },
           _sum: { total: true, amountPaid: true },
         }),
+        debitsBlockingAnonymize(tx, customerId),
       ]);
       const item = (label: string, count: number, note?: string): AnonymizePreviewItemDto[] =>
         count > 0 ? [{ label, count, ...(note ? { note } : {}) }] : [];
@@ -1156,8 +1162,14 @@ export class RgpdService {
           reservations,
           debt: Math.max(0, pending),
           draftContracts: drafts,
+          pendingDebits: debits.pending,
+          unappliedDebits: debits.unapplied,
         },
-        canAnonymize: liveContracts === 0 && reservations === 0,
+        canAnonymize:
+          liveContracts === 0 &&
+          reservations === 0 &&
+          debits.pending === 0 &&
+          debits.unapplied === 0,
       };
     }, tenantId);
   }

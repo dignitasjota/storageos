@@ -76,6 +76,7 @@ import { computeDues, DUE_SUBSCRIPTION_INCLUDE } from '../billing-saas/subscript
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 import { FilesService } from '../files/files.service';
+import { tenantUpcomingDebits, tenantUpcomingDebitsText } from '../sepa/live-debits';
 
 import { INTENSITY_UNITS, loadFeatureIntensity } from './adoption-intensity';
 import { ADOPTION_SIGNALS, adoptionLimits, pickRecommendedPlan } from './adoption-rules';
@@ -2670,6 +2671,19 @@ export class AdminTenantsService {
       });
     }
 
+    const assertNoUpcomingDebits = async (
+      db: Pick<Prisma.TransactionClient, 'sepaRemittanceItem'>,
+    ) => {
+      const debits = await tenantUpcomingDebits(db, tenantId);
+      if (debits) {
+        throw new ConflictException({
+          code: 'customer_debits_pending',
+          message: tenantUpcomingDebitsText(debits),
+        });
+      }
+    };
+    await assertNoUpcomingDebits(this.admin);
+
     // Hash de un secreto aleatorio que nadie conoce: invalida la credencial
     // sin dejar un `passwordHash` mal formado que rompa `argon2.verify`.
     const placeholderHash = await argonHash(randomBytes(32).toString('hex'));
@@ -2688,6 +2702,10 @@ export class AdminTenantsService {
     await eraseSecurityTracesOfTenant(this.admin, { id: tenantId, slug: existing.slug });
 
     const counts = await this.admin.$transaction(async (tx) => {
+      // Con los mandatos bloqueados: una remesa que se genere a la vez, o ya se
+      // ve aquí, o ve después que no hay mandatos activos.
+      await tx.$queryRaw`SELECT id FROM sepa_mandates WHERE tenant_id = ${tenantId}::uuid AND status = 'active' ORDER BY id FOR UPDATE`;
+      await assertNoUpcomingDebits(tx);
       await tx.customer.updateMany({
         where: { tenantId },
         data: {

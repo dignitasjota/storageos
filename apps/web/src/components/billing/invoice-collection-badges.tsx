@@ -33,6 +33,14 @@ export function InvoiceCollectionBadges({
       title: 'Va en una remesa SEPA que aún no se ha confirmado',
     });
   }
+  if (c.unappliedDebit) {
+    items.push({
+      key: 'unapplied',
+      label: 'Adeudo cobrado sin aplicar',
+      title:
+        'El banco ya lo cobró en una remesa SEPA: no se le reclama ni se cobra otra vez hasta aplicarlo o marcarlo como resuelto en la remesa',
+    });
+  }
   if (c.inPaymentPlan) {
     items.push({
       key: 'plan',

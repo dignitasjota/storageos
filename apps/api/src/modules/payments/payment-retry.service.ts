@@ -1,6 +1,7 @@
 import { HttpException, Injectable, Logger } from '@nestjs/common';
 
 import { invoiceInActivePlan } from '../../common/payment-plan-guard';
+import { NO_PAYMENT_IN_FLIGHT } from '../../common/sepa-remittance-guard';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { PaymentsService } from './payments.service';
@@ -52,10 +53,9 @@ export class PaymentRetryService {
           dunningPaused: false,
           autoRetryCount: { lt: t.autoChargeRetryMax },
           OR: [{ autoRetryLastAt: null }, { autoRetryLastAt: { lte: retryBefore } }],
-          // Ni con un cobro en curso ni en una remesa SEPA sin resolver: el
-          // cobro se rechazaría sin llegar a la pasarela.
-          payments: { none: { status: { in: ['pending', 'processing'] } } },
-          sepaRemittanceItems: { none: { status: 'pending' } },
+          // Ni con un cobro en curso ni en una remesa SEPA sin resolver (o con
+          // un adeudo cobrado sin aplicar): se rechazaría sin llegar a la pasarela.
+          ...NO_PAYMENT_IN_FLIGHT,
         },
         select: { id: true, customerId: true, total: true, amountPaid: true },
         take: 200,

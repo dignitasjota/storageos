@@ -110,7 +110,7 @@ export function AnonymizeCustomerDialog({
           <SectionError onRetry={() => void preview.refetch()} />
         ) : (
           <div className="space-y-4">
-            {(data.blockers.liveContracts > 0 || data.blockers.reservations > 0) && (
+            {!data.canAnonymize && (
               <div className="space-y-1 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">
                 <p className="flex items-center gap-1.5 font-medium text-destructive">
                   <AlertTriangle className="size-4" /> Ahora no se puede anonimizar
@@ -127,6 +127,25 @@ export function AnonymizeCustomerDialog({
                     Tiene {data.blockers.reservations}{' '}
                     {data.blockers.reservations === 1 ? 'reserva en curso' : 'reservas en curso'}:
                     cancélalas antes.
+                  </p>
+                )}
+                {data.blockers.pendingDebits > 0 && (
+                  <p>
+                    Tiene{' '}
+                    {data.blockers.pendingDebits === 1
+                      ? 'un adeudo'
+                      : `${data.blockers.pendingDebits} adeudos`}{' '}
+                    en una remesa SEPA sin cerrar: registra su resultado, o cancela la remesa si no
+                    la has subido al banco.
+                  </p>
+                )}
+                {data.blockers.unappliedDebits > 0 && (
+                  <p>
+                    El banco le cobró{' '}
+                    {data.blockers.unappliedDebits === 1
+                      ? 'un adeudo'
+                      : `${data.blockers.unappliedDebits} adeudos`}{' '}
+                    sin aplicar a su factura: resuélvelo antes en la remesa.
                   </p>
                 )}
               </div>

@@ -13,7 +13,11 @@ import { todayInTimezone } from '../../common/format';
 import { auditActorName } from '../../common/impersonation/support-session';
 import { toCents } from '../../common/money';
 import { recurringContractWhere } from '../../common/recurring-billing';
-import { CHARGEABLE_MANDATE_WHERE, hasPaymentInFlight } from '../../common/sepa-remittance-guard';
+import {
+  CHARGEABLE_MANDATE_WHERE,
+  hasIncomingPayment,
+  UNAPPLIED_DEBIT_ITEM,
+} from '../../common/sepa-remittance-guard';
 import { tenantFiscalDataMissing } from '../../common/tenant-readiness';
 import { AuditService } from '../auth/audit.service';
 import { CustomerEmailsService } from '../customer-emails/customer-emails.service';
@@ -98,8 +102,8 @@ export class InvoiceToolsService {
           select: { invoiceId: true },
         }),
         tx.sepaRemittanceItem.findMany({
-          where: { invoiceId: { in: ids }, status: 'pending' },
-          select: { invoiceId: true },
+          where: { invoiceId: { in: ids }, OR: [{ status: 'pending' }, UNAPPLIED_DEBIT_ITEM] },
+          select: { invoiceId: true, status: true },
         }),
         tx.paymentPlan.findMany({
           where: { status: 'active', invoiceIds: { hasSome: ids } },
@@ -129,7 +133,11 @@ export class InvoiceToolsService {
       ]);
       for (const id of ids) out.set(id, emptyCollection());
       for (const p of inFlight) if (p.invoiceId) out.get(p.invoiceId)!.inFlight = true;
-      for (const r of remittance) out.get(r.invoiceId)!.inRemittance = true;
+      for (const r of remittance) {
+        const state = out.get(r.invoiceId)!;
+        if (r.status === 'unapplied') state.unappliedDebit = true;
+        else state.inRemittance = true;
+      }
       for (const plan of plans) {
         for (const id of plan.invoiceIds) {
           const state = out.get(id);
@@ -535,7 +543,7 @@ export class InvoiceToolsService {
         if (dto.amountPaid > 0) {
           return blocked('La fianza ya se cobró: devuélvela al liquidar la fianza del contrato.');
         }
-        if (await hasPaymentInFlight(tx, invoiceId)) {
+        if (await hasIncomingPayment(tx, invoiceId)) {
           return blocked('Tiene un cobro en curso o está en una remesa SEPA sin confirmar.');
         }
         const contract = dto.contractId
@@ -570,7 +578,7 @@ export class InvoiceToolsService {
         if (dto.status !== 'issued' && dto.status !== 'overdue') {
           return blocked('El saldo ya está cobrado o anulado.');
         }
-        if (await hasPaymentInFlight(tx, invoiceId)) {
+        if (await hasIncomingPayment(tx, invoiceId)) {
           return blocked('Tiene un cobro en curso o está en una remesa SEPA sin confirmar.');
         }
         return { ...base, periodic: false, action: 'cancel_legacy' as const };
@@ -594,7 +602,7 @@ export class InvoiceToolsService {
           'Tiene cobros: devuélvelos antes o rectifícala para dejar solo lo que corresponda.',
         );
       }
-      if (await hasPaymentInFlight(tx, invoiceId)) {
+      if (await hasIncomingPayment(tx, invoiceId)) {
         return blocked('Tiene un cobro en curso o está en una remesa SEPA sin confirmar.');
       }
       const fee = row.lateFeeInvoice;
@@ -1021,7 +1029,13 @@ export class InvoiceToolsService {
 }
 
 function emptyCollection(): InvoiceCollectionDto {
-  return { inFlight: false, inRemittance: false, inPaymentPlan: false, lastReminderAt: null };
+  return {
+    inFlight: false,
+    inRemittance: false,
+    unappliedDebit: false,
+    inPaymentPlan: false,
+    lastReminderAt: null,
+  };
 }
 
 function isEditable(p: {
