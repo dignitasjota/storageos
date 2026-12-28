@@ -1,4 +1,4 @@
-import { parseSubmissionResponse } from '../aeat-client/submission-response';
+import { faultAsLineError, parseSubmissionResponse } from '../aeat-client/submission-response';
 
 /**
  * La respuesta de la AEAT a un envío de varios registros: el estado del envío,
@@ -217,6 +217,28 @@ describe('parseSubmissionResponse', () => {
     expect(res.message).toContain('4102');
     expect(res.results['inv-a']?.status).toBe('error');
     expect(res.results['inv-b']?.status).toBe('error');
+  });
+
+  it('distingue lo que es del contenido del mensaje de lo que no', () => {
+    const fault = (code: string, text: string) =>
+      parseSubmissionResponse(
+        {
+          status: 500,
+          body: `<env:Envelope><env:Body><env:Fault><faultcode>${code}</faultcode><faultstring>${text}</faultstring></env:Fault></env:Body></env:Envelope>`,
+        },
+        [A, B],
+      ).contentFault;
+    expect(fault('env:Client', 'Codigo[4102].El XML no cumple el esquema.')).toBe(true);
+    // Un fallo de la AEAT o del titular del certificado no lo causa un registro.
+    expect(fault('env:Server', 'Error interno en el servidor')).toBe(false);
+    expect(fault('env:Client', 'Codigo[4112].El titular del certificado…')).toBe(false);
+    expect(parseSubmissionResponse({ status: 503, body: '<html/>' }, [A]).contentFault).toBe(
+      undefined,
+    );
+    expect(faultAsLineError('aeat_fault: Codigo[4102].El XML no cumple el esquema.')).toBe(
+      '[4102] El XML no cumple el esquema.',
+    );
+    expect(faultAsLineError('aeat_fault: SoapFault')).toBe('SoapFault');
   });
 
   it('error del servidor o respuesta que no se entiende: se repite', () => {

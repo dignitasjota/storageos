@@ -212,6 +212,7 @@ export class RealAeatClient extends AeatClient {
       ...(parsed.status ? { status: parsed.status } : {}),
       csv: parsed.csv,
       waitSeconds: parsed.waitSeconds,
+      ...(parsed.contentFault ? { contentFault: true } : {}),
       ...(parsed.message ? { message: parsed.message } : {}),
       results,
       raw: parsed.raw,

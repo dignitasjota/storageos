@@ -210,6 +210,7 @@ VerifactuProcessor (worker, concurrencia 4)
         ├─ verifactu_submissions (constancia de cada envío, 4 años) y estado de cada registro
         ├─ syncInvoices: la factura enseña el estado de su último registro
         ├─ sin respuesta (red, 5xx, SoapFault) → se repite a los 1, 2, 4… minutos, como mucho cada hora
+        ├─ lote devuelto por su contenido (SoapFault) → de uno en uno hasta apartar el registro (isolationStep)
         └─ rechazado → no se repite: se corrige con un registro de subsanación
 ```
 
@@ -220,6 +221,7 @@ VerifactuProcessor (worker, concurrencia 4)
 - **Anulación** de una factura emitida por error (`POST /invoices/:id/void`): solo sin cobros ni rectificativas; registro de anulación (`SinRegistroPrevio` si la AEAT no la tenía) y la factura sale de los libros.
 - **Renuncia** (art. 17): con registros en el año, desactivar programa la baja al 31-12; los envíos hasta entonces llevan `FechaFinVeriFactu` y el cron `verifactu.renuncia` la aplica el 1 de enero si llegó a la AEAT.
 - **Incidencias** (art. 16.4): con un emisor fallando, lo pendiente sale marcado (`Incidencia=S`) y el panel avisa de cuántas facturas faltan por llegar.
+- **Un registro que tumba el lote** (2026-12-28): si la AEAT devuelve el envío entero por su contenido, los registros del emisor salen de uno en uno (`verifactu_emitters.isolating_since`), con la misma espera entre envíos. Un registro solo se aparta (`rejected`, con el texto de la AEAT) si falla solo **después** de que la AEAT haya procesado otro en esa búsqueda; si fallan todos, el problema es general y se repite el lote sin rechazar nada. El XML, la huella y el orden de la cadena no se tocan.
 - **XML validado contra los XSD oficiales** con xmllint en las pruebas (`verifactu-xsd.spec.ts`, XSD en `__tests__/fixtures/aeat-xsd`): cualquier cambio en el XML tiene que pasarla.
 - **Declaración responsable** del sistema (art. 15 de la Orden): una por versión (`VERIFACTU_DECLARATIONS` en shared), en `/declaracion-responsable`, en Configuración → Veri\*Factu y en PDF.
 

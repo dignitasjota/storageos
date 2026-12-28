@@ -6325,6 +6325,11 @@ model VerifactuEmitter {
   lastError           String?   @map("last_error")
   /// Quien envía lo reserva un rato: dos envíos del mismo emisor nunca van a la vez.
   leaseUntil          DateTime? @map("lease_until") @db.Timestamptz(6)
+  /// La AEAT devolvió un lote entero: desde entonces salen de uno en uno, hasta
+  /// apartar el registro que lo provoca (null = en lotes).
+  isolatingSince      DateTime? @map("isolating_since") @db.Timestamptz(6)
+  /// Último registro suelto que la AEAT sí procesó en esta búsqueda.
+  isolationOkAt       DateTime? @map("isolation_ok_at") @db.Timestamptz(6)
   createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -6399,6 +6404,8 @@ model VerifactuRecord {
   submissionId      String?     @map("submission_id") @db.Uuid
   /// Generado o retrasado por una incidencia técnica (Incidencia=S).
   incident          Boolean     @default(false)
+  /// Última vez que salió solo y la AEAT devolvió el envío (SoapFault).
+  aloneFaultAt      DateTime?   @map("alone_fault_at") @db.Timestamptz(6)
   /// Motivo de la subsanación o de la anulación.
   reason            String?
   createdByUserId   String?     @map("created_by_user_id") @db.Uuid
