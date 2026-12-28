@@ -435,16 +435,6 @@ export class FirstInvoiceService {
               });
             }
             if (deposit <= 0) return;
-            // Ya cobrada en el local antes de firmar: tiene su justificante.
-            const collected = await tx.invoice.count({
-              where: {
-                contractId,
-                kind: 'deposit_receipt',
-                status: { not: 'cancelled' },
-                deletedAt: null,
-              },
-            });
-            if (collected > 0) return;
             const waits = onPayment && toCents(draft.total) !== 0;
             const args: DepositReceiptArgs = {
               tenantId,
@@ -465,11 +455,12 @@ export class FirstInvoiceService {
                     awaitingPayment: true,
                   }),
             };
-            const row = await this.invoices.insertDepositReceipt(tx, {
+            // Ya cobrada en el local antes de firmar: se queda su justificante.
+            const { receipt, existed } = await this.invoices.insertDepositReceipt(tx, {
               ...args,
               seriesId: series.id,
             });
-            receipts.push({ id: row.id, args });
+            if (!existed) receipts.push({ id: receipt.id, args });
           },
         })
         .catch(async (err: unknown) => {

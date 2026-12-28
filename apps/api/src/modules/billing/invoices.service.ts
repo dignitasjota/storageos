@@ -158,6 +158,12 @@ export interface ManualPaymentArgs {
    * de una remesa). Si lanza, el cobro tampoco se registra.
    */
   onRegistered?: (tx: Prisma.TransactionClient, paymentId: string) => Promise<void>;
+  /**
+   * Registra el cobro dentro de una transacción ya abierta (varios cobros que
+   * van juntos o no van). El rastro y los avisos no salen hasta que quien la
+   * abrió los lance, con ella confirmada.
+   */
+  joinTx?: { tx: Prisma.TransactionClient; afterCommit: (() => Promise<void>)[] };
 }
 
 /** Retención de IRPF: sobre la base de las líneas sujetas o exentas. */
@@ -2799,6 +2805,9 @@ export class InvoicesService {
    * los informes fiscales, de Holded y de los ingresos). Número `FZ-<contrato>`
    * fuera de la numeración fiscal. `bundledWithInvoiceId`: la factura con la
    * que se cobra en un solo pago.
+   *
+   * Uno vivo por contrato: si ya lo tiene (otra petición a la vez, un doble
+   * clic), devuelve ese en vez de crear otro.
    */
   async createDepositReceipt(args: DepositReceiptArgs): Promise<InvoiceDto> {
     const series = await this.series.getDefault(args.tenantId);
@@ -2808,23 +2817,35 @@ export class InvoicesService {
         message: 'Crea una serie de facturación antes de cobrar fianzas',
       });
     }
-    const created = await this.prisma.withTenant(
+    const { receipt, existed } = await this.prisma.withTenant(
       (tx) => this.insertDepositReceipt(tx, { ...args, seriesId: series.id }),
       args.tenantId,
     );
-    await this.depositReceiptCreated(args, created.id);
-    return this.toDto(created);
+    if (!existed) await this.depositReceiptCreated(args, receipt.id);
+    return this.toDto(receipt);
   }
 
   /**
    * El justificante de fianza dentro de la transacción de quien llama (con la
-   * primera factura: o quedan los dos o ninguno). Al confirmarla hay que llamar
-   * a `depositReceiptCreated`.
+   * primera factura: o quedan los dos o ninguno), o el que ya tuviera el
+   * contrato. Al confirmarla, si es nuevo, hay que llamar a `depositReceiptCreated`.
    */
   async insertDepositReceipt(
     tx: Prisma.TransactionClient,
     args: DepositReceiptArgs & { seriesId: string },
-  ): Promise<InvoiceWithRelations> {
+  ): Promise<{ receipt: InvoiceWithRelations; existed: boolean }> {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${args.tenantId}::text), hashtext(${`deposit-receipt:${args.contractId}`}::text))`;
+    const live = await tx.invoice.findFirst({
+      where: {
+        contractId: args.contractId,
+        kind: 'deposit_receipt',
+        deletedAt: null,
+        status: { not: 'cancelled' },
+      },
+      include: this.includeRelations(),
+      orderBy: { createdAt: 'desc' },
+    });
+    if (live) return { receipt: live, existed: true };
     const base = `FZ-${args.contractNumber}`;
     const taken = await tx.invoice.count({
       where: { invoiceNumber: { startsWith: base } },
@@ -2833,7 +2854,7 @@ export class InvoicesService {
       where: { id: args.contractId },
       select: { ownerId: true },
     });
-    return tx.invoice.create({
+    const receipt = await tx.invoice.create({
       data: {
         tenantId: args.tenantId,
         customerId: args.customerId,
@@ -2881,6 +2902,7 @@ export class InvoicesService {
       },
       include: this.includeRelations(),
     });
+    return { receipt, existed: false };
   }
 
   /** Registro de actividad y PDF de un justificante de fianza recién creado. */
@@ -3834,14 +3856,14 @@ export class InvoicesService {
     // + conciliación N43…) se serializan y el segundo ve lo que ya cobró el
     // primero, en vez de calcular con una lectura vieja (dos pagos registrados y
     // el «pagado» sumado de menos, o un sobrecobro que pasa el control).
-    const updated = await this.prisma.withTenant(async (tx) => {
+    const register = async (tx: Prisma.TransactionClient) => {
       await lockInvoiceRow(tx, args.invoiceId);
       await this.assertNoteNotApplied(tx, args);
       const fresh = await tx.invoice.findUniqueOrThrow({
         where: { id: args.invoiceId },
         include: { items: true },
       });
-      onDraft = !strict && fresh.status === 'draft' && fresh.issueOnPayment;
+      onDraft = !strict && !args.joinTx && fresh.status === 'draft' && fresh.issueOnPayment;
       if (fresh.status !== 'issued' && fresh.status !== 'overdue' && !onDraft) {
         throw new BadRequestException({
           code: 'invoice_not_payable',
@@ -3878,18 +3900,43 @@ export class InvoicesService {
         },
         include: this.includeRelations(),
       });
-    }, args.tenantId);
+    };
+    const updated = args.joinTx
+      ? await register(args.joinTx.tx)
+      : await this.prisma.withTenant(register, args.tenantId);
 
-    await this.audit.write({
-      tenantId: args.tenantId,
-      userId: args.userId,
-      action: fullyPaid ? 'invoice.paid' : 'invoice.partial_payment',
-      entityType: 'Invoice',
-      entityId: args.invoiceId,
-      changes: { amount, methodType: args.input.methodType },
-      ipAddress: args.meta.ipAddress ?? null,
-      userAgent: args.meta.userAgent ?? null,
-    });
+    const announce = async (): Promise<void> => {
+      await this.audit.write({
+        tenantId: args.tenantId,
+        userId: args.userId,
+        action: fullyPaid ? 'invoice.paid' : 'invoice.partial_payment',
+        entityType: 'Invoice',
+        entityId: args.invoiceId,
+        changes: { amount, methodType: args.input.methodType },
+        ipAddress: args.meta.ipAddress ?? null,
+        userAgent: args.meta.userAgent ?? null,
+      });
+      // En un borrador, el aviso de pagada lo da la emisión.
+      if (fullyPaid && !onDraft && !args.silentPaidEvent) {
+        const payload: DomainEventPayload = {
+          tenantId: args.tenantId,
+          entityType: 'invoice',
+          entityId: args.invoiceId,
+          customerId: existing.customerId,
+          recipientEmail: null,
+          scope: {
+            invoice: {
+              number: updated.invoiceNumber,
+              total: total.toFixed(2),
+              paidAt: paidAt.toISOString(),
+            },
+          },
+        };
+        this.events.emit(DOMAIN_EVENTS.invoice_paid, payload);
+      }
+    };
+    if (args.joinTx) args.joinTx.afterCommit.push(announce);
+    else await announce();
     if (onDraft) {
       if (!issueError) {
         await this.issueOnPaymentReceived({
@@ -3901,27 +3948,10 @@ export class InvoicesService {
           issueError = err ?? new Error('emisión fallida');
         });
       }
-      if (issueError)
+      if (issueError) {
         await this.noticePaidWithoutInvoice(args.tenantId, args.invoiceId, issueError);
-      // El aviso de pagada lo da la emisión.
+      }
       return { invoice: await this.detail(args.tenantId, args.invoiceId), paymentId };
-    }
-    if (fullyPaid && !args.silentPaidEvent) {
-      const payload: DomainEventPayload = {
-        tenantId: args.tenantId,
-        entityType: 'invoice',
-        entityId: args.invoiceId,
-        customerId: existing.customerId,
-        recipientEmail: null,
-        scope: {
-          invoice: {
-            number: updated.invoiceNumber,
-            total: total.toFixed(2),
-            paidAt: paidAt.toISOString(),
-          },
-        },
-      };
-      this.events.emit(DOMAIN_EVENTS.invoice_paid, payload);
     }
     return { invoice: this.toDto(updated), paymentId };
   }
@@ -4155,7 +4185,7 @@ export class InvoicesService {
           methodType: { notIn: [...NON_CASH_PAYMENT_METHODS] },
         },
         orderBy: [{ paidAt: 'desc' }, { createdAt: 'desc' }],
-        select: { id: true, amount: true },
+        select: { id: true, amount: true, methodType: true, paidAt: true },
       });
       const target = toCents(args.amount);
       const exact = args.paymentId
@@ -4165,6 +4195,15 @@ export class InvoicesService {
         throw new BadRequestException({
           code: 'payment_not_found',
           message: 'Ese cobro ya no está en la factura',
+        });
+      }
+      // Deshacer uno en efectivo cambia el arqueo del día en que se cobró.
+      if (args.undo && exact?.methodType === 'cash') {
+        await assertCashDayOpen(tx, {
+          tenantId: args.tenantId,
+          facilityId: await invoiceFacilityId(tx, args.invoiceId),
+          at: [exact.paidAt],
+          what: 'un cobro en efectivo',
         });
       }
       const reverted: string[] = [];

@@ -26,7 +26,7 @@ import { UNAPPLIED_DEBIT_ITEM } from '../../common/sepa-remittance-guard';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { AuditService } from '../auth/audit.service';
 import { DOMAIN_EVENTS } from '../automations/domain-events';
-import { InvoicesService } from '../billing/invoices.service';
+import { InvoicesService, lockInvoiceRow } from '../billing/invoices.service';
 import { remindersOfInvoice } from '../billing/reminder-summary';
 import { ContractsService } from '../contracts/contracts.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -1358,49 +1358,60 @@ export class CollectionsService {
       return row;
     }, tenantId);
 
-    // Reclama el cierre ATÓMICAMENTE antes de liquidar: dos «Completar» a la
-    // vez no pueden aplicar la fianza y lo obtenido dos veces.
-    const claim = await this.prisma.withTenant(
-      (tx) =>
-        tx.delinquencyCase.updateMany({
+    // Todo o nada: el cierre, la fianza y los cobros van en una transacción. Si
+    // un cobro falla, el expediente sigue en disposición y la fianza retenida, y
+    // se puede repetir. El cierre se reclama primero: dos «Completar» a la vez
+    // no aplican la fianza y lo obtenido dos veces.
+    const afterCommit: (() => Promise<void>)[] = [];
+    const eventPayload = await this.prisma.withTenant(
+      async (tx) => {
+        const now = new Date();
+        const claim = await tx.delinquencyCase.updateMany({
           where: { id: caseId, status: 'disposal' },
-          data: { status: 'closed_disposed', disposedAt: new Date(), closedAt: new Date() },
-        }),
+          data: { status: 'closed_disposed', disposedAt: now, closedAt: now },
+        });
+        if (claim.count === 0) {
+          throw new ConflictException({
+            code: 'case_changed',
+            message: 'El expediente ha cambiado mientras tanto: vuelve a cargarlo.',
+          });
+        }
+        const settlement = await this.applyFineSettlement(tx, afterCommit, {
+          tenantId,
+          userId,
+          contractId: caseRow.contractId,
+          proceedsCents: input.proceedsCents,
+          applyDeposit: input.applyDeposit,
+          caseId,
+          facilityScope,
+        });
+        const surplusCents = settlement.surplusCents + settlement.depositReturnedCents;
+        if (surplusCents > 0) {
+          await tx.delinquencyCase.update({ where: { id: caseId }, data: { surplusCents } });
+        }
+        const payload = {
+          proceedsCents: input.proceedsCents,
+          notes: input.notes ?? null,
+          settlement,
+        };
+        await this.recordEvent(tx, tenantId, caseId, 'disposal_done', payload, userId);
+        return payload;
+      },
       tenantId,
+      { timeout: 30_000 },
     );
-    if (claim.count === 0) {
-      throw new ConflictException({
-        code: 'case_changed',
-        message: 'El expediente ha cambiado mientras tanto: vuelve a cargarlo.',
-      });
-    }
-    // Ya no hay bienes que retirar: las citas abiertas se anulan.
-    await this.extras.cancelOpenPickups(tenantId, caseId);
-
-    const settlement = await this.applyFineSettlement(
-      tenantId,
-      userId,
-      caseRow.contractId,
-      input.proceedsCents,
-      input.applyDeposit,
-      caseId,
-      facilityScope,
-    );
-    const eventPayload = {
-      proceedsCents: input.proceedsCents,
-      notes: input.notes ?? null,
-      settlement,
-    };
+    const { settlement } = eventPayload;
+    // Con todo confirmado: rastro y avisos de cada cobro.
+    for (const announce of afterCommit) await announce();
+    // Ya no hay bienes que retirar: las citas abiertas se anulan. La liquidación
+    // ya está hecha: si esto falla, no se da por fallida.
+    await this.extras
+      .cancelOpenPickups(tenantId, caseId)
+      .catch((err: unknown) =>
+        this.logger.error(`collections cancelOpenPickups ${caseId}: ${(err as Error).message}`),
+      );
     const toReturn = settlement.surplusCents + settlement.depositReturnedCents;
     if (toReturn > 0) {
-      await this.prisma.withTenant(
-        (tx) =>
-          tx.delinquencyCase.updateMany({
-            where: { id: caseId },
-            data: { surplusCents: toReturn },
-          }),
-        tenantId,
-      );
       await this.notifications
         .create(tenantId, {
           type: 'collections.surplus_to_return',
@@ -1414,19 +1425,18 @@ export class CollectionsService {
         );
     }
 
+    await this.audit.write({
+      tenantId,
+      userId,
+      action: 'collections.closed_disposed',
+      entityType: 'DelinquencyCase',
+      entityId: caseId,
+      changes: eventPayload as unknown as Prisma.InputJsonValue,
+    });
     return this.prisma.withTenant(async (tx) => {
       const updated = await tx.delinquencyCase.findUniqueOrThrow({
         where: { id: caseId },
         include: caseInclude,
-      });
-      await this.recordEvent(tx, tenantId, caseId, 'disposal_done', eventPayload, userId);
-      await this.audit.write({
-        tenantId,
-        userId,
-        action: 'collections.closed_disposed',
-        entityType: 'DelinquencyCase',
-        entityId: caseId,
-        changes: eventPayload as unknown as Prisma.InputJsonValue,
       });
       return this.toDtoOne(tx, updated);
     }, tenantId);
@@ -1435,55 +1445,64 @@ export class CollectionsService {
   /**
    * Aplica la fianza retenida (si `applyDeposit`) + lo obtenido de la
    * disposición a las facturas pendientes del contrato por antigüedad (más
-   * antigua primero). La fianza se reclama antes (otra liquidación a la vez no
-   * la aplica dos veces) y lo que sobra queda para devolver al inquilino.
+   * antigua primero), en la transacción que cierra el expediente. La fianza se
+   * reclama antes (otra liquidación a la vez no la aplica dos veces) y lo que
+   * sobra queda para devolver al inquilino.
    */
   private async applyFineSettlement(
-    tenantId: string,
-    userId: string,
-    contractId: string,
-    proceedsCents: number,
-    applyDeposit: boolean,
-    caseId: string,
-    facilityScope: string[] | null,
+    tx: Tx,
+    afterCommit: (() => Promise<void>)[],
+    args: {
+      tenantId: string;
+      userId: string;
+      contractId: string;
+      proceedsCents: number;
+      applyDeposit: boolean;
+      caseId: string;
+      facilityScope: string[] | null;
+    },
   ): Promise<DelinquencySettlementDto> {
-    const contract = await this.admin.contract.findFirst({
-      where: { id: contractId, tenantId },
-      select: { depositAmount: true, depositStatus: true },
-    });
-    // Solo lo que se cobró de verdad se puede aplicar a la deuda.
-    const collected =
-      applyDeposit &&
-      contract?.depositStatus === 'held' &&
-      (await this.prisma.withTenant((tx) => depositWasCollected(tx, contractId), tenantId));
+    const { tenantId, userId, contractId, proceedsCents, caseId, facilityScope } = args;
     let depositCents = 0;
-    if (collected) {
-      const claimed = await this.prisma.withTenant(
-        (tx) =>
-          tx.contract.updateMany({
-            where: { id: contractId, depositStatus: 'held' },
-            data: { depositStatus: 'returned', depositSettledAt: new Date() },
-          }),
-        tenantId,
-      );
-      if (claimed.count > 0) depositCents = toCents(contract.depositAmount);
+    // Solo lo que se cobró de verdad se puede aplicar a la deuda.
+    if (args.applyDeposit && (await depositWasCollected(tx, contractId))) {
+      const claimed = await tx.contract.updateMany({
+        where: { id: contractId, depositStatus: 'held' },
+        data: { depositStatus: 'returned', depositSettledAt: new Date() },
+      });
+      if (claimed.count > 0) {
+        const contract = await tx.contract.findUniqueOrThrow({
+          where: { id: contractId },
+          select: { depositAmount: true },
+        });
+        depositCents = toCents(contract.depositAmount);
+      }
     }
 
-    const invoices = await this.prisma.withTenant(
-      (tx) =>
-        tx.invoice.findMany({
-          where: {
-            tenantId,
-            contractId,
-            kind: RECEIVABLE_KIND,
-            deletedAt: null,
-            status: { in: ['issued', 'overdue'] },
-          },
-          select: { id: true, total: true, amountPaid: true },
-          orderBy: [{ dueDate: 'asc' }, { issueDate: 'asc' }, { createdAt: 'asc' }],
-        }),
+    // Bloqueadas y leídas después: un cobro a la vez espera o ya está contado.
+    const receivable = {
       tenantId,
-    );
+      contractId,
+      kind: RECEIVABLE_KIND,
+      deletedAt: null,
+      status: { in: ['issued', 'overdue'] },
+    } satisfies Prisma.InvoiceWhereInput;
+    const orderBy = [
+      { dueDate: 'asc' },
+      { issueDate: 'asc' },
+      { createdAt: 'asc' },
+    ] satisfies Prisma.InvoiceOrderByWithRelationInput[];
+    const candidates = await tx.invoice.findMany({
+      where: receivable,
+      select: { id: true },
+      orderBy,
+    });
+    for (const c of candidates) await lockInvoiceRow(tx, c.id);
+    const invoices = await tx.invoice.findMany({
+      where: { ...receivable, id: { in: candidates.map((c) => c.id) } },
+      select: { id: true, total: true, amountPaid: true },
+      orderBy,
+    });
     const pendingOf = (inv: { total: Prisma.Decimal; amountPaid: Prisma.Decimal }): number =>
       Math.max(0, toCents(inv.total) - toCents(inv.amountPaid));
     const debtBeforeCents = invoices.reduce((sum, inv) => sum + pendingOf(inv), 0);
@@ -1507,11 +1526,12 @@ export class CollectionsService {
         [fromProceeds, 'other', 'disposición'],
       ] as const) {
         if (cents <= 0) continue;
-        await this.invoices.markPaidManually({
+        await this.invoices.registerManualPayment({
           tenantId,
           userId,
           invoiceId: inv.id,
           facilityScope,
+          joinTx: { tx, afterCommit },
           input: {
             amount: cents / 100,
             methodType,
@@ -1533,18 +1553,16 @@ export class CollectionsService {
     // devolución pendiente (se avisa al equipo).
     const depositReturnedCents = depositCents - depositAppliedCents;
     if (depositCents > 0) {
-      await this.prisma.withTenant(
-        (tx) =>
-          tx.contract.update({
-            where: { id: contractId },
-            data: {
-              depositStatus: depositReturnedCents > 0 ? 'partially_returned' : 'returned',
-              depositReturnedAmount: depositReturnedCents / 100,
-              depositRetentionReason: `Aplicada a la deuda del expediente ${caseId}`,
-            },
-          }),
-        tenantId,
-      );
+      await tx.contract.update({
+        where: { id: contractId },
+        data: {
+          // Como al liquidarla desde el contrato: «devuelta» solo si es entera.
+          depositStatus: depositReturnedCents >= depositCents ? 'returned' : 'partially_returned',
+          depositReturnedAmount: depositReturnedCents / 100,
+          depositRetentionReason:
+            depositAppliedCents > 0 ? `Aplicada a la deuda del expediente ${caseId}` : null,
+        },
+      });
     }
 
     return {

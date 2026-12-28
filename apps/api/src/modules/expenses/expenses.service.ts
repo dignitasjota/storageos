@@ -28,6 +28,7 @@ import {
   type UpdateExpenseInput,
 } from '@storageos/shared';
 
+import { lockCashDays } from '../../common/cash-day';
 import { optionalFacilityWhere, type FacilityScope } from '../../common/facility-scope';
 import { assertFiscalPeriodOpen } from '../../common/fiscal-closure';
 import { todayInTimezone } from '../../common/format';
@@ -594,13 +595,17 @@ export class ExpensesService {
     };
   }
 
-  /** ¿Está cerrada la caja de ese día? (la del local o la global, que cubre todo). */
+  /**
+   * ¿Está cerrada la caja de ese día? (la del local o la global, que cubre
+   * todo). Toma su turno: no se cierra hasta que acabe esta transacción.
+   */
   private async cashDayClosed(
     tx: Prisma.TransactionClient,
     tenantId: string,
     day: Date,
     facilityId: string | null,
   ): Promise<boolean> {
+    await lockCashDays(tx, tenantId, [day], 'movement');
     const closed = await tx.cashClosure.findFirst({
       where: {
         tenantId,

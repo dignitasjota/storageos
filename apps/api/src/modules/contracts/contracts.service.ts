@@ -171,6 +171,12 @@ const DEPOSIT_RECEIPT_SELECT = {
   take: 1,
 } satisfies Prisma.Contract$invoicesArgs;
 
+const depositAlreadyCollected = () =>
+  new ConflictException({
+    code: 'deposit_already_collected',
+    message: 'La fianza ya está cobrada',
+  });
+
 /** El cupón usado en el primer pago (uno por contrato). */
 const COUPON_SELECT = {
   select: {
@@ -3489,12 +3495,7 @@ export class ContractsService {
       });
     }
     let receipt = existing.invoices?.[0] ?? null;
-    if (receipt?.status === 'paid') {
-      throw new ConflictException({
-        code: 'deposit_already_collected',
-        message: 'La fianza ya está cobrada',
-      });
-    }
+    if (receipt?.status === 'paid') throw depositAlreadyCollected();
     if (!receipt) {
       const created = await this.invoices.createDepositReceipt({
         tenantId: args.tenantId,
@@ -3508,14 +3509,23 @@ export class ContractsService {
       });
       receipt = { id: created.id, invoiceNumber: created.invoiceNumber, status: created.status };
     }
-    const doc = await this.invoices.detail(args.tenantId, receipt.id);
-    await this.invoices.markPaidManually({
-      tenantId: args.tenantId,
-      userId: args.userId,
-      invoiceId: receipt.id,
-      input: { amount: doc.amountPending, methodType: args.methodType },
-      meta: args.meta,
-    });
+    const receiptId = receipt.id;
+    const doc = await this.invoices.detail(args.tenantId, receiptId);
+    if (doc.status === 'paid') throw depositAlreadyCollected();
+    try {
+      await this.invoices.markPaidManually({
+        tenantId: args.tenantId,
+        userId: args.userId,
+        invoiceId: receiptId,
+        input: { amount: doc.amountPending, methodType: args.methodType },
+        meta: args.meta,
+      });
+    } catch (err) {
+      // Otra petición la cobró mientras tanto (doble clic, dos personas).
+      const now = await this.invoices.detail(args.tenantId, receiptId);
+      if (now.status === 'paid') throw depositAlreadyCollected();
+      throw err;
+    }
     return this.toDto(await this.findOrThrow(args.tenantId, args.contractId, args.facilityScope));
   }
 
