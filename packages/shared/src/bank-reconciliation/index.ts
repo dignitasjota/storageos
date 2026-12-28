@@ -109,8 +109,17 @@ export const ImportBankCsvSchema = z.object({
   content: z.string().min(1).max(5_000_000),
   /** Sin esto se reconocen las columnas por su título. */
   mapping: BankCsvMappingSchema.optional(),
+  /**
+   * La cuenta del banco, cuando el fichero no trae su IBAN: una de las ya
+   * importadas o un nombre nuevo. Sin ella, 400 `csv_account_required` si hay
+   * alguna cuenta entre la que elegir.
+   */
+  account: z.string().trim().min(1).max(60).optional(),
 });
 export type ImportBankCsvInput = z.infer<typeof ImportBankCsvSchema>;
+
+/** Nombre de la cuenta del primer CSV sin IBAN, cuando no hay otra. */
+export const DEFAULT_CSV_ACCOUNT = 'Cuenta principal';
 
 export interface BankStatementDto {
   id: string;

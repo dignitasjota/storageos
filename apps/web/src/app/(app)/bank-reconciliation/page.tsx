@@ -30,7 +30,7 @@ import Link from 'next/link';
 import { useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
-import { CsvMappingDialog, ExpenseDialog, RulesCard } from './extras';
+import { CsvAccountDialog, CsvMappingDialog, ExpenseDialog, RulesCard } from './extras';
 
 import { useConfirm } from '@/components/confirm-provider';
 import { SectionError } from '@/components/dashboard/section-state';
@@ -104,6 +104,12 @@ export default function BankReconciliationPage() {
     headers: string[];
     sample: string[][];
   } | null>(null);
+  const [accountPending, setAccountPending] = useState<{
+    filename: string;
+    content: string;
+    mapping?: BankCsvMapping;
+    accounts: string[];
+  } | null>(null);
   const canManage = useHasPermission('invoices:manage');
   const ask = useConfirm();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -132,8 +138,8 @@ export default function BankReconciliationPage() {
         : null,
     ].filter(Boolean);
     toast.success(`Extracto importado: ${parts.join(', ')}.`);
-    if (res.warnings.length > 0) {
-      toast.warning(res.warnings[0]!, { duration: 10_000 });
+    for (const warning of res.warnings.slice(0, 3)) {
+      toast.warning(warning, { duration: 10_000 });
     }
     if (res.statements[0]) setSelectedId(res.statements[0].id);
   }
@@ -141,6 +147,7 @@ export default function BankReconciliationPage() {
   async function importCsvWith(
     pending: { filename: string; content: string },
     mapping?: BankCsvMapping,
+    account?: string,
   ) {
     try {
       reportImport(
@@ -148,10 +155,23 @@ export default function BankReconciliationPage() {
           filename: pending.filename,
           content: pending.content,
           ...(mapping ? { mapping } : {}),
+          ...(account ? { account } : {}),
         }),
       );
       setCsvPending(null);
+      setAccountPending(null);
     } catch (err) {
+      if (err instanceof ApiError && err.body.code === 'csv_account_required') {
+        const d = err.body.details as { accounts?: string[] } | undefined;
+        setCsvPending(null);
+        setAccountPending({
+          filename: pending.filename,
+          content: pending.content,
+          ...(mapping ? { mapping } : {}),
+          accounts: d?.accounts ?? [],
+        });
+        return;
+      }
       if (err instanceof ApiError && err.body.code === 'csv_columns_unknown') {
         const d = err.body.details as { headers?: string[]; sample?: string[][] } | undefined;
         setCsvPending({ ...pending, headers: d?.headers ?? [], sample: d?.sample ?? [] });
@@ -275,7 +295,7 @@ export default function BankReconciliationPage() {
                       {s.warnings.length > 0 && (
                         <AlertTriangle
                           className="size-3.5 shrink-0 text-amber-500"
-                          aria-label="El fichero no cuadra"
+                          aria-label="Tiene avisos"
                         />
                       )}
                       <span className="truncate">{s.accountLabel}</span>
@@ -318,6 +338,16 @@ export default function BankReconciliationPage() {
         )}
       </div>
       <RulesCard canManage={canManage} />
+      {accountPending && (
+        <CsvAccountDialog
+          accounts={accountPending.accounts}
+          busy={importCsv.isPending}
+          onClose={() => setAccountPending(null)}
+          onConfirm={(account) =>
+            void importCsvWith(accountPending, accountPending.mapping, account)
+          }
+        />
+      )}
       {csvPending && (
         <CsvMappingDialog
           headers={csvPending.headers}
@@ -531,13 +561,14 @@ function StatementDetail({ statementId, canManage }: { statementId: string; canM
         {data.warnings.length > 0 && (
           <div className="space-y-1 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-100">
             <p className="flex items-center gap-1 font-medium">
-              <AlertTriangle className="size-4" /> Este fichero no cuadra
+              <AlertTriangle className="size-4" /> Revisa este extracto
             </p>
             {data.warnings.map((w) => (
               <p key={w}>{w}</p>
             ))}
             <p className="text-xs">
-              Comprueba con el banco que la descarga está completa antes de conciliar.
+              Si faltan movimientos o no cuadran los saldos, comprueba con el banco que la descarga
+              está completa.
             </p>
           </div>
         )}

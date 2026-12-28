@@ -2,7 +2,6 @@ import {
   Body,
   Controller,
   Delete,
-  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -50,6 +49,8 @@ import {
   ThrottleRefresh,
   ThrottleRegister,
 } from '../../common/decorators/throttle-presets';
+import { PanelOriginGuard } from '../../common/guards/panel-origin.guard';
+import { assertPanelOrigin } from '../../common/security/origin-policy';
 import { respondThenRun } from '../../common/security/respond-then-run';
 
 import { AdminAudit } from './admin-audit.decorator';
@@ -119,6 +120,7 @@ export class SuperAdminAuthController {
   @Public()
   @ThrottleLogin()
   @Post('login')
+  @UseGuards(PanelOriginGuard)
   @HttpCode(HttpStatus.OK)
   async login(
     @Body() input: SuperAdminLoginDto,
@@ -142,7 +144,7 @@ export class SuperAdminAuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<SuperAdminRefreshResponse> {
-    this.assertPanelOrigin(req);
+    assertPanelOrigin(req, this.config);
     const cookieValue = this.readRefreshCookie(req);
     if (!cookieValue) {
       throw new UnauthorizedException({
@@ -170,7 +172,7 @@ export class SuperAdminAuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<void> {
-    this.assertPanelOrigin(req);
+    assertPanelOrigin(req, this.config);
     const sessionId = this.currentSessionId(req);
     if (sessionId) {
       await this.sessions.revokeSession({ sessionId, superAdminId: admin.sub, reason: 'logout' });
@@ -184,7 +186,7 @@ export class SuperAdminAuthController {
 
   @AdminAudit('admin.super_admin.logout_all')
   @Public()
-  @UseGuards(AdminGuard)
+  @UseGuards(AdminGuard, PanelOriginGuard)
   @Post('logout-all')
   @HttpCode(HttpStatus.NO_CONTENT)
   async logoutAll(
@@ -365,6 +367,7 @@ export class SuperAdminAuthController {
   @Public()
   @Throttle2fa()
   @Post('2fa/challenge')
+  @UseGuards(PanelOriginGuard)
   @HttpCode(HttpStatus.OK)
   async twoFactorChallenge(
     @Body() input: SuperAdminTwoFactorChallengeDto,
@@ -399,27 +402,6 @@ export class SuperAdminAuthController {
   private currentSessionId(req: Request): string | null {
     const cookie = this.readRefreshCookie(req);
     return (cookie ? this.sessions.parseRefreshToken(cookie)?.sessionId : null) ?? null;
-  }
-
-  /**
-   * Una petición de navegador con la cookie del panel solo vale desde el panel.
-   * CORS admite los subdominios y dominios de los negocios con credenciales: un
-   * script en la web de uno podría sacar un token de super admin. Sin cabecera
-   * `Origin` (no es un navegador) no hay cookie que robar.
-   */
-  private assertPanelOrigin(req: Request): void {
-    const origin = req.header('origin');
-    if (!origin) return;
-    const allowed = [
-      ...this.config.get('ALLOWED_ORIGINS', { infer: true }),
-      new URL(this.config.get('WEB_BASE_URL', { infer: true })).origin,
-    ];
-    if (!allowed.includes(origin)) {
-      throw new ForbiddenException({
-        code: 'origin_not_allowed',
-        message: 'Origen no permitido',
-      });
-    }
   }
 
   private readRefreshCookie(req: Request): string | undefined {
