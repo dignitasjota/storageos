@@ -123,6 +123,12 @@ describe('Facturas de suscripción emitidas por el negocio propio (e2e)', () => 
       companyName: 'Trasteros Cliente SL',
       documentNumber: 'A58818501',
     });
+    // Emisor y cliente congelados para su PDF.
+    expect(real.issuerSnapshot).toMatchObject({ taxId: expect.any(String) });
+    expect(real.recipientSnapshot).toMatchObject({
+      companyName: 'Trasteros Cliente SL',
+      documentNumber: 'A58818501',
+    });
     // El tenant la ve en su panel.
     const mine = await http()
       .get('/settings/saas-billing/invoices')
