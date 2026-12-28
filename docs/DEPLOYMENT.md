@@ -5790,3 +5790,123 @@ Sin pasos manuales: los Excel de importación que ocupan más de 50 MB descompri
 - Todo `REVOKE` nuevo se apunta también en `scripts/app-role-privileges.sql`.
 - `pnpm db:migrate` (`migrate dev`) está desactivado.
 - Una consulta nueva sin `tenantId` con el cliente administrador hace fallar `admin-client-usage`.
+
+## §317. Fases 1 y 2 de la auditoría: orden del despliegue (2026-12-28)
+
+Cubre de la #1171 a la #1193. Las migraciones se aplican solas. Desplegar api, worker y web **a la vez**. No hay variables obligatorias nuevas.
+
+### Antes de desplegar
+
+1. **Origen del panel.** En Portainer, `WEB_BASE_URL` y `ALLOWED_ORIGINS` tienen que llevar la dirección pública del panel (`https://trasteros.pro`, y también cualquier otra por la que se entre, como `www`).
+2. **Datos fiscales.** Las facturas ya emitidas quedan fijadas con la razón social, el NIF y el domicilio que tengan ese día el negocio y sus propietarios (§320). Comprobar que son correctos.
+3. **Proxy del API.** En Nginx Proxy Manager → Proxy Host de `api.trasteros.pro` → Advanced: `client_max_body_size 13m;` (capturas de cámaras; cubre lo que pedían los §245 y §246).
+4. **Cerraduras HTTP.** Con `LOCK_PROVIDER=http`, las cerraduras sin forma de conexión propia ya no admiten direcciones de la red local.
+5. **Negocio propio.** Comprobar que está marcado en Facturación SaaS: así no se puede anonimizar.
+
+### Después de desplegar
+
+1. En el registro del API debe salir «El panel se admite desde: https://trasteros.pro». Entrar en el panel y en el panel admin y recargar la página. Probar la web, la reserva, el chat y el área de clientes de un negocio con dominio propio. Si alguien no puede entrar, buscar «Petición rechazada por origen»; para deshacerlo, `ORIGIN_PROTECTION=off`.
+2. Subir desde el navegador una foto de un local y un documento de un inquilino. Si fallan, `UPLOAD_METHOD=put` y redesplegar api y worker.
+3. Ejecutar las comprobaciones de la base de datos del §319.
+4. En un móvil con la app instalada y PIN, dejarla 20 minutos sin usar y abrirla: debe pedir el PIN.
+5. Pasar los scripts del §318.
+
+## §318. Scripts que se ejecutan una vez (2026-12-28)
+
+En la consola del contenedor del api. Sin argumentos solo listan.
+
+| Orden                                     | Para qué                                             | Cuidado                                                                                                         |
+| ----------------------------------------- | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `node dist/scripts/fix-content-types.js`  | Tipos de los ficheros guardados (§315)               | Repetible                                                                                                       |
+| `node dist/scripts/copy-unit-photos.js`   | Pasar las fotos de trastero al almacén privado       | No borra los originales, que siguen siendo públicos. Antes de volver a una versión anterior: `--revert --apply` |
+| `node dist/scripts/delete-face-photos.js` | Borrar las fotos faciales y revocar sus credenciales | **No se puede deshacer.** Antes, la consulta de abajo                                                           |
+
+Para aplicarlos, añadir `--apply`. Las copias de seguridad del almacén pueden conservar las fotos hasta que roten.
+
+¿Alguien tiene contratado el acceso facial? Quien salga como «extra contratado» paga por algo que ya no existe:
+
+```sql
+SELECT 'extra contratado' AS que, t.slug AS negocio, ta.price_monthly::text AS precio
+  FROM tenant_subscription_addons ta
+  JOIN subscription_addons a ON a.id = ta.addon_id
+  JOIN tenants t ON t.id = ta.tenant_id
+ WHERE a.feature = 'facial_access'
+UNION ALL
+SELECT 'fotos guardadas', t.slug, count(*)::text
+  FROM access_credentials c JOIN tenants t ON t.id = c.tenant_id
+ WHERE c.face_photo_key IS NOT NULL GROUP BY t.slug;
+```
+
+## §319. Comprobar las restricciones de la base de datos (2026-12-28)
+
+Las migraciones no paran el despliegue aunque haya datos antiguos incorrectos; hay que mirarlo después:
+
+```sql
+SELECT * FROM tenant_fk_check();             -- 9 filas «validada», mismatched = 0
+SELECT * FROM integrity_check();             -- todo «validada»
+SELECT * FROM invoice_payment_mismatches();  -- cobros que no cuadran con su factura
+```
+
+- `falta` en `tenant_fk_check`: las tablas estaban ocupadas. En un momento tranquilo, `SELECT tenant_fk_add();` y después `SELECT tenant_fk_validate();`.
+- `falta` o `sin validar` en `integrity_check`: revisar las filas de `sample_ids`, corregirlas y ejecutar `SELECT integrity_add();` y `SELECT integrity_validate();`.
+- No borrar nada sin revisarlo. Lo que salga en la tercera se avisa además cada día a las 05:30 en el panel admin; la tarea no cambia nada.
+
+La migración `20270624100000` retira al rol de la aplicación la escritura en planes y extras. Vuelta atrás: `GRANT INSERT, UPDATE, DELETE ON subscription_plans, subscription_addons TO storageos_app;`.
+
+## §320. Facturas y cobros (2026-12-28)
+
+**Datos congelados en las facturas.** Cada factura guarda al emitirse los datos del emisor y del cliente. Las anteriores quedan con los del día de la migración:
+
+```sql
+SELECT tenant_id, count(*) FROM invoices
+ WHERE issuer_snapshot->>'backfilled' = 'true' GROUP BY 1;
+```
+
+Los PDF ya guardados no cambian hasta que se rehacen. Regenerar unos cuantos antiguos y revisarlos. Si un negocio o propietario cambió de datos después de facturar, corregir `issuer_snapshot` de esas facturas antes.
+
+**Cobros en curso.** La tarea `payments.review-in-progress` (07:20, worker) pregunta a Stripe y GoCardless por los cobros con más de 3 días en curso. La primera pasada puede resolver de golpe cobros antiguos, con sus avisos al inquilino. Para verlos antes:
+
+```sql
+SELECT gateway, count(*) FROM payments
+ WHERE status = 'processing' AND gateway IN ('stripe','gocardless')
+   AND created_at < now() - interval '3 days' GROUP BY 1;
+```
+
+Cobros de GoCardless marcados antes como fallidos sin respuesta; contrastarlos en su panel, porque alguno pudo cobrarse:
+
+```sql
+SELECT tenant_id, invoice_id, amount, created_at, failure_reason FROM payments
+ WHERE gateway = 'gocardless' AND gateway_payment_id LIKE 'gc_failed_%';
+```
+
+**Conciliación por CSV.** Si el fichero no trae IBAN, a partir de la segunda vez se pregunta de qué cuenta es: elegir siempre la misma para cada cuenta del banco.
+
+## §321. Qué notarán los usuarios (2026-12-28)
+
+- **Área de clientes:** la primera contraseña pide un código por email. Solo propietario y gestores (`access:manage`) copian el enlace de acceso de un inquilino; el resto se lo envía por email. Los cambios de email sin confirmar al desplegar caducan.
+- **Equipo:** cerrar una sesión corta al momento. Activar la verificación en dos pasos pide la contraseña. Un rol a medida con «Gestionar usuarios» solo alcanza a quien no tenga más permisos que él. Cancelar una venta ya cobrada pide «Devolver dinero».
+- **Claves de API:** se pueden caducar y rotar; las existentes no cambian. Las de un negocio dado de baja dejan de valer.
+- **Anonimizar un negocio:** hay que teclear su identificador y tener una exportación de los últimos 7 días (o marcar que se hace sin ella). El negocio propio y las demos no se pueden anonimizar.
+- **Dominios de correo:** uno pedido y sin verificar en 7 días se cede a quien lo pida.
+
+## §322. Ajustes opcionales (2026-12-28)
+
+- **Ficheros sin usar.** El worker los lista cada día (`[huerfanos]` en el registro). Para que los borre, revisar la lista unos días y poner `ORPHAN_CLEANUP_DELETE=true`. Dejarlo en `false` antes de restaurar una copia antigua. `STORAGE_ALERT_GB` (5) es el umbral del aviso por negocio.
+- **Token de Brevo.** Si al arrancar sale «EMAIL_WEBHOOK_TOKEN tiene menos de 32 caracteres», generar otro (`openssl rand -hex 32`), cambiarlo en Portainer y en la URL del webhook de Brevo.
+- **Registros antiguos.** Loki y Docker pueden conservar enlaces con token de antes de la #1172: purgarlos o acortar la retención.
+- **HSTS.** En Nginx Proxy Manager → SSL, «HSTS Enabled» en `trasteros.pro`, `api` y `files`, con «Force SSL». Sin «HSTS Sub-domains» (rompería los subdominios sin certificado) y no en dominios de clientes. Los navegadores lo recuerdan mucho tiempo.
+
+### Cambiar la clave de cifrado
+
+1. `openssl rand -base64 32`, guardada fuera del servidor junto a la maestra.
+2. `ENCRYPTION_KEYS=k2:<clave>` y `ENCRYPTION_ACTIVE_KEY=k2`; redesplegar.
+3. `node dist/scripts/reencrypt-secrets.js` (cuenta) y después con `--apply`, hasta «0 por cambiar» y «0 sin descifrar».
+4. Para deshacerlo: `ENCRYPTION_ACTIVE_KEY=master` (dejando `ENCRYPTION_KEYS`), redesplegar y `--apply`. Antes de volver a una versión anterior, añadir `--for-previous-version`.
+
+No retirar una clave mientras haya algo cifrado con ella: las copias de seguridad antiguas también la necesitan. `LINK_SIGNING_KEYS` (mínimo 32 caracteres) firma los enlaces con una clave aparte; los ya enviados siguen valiendo salvo con `LINK_SIGNING_ACCEPT_MASTER=false`.
+
+**Si la maestra se filtra**, en este orden: clave nueva de cifrado y recifrar; `LINK_SIGNING_KEYS` con `LINK_SIGNING_ACCEPT_MASTER=false`; y solo cuando el recuento dé 0 pendientes, sustituir `MASTER_ENCRYPTION_KEY`.
+
+### Usuario limitado de MinIO
+
+Con `mc` y el usuario raíz: política con `s3:*` solo sobre `arn:aws:s3:::storageos-*` y `arn:aws:s3:::storageos-*/*`, un usuario con ella, y `MINIO_APP_ACCESS_KEY` y `MINIO_APP_SECRET_KEY` en Portainer. Probar una subida y una descarga; para volver atrás, quitar las dos variables.

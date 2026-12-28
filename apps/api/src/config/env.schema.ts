@@ -132,6 +132,10 @@ const envSchemaBase = z.object({
         .filter(Boolean),
     ),
 
+  /** Exigir el origen del panel en las rutas con cookie de sesión y dejar las
+   *  webs de los negocios solo en las rutas públicas. `off` vuelve a lo anterior. */
+  ORIGIN_PROTECTION: z.string().default('on'),
+
   // --- Redis + BullMQ ---
   REDIS_HOST: z.string().default('localhost'),
   REDIS_PORT: z.coerce.number().int().positive().default(6380),

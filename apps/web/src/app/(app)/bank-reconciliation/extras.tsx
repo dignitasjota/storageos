@@ -36,6 +36,81 @@ import { formatDate } from '@/lib/format';
 
 const NONE = '-';
 
+const OTHER_ACCOUNT = '__other__';
+
+/** De qué cuenta es un CSV que no trae su IBAN. */
+export function CsvAccountDialog({
+  accounts,
+  busy,
+  onClose,
+  onConfirm,
+}: {
+  /** Las ya importadas, con la última usada primero. */
+  accounts: string[];
+  busy: boolean;
+  onClose: () => void;
+  onConfirm: (account: string) => void;
+}) {
+  const [selected, setSelected] = useState(accounts[0] ?? OTHER_ACCOUNT);
+  const [name, setName] = useState('');
+  const account = selected === OTHER_ACCOUNT ? name.trim() : selected;
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>¿De qué cuenta es el fichero?</DialogTitle>
+          <DialogDescription>
+            No trae el número de cuenta. Elige siempre la misma para cada cuenta del banco: así los
+            movimientos que ya importaste no se repiten.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <div className="space-y-1">
+            <Label className="text-xs">Cuenta</Label>
+            <Select value={selected} onValueChange={setSelected}>
+              <SelectTrigger aria-label="Cuenta">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {accounts.map((a) => (
+                  <SelectItem key={a} value={a}>
+                    {a}
+                  </SelectItem>
+                ))}
+                <SelectItem value={OTHER_ACCOUNT}>Otra cuenta…</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          {selected === OTHER_ACCOUNT && (
+            <div className="space-y-1">
+              <Label htmlFor="csv-account-name" className="text-xs">
+                Nombre de la cuenta
+              </Label>
+              <Input
+                id="csv-account-name"
+                value={name}
+                maxLength={60}
+                placeholder="Por ejemplo, BBVA cobros"
+                onChange={(e) => setName(e.target.value)}
+              />
+            </div>
+          )}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button disabled={!account || busy} onClick={() => onConfirm(account)}>
+            {busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
+            Importar
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /** Qué columna del CSV es cada cosa, cuando no se reconocen por su título. */
 export function CsvMappingDialog({
   headers,
