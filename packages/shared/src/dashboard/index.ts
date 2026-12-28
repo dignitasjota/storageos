@@ -313,6 +313,8 @@ export const TenantTodaySnoozeKindEnum = z.enum([
   'cash',
   /** Un aviso de un expediente de impago. */
   'collections_case',
+  /** Meses ya pasados sin factura (refId = el contrato). */
+  'unbilled_period',
 ]);
 export type TenantTodaySnoozeKind = z.infer<typeof TenantTodaySnoozeKindEnum>;
 
@@ -410,6 +412,8 @@ export interface TodayExtrasDto {
   chatsWaiting: TodayAttentionSectionDto;
   /** Cajas de días anteriores con movimientos en efectivo y sin cerrar. */
   cashUnclosed: TodayAttentionSectionDto;
+  /** Contratos con un periodo de los últimos meses sin facturar. */
+  unbilledPeriods: TodayAttentionSectionDto;
   /** Expedientes de impago que piden algo (plazo, candado, cita, sobrante…). */
   collectionsAlerts: TodayAttentionSectionDto;
   debts: { count: number; totalAmount: number; rows: TodayDebtDto[] };
