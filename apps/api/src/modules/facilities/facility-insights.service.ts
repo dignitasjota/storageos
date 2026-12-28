@@ -11,6 +11,8 @@ import { withWildcardSubdomains } from '../../common/platform-subdomains';
 import { tenantPublicUrl, tenantWebSite, type TenantWebRef } from '../../common/tenant-web-origin';
 import { describeUnitHold } from '../../common/unit-holds';
 import {
+  MONTHLY_FEE_SELECT,
+  monthlyFee,
   contractWhere,
   LIVE_CONTRACT_WHERE,
   liveMrr,
@@ -105,8 +107,7 @@ export class FacilityInsightsService {
               ? tx.contract.findMany({
                   where: { ...LIVE_CONTRACT_WHERE, ...contractWhere(scope) },
                   select: {
-                    priceMonthly: true,
-                    discountAmount: true,
+                    ...MONTHLY_FEE_SELECT,
                     unit: { select: { facilityId: true } },
                   },
                 })
@@ -154,10 +155,7 @@ export class FacilityInsightsService {
     return data.facilities.map((f) => {
       const units = data.rows.filter((u) => u.facilityId === f.id);
       const live = data.contracts.filter((c) => c.unit.facilityId === f.id);
-      const mrr = live.reduce(
-        (sum, c) => sum + Math.max(0, Number(c.priceMonthly) - Number(c.discountAmount)),
-        0,
-      );
+      const mrr = live.reduce((sum, c) => sum + monthlyFee(c), 0);
       const vacantDays = units
         .filter((u) => u.status === 'available')
         .map((u) =>

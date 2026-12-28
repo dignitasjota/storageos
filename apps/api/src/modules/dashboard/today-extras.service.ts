@@ -1,5 +1,4 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { NON_CASH_PAYMENT_METHODS } from '@storageos/shared';
 
 import { customerScopeWhere } from '../../common/customer-scope';
 import {
@@ -9,6 +8,8 @@ import {
 } from '../../common/facility-scope';
 import { formatEur, todayInTimezone, zonedDayStart } from '../../common/format';
 import { findUnbilledPeriods, monthName } from '../../common/recurring-billing';
+import { CASH_METHOD_WHERE } from '../analytics/business-metrics';
+import { cashEntries } from '../analytics/cash-flow';
 import { CollectionsExtrasService } from '../collections/collections-extras.service';
 import { CollectionsOpsService } from '../collections-ops/collections-ops.service';
 import { PaymentPlansService } from '../collections-ops/payment-plans.service';
@@ -886,17 +887,12 @@ export class TodayExtrasService {
           },
         }),
         money
-          ? tx.payment.groupBy({
-              by: ['methodType'],
-              where: {
-                invoice: invWhere,
-                status: { in: ['succeeded', 'partially_refunded', 'refunded'] },
-                paidAt: since,
-                // La fianza aplicada no es dinero cobrado hoy.
-                methodType: { notIn: [...NON_CASH_PAYMENT_METHODS, 'deposit'] },
-              },
-              _sum: { amount: true },
-              _count: { _all: true },
+          ? cashEntries(tx, {
+              from: since.gte,
+              to: new Date(Date.now() + DAY),
+              // La fianza aplicada no es dinero cobrado hoy.
+              where: { invoice: invWhere, methodType: CASH_METHOD_WHERE },
+              select: { methodType: true },
             })
           : [],
         money
@@ -906,11 +902,20 @@ export class TodayExtrasService {
             })
           : null,
       ]);
-    const rows = payments.map((p) => ({
-      method: p.methodType ?? 'other',
-      label: METHOD_LABELS[p.methodType ?? 'other'] ?? 'Otros',
-      amount: Math.round(Number(p._sum.amount ?? 0) * 100) / 100,
-      count: p._count._all,
+    // Neto por forma de pago: lo devuelto hoy resta (como en la caja).
+    const byMethod = new Map<string, { cents: number; count: number }>();
+    for (const e of payments) {
+      const method = e.payment.methodType ?? 'other';
+      const acc = byMethod.get(method) ?? { cents: 0, count: 0 };
+      acc.cents += e.cents;
+      if (e.kind === 'collected') acc.count += 1;
+      byMethod.set(method, acc);
+    }
+    const rows = [...byMethod].map(([method, acc]) => ({
+      method,
+      label: METHOD_LABELS[method] ?? 'Otros',
+      amount: acc.cents / 100,
+      count: acc.count,
     }));
     return {
       tasks,

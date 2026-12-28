@@ -24,11 +24,18 @@ import ExcelJS from 'exceljs';
 
 import { zonedDayStart, zonedNextDayStart } from '../../common/format';
 import { netWithholding } from '../../common/net-withholding';
+import { cashEntries } from '../analytics/cash-flow';
 import { rectifiedStatusLabel } from '../billing/rectified-status';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { ownerExpenseWhere } from '../fiscal/fiscal.service';
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
+
+/** El periodo de la exportación (con el último instante incluido) para `cashEntries`. */
+const instantRange = (fromD: Date, toD: Date) => ({
+  from: fromD,
+  to: new Date(toD.getTime() + 1),
+});
 const ddmmyyyy = (d: Date): string =>
   `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
 /** Fecha de una columna con hora (cobro, devolución…) en hora de España. */
@@ -567,7 +574,8 @@ export class AccountantExportService {
     out: AccountantPaymentRow[],
     ownerId: string | null = null,
   ): Promise<void> {
-    const rows = await this.admin.payment.findMany({
+    const entries = await cashEntries(this.admin, {
+      ...instantRange(fromD, toD),
       where: {
         tenantId,
         // Del emisor pedido (un cobro sin factura es del propio negocio).
@@ -579,18 +587,10 @@ export class AccountantExportService {
         methodType: { notIn: [...NON_CASH_PAYMENT_METHODS] }, // una compensación con abono no es dinero cobrado
         // Las fianzas no son ingresos: van en su propia hoja.
         NOT: { invoice: { kind: 'deposit_receipt' } },
-        OR: [
-          {
-            status: { in: ['succeeded', 'partially_refunded', 'refunded'] },
-            paidAt: { gte: fromD, lte: toD },
-          },
-          { refundedAt: { gte: fromD, lte: toD }, refundedAmount: { gt: 0 } },
-          // Devuelto por el banco: el cobro entró (en su fecha) y salió (en la suya).
-          { returnedAt: { not: null }, paidAt: { gte: fromD, lte: toD } },
-          { returnedAt: { gte: fromD, lte: toD } },
-        ],
       },
-      include: {
+      select: {
+        methodType: true,
+        gatewayPaymentId: true,
         invoice: { select: { invoiceNumber: true, kind: true, legacyNumber: true } },
         customer: {
           select: {
@@ -603,7 +603,8 @@ export class AccountantExportService {
         },
       },
     });
-    for (const p of rows) {
+    // Cada devolución va como una fila aparte, en negativo y en su fecha.
+    for (const { payment: p, kind, at, cents } of entries) {
       const c = p.customer;
       const name = !c
         ? 'Cliente sin identificar (factura simplificada)'
@@ -622,32 +623,13 @@ export class AccountantExportService {
         method: METHOD_LABELS[p.methodType] ?? p.methodType,
         reference: p.gatewayPaymentId,
       };
-      if (p.paidAt && p.paidAt >= fromD && p.paidAt <= toD) {
-        out.push({ ...base, date: ddmmyyyyAt(p.paidAt), amount: round2(Number(p.amount)) });
-      }
-      // La devolución va como una fila aparte, en negativo y en su fecha.
-      if (
-        p.refundedAt &&
-        p.refundedAt >= fromD &&
-        p.refundedAt <= toD &&
-        Number(p.refundedAmount) > 0
-      ) {
-        out.push({
-          ...base,
-          date: ddmmyyyyAt(p.refundedAt),
-          amount: -round2(Number(p.refundedAmount)),
-          method: `Devolución (${base.method})`,
-        });
-      }
-      // Recibo devuelto por el banco (antes desaparecía de la exportación).
-      if (p.returnedAt && p.returnedAt >= fromD && p.returnedAt <= toD) {
-        out.push({
-          ...base,
-          date: ddmmyyyyAt(p.returnedAt),
-          amount: -round2(Number(p.amount) - Number(p.refundedAmount)),
-          method: `Devuelto por el banco (${base.method})`,
-        });
-      }
+      out.push({
+        ...base,
+        date: ddmmyyyyAt(at),
+        amount: cents / 100,
+        ...(kind === 'refunded' ? { method: `Devolución (${base.method})` } : {}),
+        ...(kind === 'returned' ? { method: `Devuelto por el banco (${base.method})` } : {}),
+      });
     }
   }
 
@@ -842,28 +824,18 @@ export class AccountantExportService {
       documentNumber: true,
     } as const;
 
-    const received = await this.admin.payment.findMany({
-      where: {
-        tenantId,
-        invoice: { kind: 'deposit_receipt', ownerId },
-        OR: [
-          {
-            status: { in: ['succeeded', 'partially_refunded', 'refunded'] },
-            paidAt: { gte: fromD, lte: toD },
-          },
-          { refundedAt: { gte: fromD, lte: toD }, refundedAmount: { gt: 0 } },
-          { returnedAt: { not: null }, paidAt: { gte: fromD, lte: toD } },
-          { returnedAt: { gte: fromD, lte: toD } },
-        ],
-      },
-      include: {
+    const received = await cashEntries(this.admin, {
+      ...instantRange(fromD, toD),
+      where: { tenantId, invoice: { kind: 'deposit_receipt', ownerId } },
+      select: {
+        methodType: true,
         invoice: {
           select: { invoiceNumber: true, contract: { select: { contractNumber: true } } },
         },
         customer: { select: customerSelect },
       },
     });
-    for (const p of received) {
+    for (const { payment: p, kind, at, cents } of received) {
       const base = {
         source: 'own_business' as const,
         document: p.invoice?.invoiceNumber ?? '',
@@ -871,33 +843,18 @@ export class AccountantExportService {
         customerNif: p.customer?.documentNumber ?? null,
         customerName: name(p.customer),
       };
-      if (p.paidAt && p.paidAt >= fromD && p.paidAt <= toD) {
-        out.push({
-          ...base,
-          date: ddmmyyyyAt(p.paidAt),
-          movement: 'received',
-          amount: round2(Number(p.amount)),
-          detail: METHOD_LABELS[p.methodType] ?? p.methodType,
-        });
-      }
-      if (p.refundedAt && p.refundedAt >= fromD && p.refundedAt <= toD) {
-        out.push({
-          ...base,
-          date: ddmmyyyyAt(p.refundedAt),
-          movement: 'returned',
-          amount: -round2(Number(p.refundedAmount)),
-          detail: 'Reembolso del cobro',
-        });
-      }
-      if (p.returnedAt && p.returnedAt >= fromD && p.returnedAt <= toD) {
-        out.push({
-          ...base,
-          date: ddmmyyyyAt(p.returnedAt),
-          movement: 'returned',
-          amount: -round2(Number(p.amount) - Number(p.refundedAmount)),
-          detail: 'Devuelto por el banco',
-        });
-      }
+      out.push({
+        ...base,
+        date: ddmmyyyyAt(at),
+        movement: kind === 'collected' ? 'received' : 'returned',
+        amount: cents / 100,
+        detail:
+          kind === 'collected'
+            ? (METHOD_LABELS[p.methodType] ?? p.methodType)
+            : kind === 'refunded'
+              ? 'Reembolso del cobro'
+              : 'Devuelto por el banco',
+      });
     }
 
     // Liquidación al terminar el contrato: lo devuelto y lo que se queda el negocio.

@@ -5,6 +5,14 @@ import { CryptoService } from '../../common/crypto/crypto.service';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { isUniqueViolation } from '../../common/prisma-errors';
 import { assertOwnerTaxIdFree, lockTaxId, warnSharedTaxId } from '../../common/tax-id-unique';
+import { MONTHLY_FEE_SELECT, monthlyFee } from '../analytics/analytics-scope';
+import {
+  CASH_METHOD_WHERE,
+  currentYearMonth,
+  tenantTimezone,
+  zonedMonthStart,
+} from '../analytics/business-metrics';
+import { cashEntries, netAmount } from '../analytics/cash-flow';
 import { AuditService } from '../auth/audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
@@ -179,11 +187,10 @@ export class OwnersService {
    * tienen propietario.
    */
   async overview(tenantId: string, facilityScope?: string[] | null): Promise<OwnersOverviewDto> {
-    const now = new Date();
-    const lastMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
-    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
     const scope = facilityScope ? { id: { in: facilityScope } } : {};
     const data = await this.prisma.withTenant(async (tx) => {
+      const timezone = await tenantTimezone(tx, tenantId);
+      const { year, month } = currentYearMonth(timezone);
       const [owners, facilities, contracts, payments] = await Promise.all([
         tx.owner.findMany({ where: { isActive: true }, select: { id: true } }),
         tx.facility.findMany({
@@ -198,16 +205,16 @@ export class OwnersService {
         }),
         tx.contract.findMany({
           where: { status: { in: ['active', 'ending'] }, deletedAt: null, ownerId: { not: null } },
-          select: { ownerId: true, priceMonthly: true, discountAmount: true },
+          select: { ownerId: true, ...MONTHLY_FEE_SELECT },
         }),
-        tx.payment.findMany({
+        cashEntries(tx, {
+          from: zonedMonthStart(year, month - 1, timezone),
+          to: zonedMonthStart(year, month, timezone),
           where: {
-            status: { in: ['succeeded', 'partially_refunded', 'refunded'] },
-            paidAt: { gte: lastMonthStart, lt: monthStart },
-            methodType: { notIn: ['credit_note', 'withholding'] },
+            methodType: CASH_METHOD_WHERE,
             invoice: { ownerId: { not: null }, kind: RECEIVABLE_KIND },
           },
-          select: { amount: true, refundedAmount: true, invoice: { select: { ownerId: true } } },
+          select: { invoice: { select: { ownerId: true } } },
         }),
       ]);
       return { owners, facilities, contracts, payments };
@@ -225,10 +232,8 @@ export class OwnersService {
         }));
       const mrr = data.contracts
         .filter((c) => c.ownerId === o.id)
-        .reduce((s, c) => s + Math.max(0, Number(c.priceMonthly) - Number(c.discountAmount)), 0);
-      const collected = data.payments
-        .filter((p) => p.invoice?.ownerId === o.id)
-        .reduce((s, p) => s + Number(p.amount) - Number(p.refundedAmount ?? 0), 0);
+        .reduce((s, c) => s + monthlyFee(c), 0);
+      const collected = netAmount(data.payments.filter((e) => e.payment.invoice?.ownerId === o.id));
       return {
         ownerId: o.id,
         facilities,

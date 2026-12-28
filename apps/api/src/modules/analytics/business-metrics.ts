@@ -12,6 +12,7 @@ import {
   unitWhere,
   type AnalyticsScope,
 } from './analytics-scope';
+import { cashEntries, netAmount } from './cash-flow';
 
 import type { Prisma } from '@storageos/database';
 import type { AgingBucketRange, ReceivablesDto } from '@storageos/shared';
@@ -208,33 +209,26 @@ export const CASH_METHOD_WHERE = {
  * Lo cobrado incluye lo cobrado de los saldos anteriores (deuda del sistema
  * anterior que se cobra aquí: es dinero que entra), aunque no sume a lo
  * facturado. La cuenta de resultados pide solo facturas (`invoicesOnly`).
+ * Filtro de los cobros para `cashEntries` (sin fechas ni estados).
  */
-export function collectedWhere(
-  scope: AnalyticsScope,
-  from: Date,
-  to: Date,
-  opts: { invoicesOnly?: boolean } = {},
-) {
+export function collectedFilter(scope: AnalyticsScope, opts: { invoicesOnly?: boolean } = {}) {
   return {
-    status: { in: ['succeeded', 'partially_refunded', 'refunded'] },
-    paidAt: { gte: from, lt: to },
     invoice: { kind: opts.invoicesOnly ? 'invoice' : RECEIVABLE_KIND, ...invoiceWhere(scope) },
     methodType: CASH_METHOD_WHERE,
   } satisfies Prisma.PaymentWhereInput;
 }
 
-/** Cobrado entre dos instantes, neto de devoluciones. */
+/**
+ * Cobrado entre dos instantes, neto: cada devolución resta en su fecha, no en
+ * la del cobro (ver `cash-flow.ts`).
+ */
 export async function collectedBetween(
   tx: Prisma.TransactionClient,
   scope: AnalyticsScope,
   from: Date,
   to: Date,
 ): Promise<number> {
-  const agg = await tx.payment.aggregate({
-    where: collectedWhere(scope, from, to),
-    _sum: { amount: true, refundedAmount: true },
-  });
-  return round2(Number(agg._sum.amount ?? 0) - Number(agg._sum.refundedAmount ?? 0));
+  return netAmount(await cashEntries(tx, { from, to, where: collectedFilter(scope), select: {} }));
 }
 
 // --- Por cobrar --------------------------------------------------------------
