@@ -11,6 +11,7 @@ const CLAIM_LABELS = {
   whatsapp_number: 'su número de WhatsApp',
   ga4_property: 'su propiedad de Google Analytics',
   tax_id: 'su NIF',
+  owner_tax_id: 'el NIF de un propietario',
 };
 
 export type ClaimKind = keyof typeof CLAIM_LABELS;
@@ -22,11 +23,17 @@ export type ClaimKind = keyof typeof CLAIM_LABELS;
  */
 export async function notifyClaimConflict(
   admin: PrismaAdminService,
-  args: { tenantId: string; kind: ClaimKind; value: string },
+  args: {
+    tenantId: string;
+    kind: ClaimKind;
+    value: string;
+    /** Ya lo tenía guardado: no se le bloquea nada, solo se avisa. */
+    existing?: boolean;
+  },
 ): Promise<void> {
-  const { tenantId, kind, value } = args;
+  const { tenantId, kind, value, existing } = args;
   try {
-    const identifier = `${kind}:${tenantId}:${value}`;
+    const identifier = `${existing ? 'existing:' : ''}${kind}:${tenantId}:${value}`;
     if (!(await claimAlert(admin, 'claim_conflict', identifier, 24 * 60))) return;
     const tenant = await admin.tenant.findUnique({
       where: { id: tenantId },
@@ -35,8 +42,12 @@ export async function notifyClaimConflict(
     await admin.superAdminNotification.create({
       data: {
         type: 'tenant.claim_conflict',
-        title: `${tenant?.name ?? 'Un negocio'} no puede usar ${CLAIM_LABELS[kind]}`,
-        body: `Ha pedido ${value}, que ya está en otra cuenta. Si es suyo, revisa quién lo tiene.`,
+        title: existing
+          ? `${tenant?.name ?? 'Un negocio'} comparte ${CLAIM_LABELS[kind]} con otra cuenta`
+          : `${tenant?.name ?? 'Un negocio'} no puede usar ${CLAIM_LABELS[kind]}`,
+        body: existing
+          ? `${value} está en más de una cuenta. No se ha bloqueado nada: revisa cuál debe usarlo.`
+          : `Ha pedido ${value}, que ya está en otra cuenta. Si es suyo, revisa quién lo tiene.`,
         link: `/admin/tenants/${tenantId}`,
       },
     });
