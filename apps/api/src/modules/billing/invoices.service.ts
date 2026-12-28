@@ -88,6 +88,7 @@ import { markSepaItemReturned } from '../sepa/sepa-items';
 import { InvoiceSeriesService } from './invoice-series.service';
 import { InvoicingModeService } from './invoicing-mode.service';
 import { buildReminderSummary, remindersOfInvoice } from './reminder-summary';
+import { assertRefundRepeats, unconfirmedRefund } from './unconfirmed-refund';
 import { VerifactuDispatcher } from './verifactu-dispatcher.service';
 import { VerifactuRecordsService } from './verifactu-records.service';
 import { VerifactuService } from './verifactu.service';
@@ -4466,8 +4467,14 @@ export class InvoicesService {
             gatewayPaymentId: { not: null },
             status: { in: ['succeeded', 'partially_refunded'] },
           },
-          orderBy: { createdAt: 'desc' },
+          // Primero el que tenga una devolución sin confirmar.
+          orderBy: [
+            { refundUnconfirmedAt: { sort: 'desc', nulls: 'last' } },
+            { createdAt: 'desc' },
+          ],
         });
+        const unconfirmed = unconfirmedRefund(gatewayPayment);
+        if (unconfirmed) assertRefundRepeats(unconfirmed, args.input);
 
         let via: 'gateway' | 'bank' | 'manual' | 'credit' = 'manual';
         let refundedPaymentId: string | null = null;
@@ -4546,6 +4553,22 @@ export class InvoicesService {
                   refundedAfterCents: toCents(newPaymentRefunded),
                 })
               : 0;
+          // Anotada ANTES de pedirla y fuera de esta transacción: si no llega la
+          // respuesta (o se cae el proceso), consta que puede haberse hecho.
+          const markUnconfirmed = (total: number | null) =>
+            this.prisma.withTenant(
+              (own) =>
+                own.payment.update({
+                  where: { id: gatewayPayment.id },
+                  data: {
+                    refundUnconfirmedTotal: total,
+                    refundUnconfirmedAt: total === null ? null : new Date(),
+                  },
+                }),
+              args.tenantId,
+            );
+          if (!unconfirmed) await markUnconfirmed(newPaymentRefunded);
+          const checkExisting = unconfirmed ? { checkExisting: true } : {};
           // GoCardless usa su propia API (SEPA, reembolso asíncrono); el resto
           // (Stripe) va por el `PAYMENT_GATEWAY` inyectado.
           const result =
@@ -4558,12 +4581,14 @@ export class InvoicesService {
                   // salvaguarda `total_amount_confirmation` de GoCardless.
                   totalAmountConfirmationCents: toCents(newPaymentRefunded),
                   idempotencyKey,
+                  ...checkExisting,
                   ...(args.input.reason ? { reason: args.input.reason } : {}),
                 })
               : await this.gateway.refund({
                   gatewayPaymentId: gatewayPayment.gatewayPaymentId,
                   amountCents: toCents(amount),
                   idempotencyKey,
+                  ...checkExisting,
                   ...(args.input.reason ? { reason: args.input.reason } : {}),
                   // Stripe Connect: el cobro está en la cuenta del tenant.
                   ...(gatewayPayment.stripeAccountId
@@ -4573,7 +4598,15 @@ export class InvoicesService {
                       }
                     : {}),
                 });
+          if (result.status === 'unknown') {
+            throw new ConflictException({
+              code: 'refund_unconfirmed',
+              message: `No sabemos si la devolución de ${formatEur(amount)} se ha hecho: la pasarela no ha contestado. No la hagas por otra vía. Repítela aquí por el mismo importe dentro de un rato: si ya estaba hecha, no se devolverá dos veces.`,
+              details: { amount },
+            });
+          }
           if (result.status === 'failed') {
+            await markUnconfirmed(null);
             throw new BadRequestException({
               code: 'gateway_refund_failed',
               message: 'La pasarela rechazó el reembolso; no se ha devuelto el dinero',
@@ -4597,6 +4630,8 @@ export class InvoicesService {
           await tx.payment.update({
             where: { id: gatewayPayment.id },
             data: {
+              refundUnconfirmedTotal: null,
+              refundUnconfirmedAt: null,
               refundedAmount: newPaymentRefunded,
               refundedAt: new Date(),
               status: isAtLeast(newPaymentRefunded, gatewayPayment.amount)

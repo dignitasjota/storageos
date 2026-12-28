@@ -105,11 +105,20 @@ export interface RefundParams {
    * cargo entero (factura + fianza), y la fianza no lleva comisión.
    */
   applicationFeeRefundCents?: number;
+  /**
+   * Esta misma devolución ya se pidió y no se supo si se hizo: antes de pedirla
+   * otra vez se busca en la pasarela (las claves de idempotencia caducan).
+   */
+  checkExisting?: boolean;
 }
 
 export interface RefundResult {
   gatewayRefundId: string;
-  status: 'succeeded' | 'processing' | 'failed';
+  /**
+   * `failed` solo si la pasarela lo ha negado expresamente. `unknown`: no se
+   * sabe si la devolución se hizo; no se puede devolver por otra vía a ciegas.
+   */
+  status: 'succeeded' | 'processing' | 'failed' | 'unknown';
   /** Stripe Connect: comisión devuelta de verdad (céntimos). */
   applicationFeeRefundedCents?: number;
   /**

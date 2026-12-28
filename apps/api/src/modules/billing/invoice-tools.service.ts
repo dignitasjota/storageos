@@ -31,6 +31,7 @@ import {
   type InvoicePdfRequestedPayload,
 } from './invoices.service';
 import { REMINDER_SOURCES, SUMMARY_REMINDER_SOURCES } from './reminder-summary';
+import { unconfirmedRefund } from './unconfirmed-refund';
 
 import type { RequestMeta } from '../auth/auth.service';
 import type { Prisma } from '@storageos/database';
@@ -674,12 +675,16 @@ export class InvoiceToolsService {
           ? 'manual'
           : 'none';
       const pick = gateway ?? live ?? null;
+      const pending = payments.map((p) => unconfirmedRefund(p)).find((p) => p !== null);
       return {
         refundable,
         how,
         methodType: (pick?.methodType as PaymentRecordMethodValue | undefined) ?? null,
         last4: pick?.paymentMethod?.last4 ?? null,
         creditAvailable: !!dto.contractId,
+        unconfirmed: pending
+          ? { amount: pending.amount, since: pending.since.toISOString() }
+          : null,
       };
     }, tenantId);
   }
