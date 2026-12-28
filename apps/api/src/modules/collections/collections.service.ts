@@ -22,6 +22,7 @@ import { resolveFacilityFilter } from '../../common/facility-scope';
 import { formatEur, todayInTimezone } from '../../common/format';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { toCents } from '../../common/money';
+import { UNAPPLIED_DEBIT_ITEM } from '../../common/sepa-remittance-guard';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { AuditService } from '../auth/audit.service';
 import { DOMAIN_EVENTS } from '../automations/domain-events';
@@ -71,11 +72,16 @@ const IMPAGO_UNIT_REASON_PREFIX = 'Impago:';
 /** Resultado del aviso legal del escalado. */
 export type LegalNoticeOutcome = 'opened' | 'exists' | 'notified' | 'no_debt';
 
-/** Facturas vencidas de esos contratos (desde el día siguiente al vencimiento). */
+/**
+ * Facturas vencidas de esos contratos (desde el día siguiente al vencimiento).
+ * Con `claimable`, solo las que se pueden reclamar: sin las que el banco ya
+ * cobró en una remesa y falta aplicar.
+ */
 function overdueWhere(
   tenantId: string,
   contractIds: string[],
   today: Date,
+  opts: { claimable?: boolean } = {},
 ): Prisma.InvoiceWhereInput {
   return {
     tenantId,
@@ -83,6 +89,7 @@ function overdueWhere(
     kind: RECEIVABLE_KIND,
     deletedAt: null,
     OR: [{ status: 'overdue' }, { status: 'issued', dueDate: { lt: today } }],
+    ...(opts.claimable ? { sepaRemittanceItems: { none: UNAPPLIED_DEBIT_ITEM } } : {}),
   };
 }
 
@@ -207,11 +214,12 @@ export class CollectionsService {
     tenantId: string,
     contractIds: string[],
     today: Date,
+    opts: { claimable?: boolean } = {},
   ): Promise<Map<string, number>> {
     const debts = new Map<string, number>();
     if (contractIds.length === 0) return debts;
     const invoices = await tx.invoice.findMany({
-      where: overdueWhere(tenantId, contractIds, today),
+      where: overdueWhere(tenantId, contractIds, today, opts),
       select: { contractId: true, total: true, amountPaid: true },
     });
     for (const inv of invoices) {
@@ -226,8 +234,35 @@ export class CollectionsService {
     tenantId: string,
     contractId: string,
     today: Date,
+    opts: { claimable?: boolean } = {},
   ): Promise<number> {
-    return (await this.debtByContract(tx, tenantId, [contractId], today)).get(contractId) ?? 0;
+    const debts = await this.debtByContract(tx, tenantId, [contractId], today, opts);
+    return debts.get(contractId) ?? 0;
+  }
+
+  /**
+   * Deuda que se le puede reclamar hoy. Si todo lo que debe ya lo cobró el
+   * banco y falta aplicarlo, no hay nada que reclamar (409
+   * `sepa_debit_unapplied`); 0 si no debe nada.
+   */
+  private async claimableDebtCents(
+    tx: Tx,
+    tenantId: string,
+    contractId: string,
+    today: Date,
+  ): Promise<number> {
+    const claimable = await this.computeDebtCents(tx, tenantId, contractId, today, {
+      claimable: true,
+    });
+    if (claimable > 0) return claimable;
+    if ((await this.computeDebtCents(tx, tenantId, contractId, today)) > 0) {
+      throw new ConflictException({
+        code: 'sepa_debit_unapplied',
+        message:
+          'El banco ya cobró lo que debe en una remesa SEPA y falta aplicarlo: no se le reclama hasta aplicarlo o marcarlo como resuelto en la remesa.',
+      });
+    }
+    return 0;
   }
 
   // ---- lectura ----
@@ -715,7 +750,7 @@ export class CollectionsService {
           message: 'Fuera de tu alcance',
         });
       }
-      const debtCents = await this.computeDebtCents(tx, tenantId, input.contractId, today);
+      const debtCents = await this.claimableDebtCents(tx, tenantId, input.contractId, today);
       if (debtCents <= 0) {
         throw new BadRequestException({
           code: 'no_debt',
@@ -772,7 +807,9 @@ export class CollectionsService {
     });
     if (!invoice?.contractId) return 'no_debt';
     const today = todayInTimezone(tenant?.timezone ?? 'Europe/Madrid');
-    const debtCents = await this.computeDebtCents(this.admin, tenantId, invoice.contractId, today);
+    const debtCents = await this.computeDebtCents(this.admin, tenantId, invoice.contractId, today, {
+      claimable: true,
+    });
     if (debtCents <= 0) return 'no_debt';
     const live = invoice.contract?.status === 'active' || invoice.contract?.status === 'ending';
     const usesCases =
@@ -930,6 +967,14 @@ export class CollectionsService {
           message:
             'El expediente está en pausa: el inquilino tiene un plan de pagos al día. Si lo incumple, sigue solo.',
         });
+      }
+      if (!(CLOSED_CASE_STATUSES as string[]).includes(to)) {
+        await this.claimableDebtCents(
+          tx,
+          tenantId,
+          row.contractId,
+          await this.tenantToday(tenantId),
+        );
       }
       if (check) await check(row);
       const claimed = await tx.delinquencyCase.updateMany({

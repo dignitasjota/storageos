@@ -20,6 +20,7 @@ import { formatDateLong, todayInTimezone } from '../../common/format';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { toCents } from '../../common/money';
 import { IdlePdfBrowser } from '../../common/puppeteer';
+import { UNAPPLIED_DEBIT_ITEM } from '../../common/sepa-remittance-guard';
 import { PrismaService } from '../database/prisma.service';
 import { FilesService } from '../files/files.service';
 
@@ -329,6 +330,8 @@ export class CollectionsDocumentsService implements OnModuleDestroy {
           kind: RECEIVABLE_KIND,
           deletedAt: null,
           OR: [{ status: 'overdue' }, { status: 'issued', dueDate: { lt: today } }],
+          // Lo que el banco ya cobró y falta aplicar no se le reclama.
+          sepaRemittanceItems: { none: UNAPPLIED_DEBIT_ITEM },
         },
         select: {
           invoiceNumber: true,

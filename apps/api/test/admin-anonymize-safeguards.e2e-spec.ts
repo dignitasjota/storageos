@@ -159,4 +159,87 @@ describe('Admin: salvaguardas al anonimizar un tenant (e2e)', () => {
     const t = await db.tenant.findUniqueOrThrow({ where: { id: owner.tenantId } });
     expect(t.deletedAt).toBeNull();
   });
+
+  it('espera a que el banco cargue los adeudos de sus inquilinos', async () => {
+    const owner = await registerVerifiedUser(app, 'anondebits');
+    const base = { tenantId: owner.tenantId };
+    const customer = await db.customer.create({ data: { ...base, firstName: 'Ana' } });
+    const series = await db.invoiceSeries.findFirstOrThrow({ where: base });
+    const invoice = await db.invoice.create({
+      data: {
+        ...base,
+        customerId: customer.id,
+        seriesId: series.id,
+        invoiceNumber: 'FA/ANON/1',
+        sequenceNumber: 9001,
+        status: 'issued',
+        issueDate: new Date(),
+        subtotal: 100,
+        taxAmount: 21,
+        total: 121,
+      },
+    });
+    const mandate = await db.sepaMandate.create({
+      data: {
+        ...base,
+        customerId: customer.id,
+        reference: 'MND-ANON-1',
+        ibanEncrypted: 'x',
+        ibanLast4: '6789',
+        signedAt: new Date('2026-01-15'),
+      },
+    });
+    const remittance = await db.sepaRemittance.create({
+      data: {
+        ...base,
+        name: 'Remesa anon',
+        messageId: 'MSG-ANON-1',
+        collectionDate: new Date(Date.now() + 5 * DAY),
+        xml: '<x/>',
+        totalAmount: 12_100,
+        itemCount: 1,
+      },
+    });
+    await db.sepaRemittanceItem.create({
+      data: {
+        ...base,
+        remittanceId: remittance.id,
+        invoiceId: invoice.id,
+        mandateId: mandate.id,
+        amount: 12_100,
+        endToEndId: 'E2E-ANON-1',
+        sequenceType: 'FRST',
+      },
+    });
+    const body = { confirmSlug: owner.slug, graceDays: 0, force: true };
+    const preview = await http()
+      .get(`/admin/tenants/${owner.tenantId}/anonymize-preview`)
+      .set(admin())
+      .expect(200);
+    expect((preview.body.warnings as { code: string }[]).map((w) => w.code)).toContain(
+      'customer_debits_pending',
+    );
+    const refused = await anonymize(owner.tenantId, body).expect(409);
+    expect(refused.body.code).toBe('customer_debits_pending');
+    await expectUntouched(owner.tenantId);
+    // Una programada tampoco se ejecuta ese día: se vuelve a intentar al siguiente.
+    await db.tenant.update({
+      where: { id: owner.tenantId },
+      data: { anonymizeScheduledAt: new Date(), anonymizeScheduledBy: adminId },
+    });
+    await app.get(AdminTenantLifecycleService).runDueAnonymizations();
+    expect(
+      (await db.tenant.findUniqueOrThrow({ where: { id: owner.tenantId } })).deletedAt,
+    ).toBeNull();
+
+    // Pasada la fecha del cargo ya se puede, aunque nadie registrara la remesa.
+    await db.sepaRemittance.update({
+      where: { id: remittance.id },
+      data: { collectionDate: new Date(Date.now() - 2 * DAY) },
+    });
+    await app.get(AdminTenantLifecycleService).runDueAnonymizations();
+    expect(
+      (await db.tenant.findUniqueOrThrow({ where: { id: owner.tenantId } })).deletedAt,
+    ).not.toBeNull();
+  });
 });

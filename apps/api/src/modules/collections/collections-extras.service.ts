@@ -32,6 +32,7 @@ import { formatDateLong, formatEur, todayInTimezone, zonedDayStart } from '../..
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { toCents } from '../../common/money';
 import { tenantPortalLoginUrl } from '../../common/portal-url';
+import { UNAPPLIED_DEBIT_ITEM } from '../../common/sepa-remittance-guard';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { AccessCredentialsService } from '../access/access-credentials.service';
 import { AuditService } from '../auth/audit.service';
@@ -706,6 +707,8 @@ export class CollectionsExtrasService {
             kind: RECEIVABLE_KIND,
             deletedAt: null,
             OR: [{ status: 'overdue' }, { status: 'issued', dueDate: { lt: today } }],
+            // Lo que el banco ya cobró y falta aplicar no se le reclama.
+            sepaRemittanceItems: { none: UNAPPLIED_DEBIT_ITEM },
           },
           select: { total: true, amountPaid: true },
         });
