@@ -6,6 +6,7 @@ import { registerVerifiedUser } from './helpers/auth-flow';
 import { createDraftInvoice, ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
 import { madridToday } from './helpers/madrid-date';
+import { buildN43File } from './helpers/n43';
 import { futureCollectionDate } from './helpers/platform-sepa';
 import { reachCollectionDate } from './helpers/sepa';
 import { cleanupTestTenants, setTenantPlan } from './helpers/tenant-fixtures';
@@ -59,7 +60,7 @@ describe('Conciliación bancaria: mejoras (e2e)', () => {
     const res = await http()
       .post('/bank-statements/import-csv')
       .set(auth())
-      .send({ filename, content })
+      .send({ filename, content, account: 'Cuenta principal' })
       .expect(201);
     const result = res.body as ImportN43ResultDto;
     const detail = (
@@ -107,7 +108,7 @@ describe('Conciliación bancaria: mejoras (e2e)', () => {
     const again = await http()
       .post('/bank-statements/import-csv')
       .set(auth())
-      .send({ filename: 'movimientos.csv', content });
+      .send({ filename: 'movimientos.csv', content, account: 'Cuenta principal' });
     expect(again.status).toBe(409);
 
     const odd = 'Dia;Texto;Euros\n05/11/2026;PAGO RARO;10,00\n';
@@ -121,7 +122,12 @@ describe('Conciliación bancaria: mejoras (e2e)', () => {
     await http()
       .post('/bank-statements/import-csv')
       .set(auth())
-      .send({ filename: 'raro.csv', content: odd, mapping: { date: 0, description: 1, amount: 2 } })
+      .send({
+        filename: 'raro.csv',
+        content: odd,
+        mapping: { date: 0, description: 1, amount: 2 },
+        account: 'Cuenta principal',
+      })
       .expect(201);
   });
 
@@ -360,5 +366,128 @@ describe('Conciliación bancaria: mejoras (e2e)', () => {
     // Deshacer borra el gasto creado.
     await http().post(`/bank-statements/transactions/${debit.id}/undo`).set(auth()).expect(200);
     expect(await admin.expense.findUnique({ where: { id: done.expense!.id } })).toBeNull();
+  });
+
+  describe('huella y cuenta de los CSV', () => {
+    const post = (filename: string, content: string, account?: string) =>
+      http()
+        .post('/bank-statements/import-csv')
+        .set(auth())
+        .send({ filename, content, ...(account ? { account } : {}) });
+    const row = (ago: number, concept: string, amount = '77,00') => ({
+      day: esDay(ago),
+      concept,
+      amount,
+    });
+    const rows = (concept: string) =>
+      admin.bankStatementTransaction.count({
+        where: { tenantId: owner.tenantId, description: concept },
+      });
+
+    it('dos descargas solapadas con otro nombre no repiten; los iguales legítimos entran', async () => {
+      const shared = row(46, 'SOLAPE CUOTA');
+      const first = await post(
+        'movimientos.csv',
+        csv([shared, shared, row(47, 'SOLAPE PRIMERO', '11,00')], 'a'),
+        'Caja Uno',
+      ).expect(201);
+      // Dos ingresos idénticos del mismo extracto: los dos entran.
+      expect(first.body.statements[0].transactionCount).toBe(3);
+      expect(first.body.warnings).toEqual([]);
+
+      const second = await post(
+        'movimientos (1).csv',
+        csv([row(45, 'SOLAPE NUEVO', '22,00'), shared, shared, shared], 'b'),
+        // La misma cuenta escrita de otra forma.
+        'caja uno',
+      ).expect(201);
+      const result = second.body as ImportN43ResultDto;
+      expect(result.duplicatesSkipped).toBe(2);
+      // El nuevo y un tercer ingreso igual que antes no estaba.
+      expect(result.statements[0]).toEqual(
+        expect.objectContaining({ transactionCount: 2, accountLabel: 'Caja Uno' }),
+      );
+      expect(await rows('SOLAPE CUOTA')).toBe(3);
+      expect(result.warnings).toEqual([expect.stringContaining('movimientos.csv')]);
+    });
+
+    it('sin IBAN pide la cuenta cuando ya hay alguna', async () => {
+      const content = csv([row(50, 'CUENTA SIN ELEGIR')], 'c');
+      const res = await post('otro.csv', content);
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe('csv_account_required');
+      expect(res.body.details.accounts).toContain('Caja Uno');
+      // Lo mismo en otra cuenta distinta es otro movimiento.
+      await post('otro.csv', content, 'Caja Uno').expect(201);
+      await post('otro2.csv', csv([row(50, 'CUENTA SIN ELEGIR')], 'd\n'), 'Caja Dos').expect(201);
+      expect(await rows('CUENTA SIN ELEGIR')).toBe(2);
+    });
+
+    it('lo importado con el nombre del fichero como cuenta no vuelve a entrar', async () => {
+      const old = row(60, 'HEREDADO', '33,00');
+      const first = await post('viejo.csv', csv([old, old], 'e'), 'Caja Uno').expect(201);
+      const statementId = first.body.statements[0].id as string;
+      // Como lo dejaba la versión anterior.
+      await admin.bankStatement.update({
+        where: { id: statementId },
+        data: { accountLabel: 'viejo.csv' },
+      });
+      await admin.$executeRaw`UPDATE bank_statement_transactions SET fingerprint = md5(id::text) WHERE statement_id = ${statementId}::uuid`;
+
+      const again = await post('nuevo.csv', csv([old, old], 'f'), 'Caja Dos');
+      expect(again.status).toBe(409);
+      const more = await post(
+        'nuevo.csv',
+        csv([old, old, row(59, 'HEREDADO NUEVO')], 'g'),
+        'Caja Dos',
+      ).expect(201);
+      expect(more.body.duplicatesSkipped).toBe(2);
+      expect(await rows('HEREDADO')).toBe(2);
+    });
+
+    it('borrar un extracto no deja huecos que hagan perder movimientos', async () => {
+      const same = row(70, 'HUECO', '44,00');
+      const first = await post('h1.csv', csv([same], 'h'), 'Caja Uno').expect(201);
+      await post('h2.csv', csv([same, same], 'i'), 'Caja Uno').expect(201);
+      await http()
+        .delete(`/bank-statements/${first.body.statements[0].id}`)
+        .set(auth())
+        .expect(204);
+      await post('h3.csv', csv([same, same], 'j'), 'Caja Uno').expect(201);
+      expect(await rows('HUECO')).toBe(2);
+    });
+
+    it('dos descargas solapadas a la vez no duplican', async () => {
+      const shared = row(80, 'A LA VEZ', '55,00');
+      const results = await Promise.all(
+        [0, 1, 2].map((n) =>
+          post(`p${n}.csv`, csv([shared, row(81 + n, `A LA VEZ ${n}`)], `p${n}`), 'Caja Uno'),
+        ),
+      );
+      expect(results.map((r) => r.status)).toEqual([201, 201, 201]);
+      expect(await rows('A LA VEZ')).toBe(1);
+    });
+
+    it('avisa al entrar por Norma 43 fechas que ya cubre un CSV', async () => {
+      await post(
+        'abril.csv',
+        csv([row(90, 'FORMATO CSV', '66,00'), row(95, 'FORMATO CSV INICIO')], 'n'),
+        'Caja Uno',
+      ).expect(201);
+      const yymmdd = (ago: number) => madridToday(-ago).slice(2).replace(/-/g, '');
+      const res = await http()
+        .post('/bank-statements/import')
+        .set(auth())
+        .send({
+          filename: 'extracto.n43',
+          content: buildN43File({
+            start: yymmdd(95),
+            end: yymmdd(90),
+            movements: [{ amountCents: 6600, date: yymmdd(90), concept: 'FORMATO N43' }],
+          }),
+        })
+        .expect(201);
+      expect(res.body.warnings).toContainEqual(expect.stringContaining('abril.csv'));
+    });
   });
 });

@@ -83,3 +83,42 @@ export function createTenantHostCheck(input: {
     return input.isVerifiedCustomDomain(host);
   };
 }
+
+/**
+ * Rutas que las webs de los negocios (dominio propio o subdominio) llaman desde
+ * el navegador: las públicas y las del área de clientes. No usan la cookie del
+ * panel.
+ */
+const TENANT_WEB_PATH = /^(?:\/v1)?\/(?:public|portal)(?:\/|$)/;
+
+export function isTenantWebPath(url: string): boolean {
+  return TENANT_WEB_PATH.test(url.split('?')[0] ?? '');
+}
+
+interface CorsOptions {
+  origin: ReturnType<typeof createCorsOrigin>;
+  credentials: true;
+}
+
+/**
+ * CORS según la ruta: los dominios propios y subdominios de los negocios solo
+ * entran en las rutas de `isTenantWebPath`; el resto del API (panel, super
+ * admin) solo admite los orígenes del panel. Con `protect: false`, los negocios
+ * entran en todas las rutas (comportamiento anterior).
+ */
+export function createCorsDelegate(input: {
+  panelOrigins: string[];
+  protect: boolean;
+  isTenantHost: (host: string) => Promise<boolean>;
+}): (req: { url?: string }, cb: (err: Error | null, options: CorsOptions) => void) => void {
+  const withTenants: CorsOptions = {
+    origin: createCorsOrigin(input.panelOrigins, input.isTenantHost),
+    credentials: true,
+  };
+  const panelOnly: CorsOptions = {
+    origin: createCorsOrigin(input.panelOrigins, () => Promise.resolve(false)),
+    credentials: true,
+  };
+  return (req, cb) =>
+    cb(null, !input.protect || isTenantWebPath(req.url ?? '') ? withTenants : panelOnly);
+}
