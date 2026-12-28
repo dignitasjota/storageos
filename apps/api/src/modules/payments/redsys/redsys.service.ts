@@ -16,6 +16,7 @@ import { wildcardSubdomainsActive } from '../../../common/platform-subdomains';
 import {
   PAYABLE_INVOICE_WHERE,
   assertNotInSepaRemittance,
+  assertNoUnappliedDebit,
 } from '../../../common/sepa-remittance-guard';
 import { tenantWebOrigin } from '../../../common/tenant-web-origin';
 import { InvoicesService } from '../../billing/invoices.service';
@@ -126,8 +127,9 @@ export class RedsysService {
         message: 'Ya hay un pago en curso para esta factura. Espera a que se confirme.',
       });
     }
-    // En una remesa SEPA sin confirmar: el banco la cobrará.
+    // En una remesa SEPA sin confirmar (el banco la cobrará) o ya cobrada sin aplicar.
     await assertNotInSepaRemittance(this.admin, invoiceId);
+    await assertNoUnappliedDebit(this.admin, invoiceId);
     // Céntimos enteros ANTES de restar: restar decimales y redondear después
     // arrastra el drift de coma flotante al importe enviado a Redsys.
     // Con su justificante de fianza (reserva online): un solo pago por el total.
@@ -190,6 +192,7 @@ export class RedsysService {
           });
         }
         await assertNotInSepaRemittance(this.admin, x.id);
+        await assertNoUnappliedDebit(this.admin, x.id);
         const xBundled = await this.admin.invoice.findMany({
           where: {
             tenantId,

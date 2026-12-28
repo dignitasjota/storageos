@@ -23,28 +23,63 @@ export async function assertNotInSepaRemittance(
   }
 }
 
+/** El banco lo cobró, pero falta aplicarlo a su factura o marcarlo como resuelto. */
+export const UNAPPLIED_DEBIT_ITEM = {
+  status: 'unapplied',
+  unappliedResolvedAt: null,
+} satisfies Prisma.SepaRemittanceItemWhereInput;
+
+/**
+ * El banco ya cobró un adeudo de esta factura y falta aplicarlo o resolverlo:
+ * no se reclama, ni se recarga, ni se vuelve a cobrar por una pasarela (409
+ * `sepa_debit_unapplied`). Registrar a mano un cobro sí se puede.
+ */
+export async function assertNoUnappliedDebit(
+  db: Pick<Prisma.TransactionClient, 'sepaRemittanceItem'>,
+  invoiceId: string,
+): Promise<void> {
+  const item = await db.sepaRemittanceItem.findFirst({
+    where: { invoiceId, ...UNAPPLIED_DEBIT_ITEM },
+    select: { remittance: { select: { name: true } } },
+  });
+  if (item) {
+    throw new ConflictException({
+      code: 'sepa_debit_unapplied',
+      message: `El banco ya cobró un adeudo de esta factura en la remesa «${item.remittance.name}» y falta aplicarlo: no se reclama ni se cobra otra vez hasta aplicarlo o marcarlo como resuelto en la remesa.`,
+    });
+  }
+}
+
 /**
  * Adeudo que impide presentar su factura en otra remesa: está en el banco, se
  * cobró, o el banco lo cobró y falta aplicarlo o devolver el dinero. Volver a
  * domiciliarla cobraría dos veces al inquilino.
  */
 export const UNSETTLED_DEBIT_ITEM = {
-  OR: [
-    { status: { in: ['pending', 'collected'] } },
-    { status: 'unapplied', unappliedResolvedAt: null },
-  ],
+  OR: [{ status: { in: ['pending', 'collected'] } }, UNAPPLIED_DEBIT_ITEM],
 } satisfies Prisma.SepaRemittanceItemWhereInput;
+
+/**
+ * Facturas sin un cobro que aún pueda entrar: ni un pago por pasarela en curso
+ * ni un adeudo en una remesa sin confirmar. Es lo que mira anular un documento
+ * (un adeudo cobrado sin aplicar no lo impide: ese dinero se devuelve).
+ */
+const NO_INCOMING_PAYMENT = {
+  payments: { none: { status: { in: ['pending', 'processing'] } } },
+  sepaRemittanceItems: { none: { status: 'pending' } },
+} satisfies Prisma.InvoiceWhereInput;
 
 /**
  * Filtro Prisma de facturas que NO tienen un cobro en marcha: ni un pago por
  * pasarela en curso (`pending`/`processing`, p. ej. un adeudo SEPA que liquida
- * en días) ni un adeudo en una remesa SEPA sin confirmar. Lo usan el control de
+ * en días), ni un adeudo en una remesa SEPA sin confirmar, ni uno que el banco
+ * cobró y falta aplicar o resolver. Lo usan el control de
  * impagos y la caducidad de las reservas online para no reclamar, recargar,
  * cortar el acceso ni cancelar algo que el inquilino ya está pagando.
  */
 export const NO_PAYMENT_IN_FLIGHT = {
   payments: { none: { status: { in: ['pending', 'processing'] } } },
-  sepaRemittanceItems: { none: { status: 'pending' } },
+  sepaRemittanceItems: { none: { OR: [{ status: 'pending' }, UNAPPLIED_DEBIT_ITEM] } },
 } satisfies Prisma.InvoiceWhereInput;
 
 /**
@@ -60,7 +95,16 @@ export const PAYABLE_INVOICE_WHERE = {
   ],
 } satisfies Prisma.InvoiceWhereInput;
 
-/** ¿Tiene la factura un cobro en marcha (pasarela en curso o remesa SEPA pendiente)? */
+/** ¿Puede entrar aún un cobro de esta factura (pasarela en curso o remesa sin confirmar)? */
+export async function hasIncomingPayment(
+  db: Pick<Prisma.TransactionClient, 'invoice'>,
+  invoiceId: string,
+): Promise<boolean> {
+  const settled = await db.invoice.count({ where: { id: invoiceId, ...NO_INCOMING_PAYMENT } });
+  return settled === 0;
+}
+
+/** ¿Tiene la factura un cobro en marcha (ver `NO_PAYMENT_IN_FLIGHT`)? */
 export async function hasPaymentInFlight(
   db: Pick<Prisma.TransactionClient, 'invoice'>,
   invoiceId: string,

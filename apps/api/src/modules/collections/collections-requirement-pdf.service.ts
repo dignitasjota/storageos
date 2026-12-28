@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
   OnModuleDestroy,
@@ -14,6 +15,7 @@ import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { toCents } from '../../common/money';
 import { tenantPortalLoginUrl } from '../../common/portal-url';
 import { IdlePdfBrowser } from '../../common/puppeteer';
+import { UNAPPLIED_DEBIT_ITEM } from '../../common/sepa-remittance-guard';
 import { PrismaService } from '../database/prisma.service';
 import { FilesService } from '../files/files.service';
 
@@ -229,6 +231,8 @@ export class CollectionsRequirementPdfService implements OnModuleDestroy {
           kind: RECEIVABLE_KIND,
           deletedAt: null,
           OR: [{ status: 'overdue' }, { status: 'issued', dueDate: { lt: today } }],
+          // Lo que el banco ya cobró y falta aplicar no se le reclama.
+          sepaRemittanceItems: { none: UNAPPLIED_DEBIT_ITEM },
         },
         select: {
           invoiceNumber: true,
@@ -255,6 +259,18 @@ export class CollectionsRequirementPdfService implements OnModuleDestroy {
           pendingCents: Math.max(0, toCents(inv.total) - toCents(inv.amountPaid)),
         }))
         .filter((l) => l.pendingCents > 0);
+      if (lines.length === 0) {
+        const unapplied = await tx.sepaRemittanceItem.count({
+          where: { invoice: { contractId: row.contractId }, ...UNAPPLIED_DEBIT_ITEM },
+        });
+        if (unapplied > 0) {
+          throw new ConflictException({
+            code: 'sepa_debit_unapplied',
+            message:
+              'El banco ya cobró lo que debe en una remesa SEPA y falta aplicarlo: aplícalo o márcalo como resuelto en la remesa antes de requerirle el pago.',
+          });
+        }
+      }
       const debtCents = lines.reduce((s, l) => s + l.pendingCents, 0);
       const owner = row.contract?.owner ?? null;
       const ownerAddress = owner

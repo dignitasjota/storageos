@@ -65,6 +65,8 @@ export interface InvoiceCollectionDto {
   inFlight: boolean;
   /** En una remesa SEPA aún sin confirmar. */
   inRemittance: boolean;
+  /** El banco cobró un adeudo suyo y falta aplicarlo o resolverlo: no se reclama. */
+  unappliedDebit: boolean;
   /** En un plan de pagos activo. */
   inPaymentPlan: boolean;
   /** Último recordatorio de pago enviado (ISO). */
