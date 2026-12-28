@@ -27,6 +27,7 @@ import { assertFacilityAllowed, assertWholeBusiness } from '../../common/facilit
 import { todayInTimezone, zonedDayStart, zonedNextDayStart } from '../../common/format';
 import { wildcardSubdomainsActive } from '../../common/platform-subdomains';
 import { tenantPublicUrl, type TenantWebRef } from '../../common/tenant-web-origin';
+import { MONTHLY_FEE_SELECT, monthlyFee } from '../analytics/analytics-scope';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 import { QUEUE_BILLING } from '../queues/queues.module';
@@ -759,8 +760,7 @@ export class MarketingChannelsService {
                 id: true,
                 status: true,
                 promotionId: true,
-                priceMonthly: true,
-                discountAmount: true,
+                ...MONTHLY_FEE_SELECT,
               },
             }),
             // Reservas online del periodo: las caducadas se cancelan y no cuentan.
@@ -934,7 +934,7 @@ export class MarketingChannelsService {
               const k = contractById.get(cid);
               if (k && (k.status === 'active' || k.status === 'ending')) {
                 liveCount += 1;
-                mrr += Math.max(0, num(k.priceMonthly) - num(k.discountAmount));
+                mrr += monthlyFee(k);
               }
               const paid = paidBy.get(cid) ?? 0;
               if (paid > 0) paidCount += 1;

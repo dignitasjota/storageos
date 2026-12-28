@@ -25,7 +25,7 @@ import {
 } from './analytics-scope';
 import {
   CASH_METHOD_WHERE,
-  collectedWhere,
+  collectedFilter,
   currentYearMonth,
   INVOICED_SELECT,
   invoicedAmount,
@@ -37,6 +37,7 @@ import {
   zonedMonthKey,
   zonedMonthStart,
 } from './business-metrics';
+import { cashEntries } from './cash-flow';
 
 import type { Prisma } from '@storageos/database';
 import type {
@@ -684,13 +685,11 @@ export class AnalyticsService {
           ),
           select: INVOICED_SELECT,
         }),
-        tx.payment.findMany({
-          where: collectedWhere(
-            scope,
-            zonedMonthStart(first.year, first.month, timezone),
-            zonedMonthStart(last.year, last.month + 1, timezone),
-          ),
-          select: { paidAt: true, amount: true, refundedAmount: true },
+        cashEntries(tx, {
+          from: zonedMonthStart(first.year, first.month, timezone),
+          to: zonedMonthStart(last.year, last.month + 1, timezone),
+          where: collectedFilter(scope),
+          select: {},
         }),
       ]);
       return { list, invoices, payments, timezone };
@@ -703,13 +702,9 @@ export class AnalyticsService {
       invoicedByKey.set(key, (invoicedByKey.get(key) ?? 0) + invoicedAmount(inv));
     }
     const collectedByKey = new Map<string, number>();
-    for (const p of payments) {
-      if (!p.paidAt) continue;
-      const key = zonedMonthKey(p.paidAt, timezone);
-      collectedByKey.set(
-        key,
-        (collectedByKey.get(key) ?? 0) + Number(p.amount) - Number(p.refundedAmount),
-      );
+    for (const e of payments) {
+      const key = zonedMonthKey(e.at, timezone);
+      collectedByKey.set(key, (collectedByKey.get(key) ?? 0) + e.cents / 100);
     }
 
     const round2 = (n: number) => Math.round(n * 100) / 100;

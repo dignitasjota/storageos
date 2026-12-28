@@ -4,11 +4,12 @@ import { todayInTimezone, zonedDayStart } from '../../common/format';
 import { ALL_FACILITIES } from '../analytics/analytics-scope';
 import { AnalyticsTrendsService } from '../analytics/analytics-trends.service';
 import {
-  collectedWhere,
+  collectedFilter,
   contractMoveRows,
   tenantTimezone,
   unitCounts,
 } from '../analytics/business-metrics';
+import { cashEntries } from '../analytics/cash-flow';
 import { PrismaService } from '../database/prisma.service';
 
 import type { SuccessStoryComputedValue } from '@storageos/shared';
@@ -30,7 +31,7 @@ const plural = (n: number, one: string, many: string) =>
  * Cada cifra usa la definición que ya existe en la aplicación para no contar
  * otra cosa que el negocio ve en su panel: `unitCounts` (Analítica →
  * Ocupación), `getOccupancyHistory` (ocupación mes a mes), `contractMoveRows`
- * (altas de Analítica → Bajas), `collectedWhere` («Cobrado» del Resumen). Las
+ * (altas de Analítica → Bajas), `collectedFilter` («Cobrado» del Resumen). Las
  * consultas van con el contexto del tenant (RLS): esas definiciones no filtran
  * por tenant porque cuentan con él.
  */
@@ -91,9 +92,11 @@ export class SuccessStoryMetricsService {
           },
           select: { dueDate: true, paidAt: true, status: true },
         }),
-        tx.payment.findMany({
-          where: collectedWhere(ALL_FACILITIES, from, now),
-          select: { amount: true, refundedAmount: true, gateway: true, methodType: true },
+        cashEntries(tx, {
+          from,
+          to: now,
+          where: collectedFilter(ALL_FACILITIES),
+          select: { gateway: true, methodType: true },
         }),
       ]);
 
@@ -163,10 +166,9 @@ export class SuccessStoryMetricsService {
       // por domiciliación SEPA, frente a todo lo cobrado (neto de devoluciones).
       let totalCents = 0;
       let autoCents = 0;
-      for (const p of collected) {
-        const net = Math.round(Number(p.amount) * 100) - Math.round(Number(p.refundedAmount) * 100);
-        totalCents += net;
-        if (p.gateway !== 'manual' || p.methodType === 'sepa_debit') autoCents += net;
+      for (const { payment: p, cents } of collected) {
+        totalCents += cents;
+        if (p.gateway !== 'manual' || p.methodType === 'sepa_debit') autoCents += cents;
       }
 
       const moveIns = moveInIds.length;

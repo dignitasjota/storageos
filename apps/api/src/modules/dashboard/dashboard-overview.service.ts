@@ -495,12 +495,8 @@ export class DashboardOverviewService {
         tx.expense.aggregate({
           where: {
             expenseDate: { gte: new Date(from), lt: new Date(to) },
-            // Sin local elegido entran también los gastos generales.
-            ...(scope.explicit
-              ? { facilityId: { in: scope.ids ?? [] } }
-              : scope.ids
-                ? { OR: [{ facilityId: { in: scope.ids } }, { facilityId: null }] }
-                : {}),
+            // Los gastos generales solo cuentan para quien ve toda la empresa.
+            ...(scope.ids ? { facilityId: { in: scope.ids } } : {}),
           },
           _sum: { amount: true },
         }),

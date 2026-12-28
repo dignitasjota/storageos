@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 
-import { toCents } from '../../../common/money';
 import { invoiceWhere } from '../../analytics/analytics-scope';
 import { CASH_METHOD_WHERE, zonedMonthStart } from '../../analytics/business-metrics';
+import { cashEntries } from '../../analytics/cash-flow';
 import { PrismaService } from '../../database/prisma.service';
 
 import {
@@ -16,6 +16,8 @@ import {
 } from './report-helpers';
 
 import type { ReportGenerator, ReportGeneratorContext, ReportResult } from './types';
+
+const ENTRY_LABELS = { collected: '', refunded: 'Devolución · ', returned: 'Devuelto · ' };
 
 /** Cobros de un mes con su forma de pago. Las fianzas van aparte del total. */
 @Injectable()
@@ -43,25 +45,18 @@ export class CollectionsMonthGenerator implements ReportGenerator {
     const tz = ctx.timezone;
     const from = zonedMonthStart(start.getUTCFullYear(), start.getUTCMonth() + 1, tz);
     const to = zonedMonthStart(start.getUTCFullYear(), start.getUTCMonth() + 2, tz);
-    const payments = await this.prisma.withTenant(
+    const entries = await this.prisma.withTenant(
       (tx) =>
-        tx.payment.findMany({
-          where: {
-            status: { in: ['succeeded', 'partially_refunded', 'refunded'] },
-            paidAt: { gte: from, lt: to },
-            // Sin compensaciones ni fianzas aplicadas (no es dinero nuevo).
-            methodType: CASH_METHOD_WHERE,
-            invoice: invoiceWhere(ctx.scope),
-          },
+        cashEntries(tx, {
+          from,
+          to,
+          // Sin compensaciones ni fianzas aplicadas (no es dinero nuevo).
+          where: { methodType: CASH_METHOD_WHERE, invoice: invoiceWhere(ctx.scope) },
           select: {
-            paidAt: true,
-            amount: true,
-            refundedAmount: true,
             methodType: true,
             invoice: { select: { invoiceNumber: true, kind: true, customerNameSnapshot: true } },
             customer: { select: CUSTOMER_NAME_SELECT },
           },
-          orderBy: { paidAt: 'asc' },
         }),
       ctx.tenantId,
     );
@@ -69,8 +64,9 @@ export class CollectionsMonthGenerator implements ReportGenerator {
     const byMethod = new Map<string, number>();
     let rentCents = 0;
     let depositCents = 0;
-    const rows = payments.map((p) => {
-      const cents = toCents(p.amount) - toCents(p.refundedAmount ?? 0);
+    // Cada devolución va en su propia fila, en negativo y en su fecha.
+    const rows = entries.map((entry) => {
+      const { payment: p, cents } = entry;
       const deposit = p.invoice?.kind === 'deposit_receipt';
       const method = PAYMENT_METHOD_LABELS[p.methodType] ?? p.methodType;
       if (deposit) {
@@ -80,9 +76,9 @@ export class CollectionsMonthGenerator implements ReportGenerator {
         byMethod.set(method, (byMethod.get(method) ?? 0) + cents);
       }
       return {
-        date: p.paidAt ? dayLabel(zonedDayKey(p.paidAt, tz)) : '—',
+        date: dayLabel(zonedDayKey(entry.at, tz)),
         invoice: p.invoice?.invoiceNumber ?? '—',
-        concept: deposit ? 'Fianza' : 'Factura',
+        concept: `${ENTRY_LABELS[entry.kind]}${deposit ? 'Fianza' : 'Factura'}`,
         customer: p.customer
           ? customerDisplay(p.customer)
           : (p.invoice?.customerNameSnapshot ?? '—'),
@@ -99,7 +95,7 @@ export class CollectionsMonthGenerator implements ReportGenerator {
       columns: [
         { key: 'date', label: 'Fecha', width: 12 },
         { key: 'invoice', label: 'Documento', width: 20 },
-        { key: 'concept', label: 'Concepto', width: 10 },
+        { key: 'concept', label: 'Concepto', width: 20 },
         { key: 'customer', label: 'Inquilino', width: 30 },
         { key: 'method', label: 'Forma de pago', width: 16 },
         { key: 'amount', label: 'Importe', type: 'currency', align: 'right' },
