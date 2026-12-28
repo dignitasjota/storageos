@@ -63,10 +63,10 @@ describe('Revisión de facturación (e2e)', () => {
       return issued.body.invoiceNumber as string;
     };
 
-    expect(await issueOn('2026-12-30')).toMatch(/\/2026\/00001$/);
-    expect(await issueOn('2026-12-31')).toMatch(/\/2026\/00002$/);
-    expect(await issueOn('2027-01-04')).toMatch(/\/2027\/00001$/);
-    expect(await issueOn('2027-01-05')).toMatch(/\/2027\/00002$/);
+    expect(await issueOn('2024-12-30')).toMatch(/\/2024\/00001$/);
+    expect(await issueOn('2024-12-31')).toMatch(/\/2024\/00002$/);
+    expect(await issueOn('2025-01-04')).toMatch(/\/2025\/00001$/);
+    expect(await issueOn('2025-01-05')).toMatch(/\/2025\/00002$/);
   });
 
   it('los pagos de varios meses vencen con el plazo del negocio desde que se emiten', async () => {
