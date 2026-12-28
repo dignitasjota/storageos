@@ -1,6 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import { neverSent, WhatsappUncertainError } from '../../../common/whatsapp-uncertain';
+
 import {
   WhatsAppProvider,
   type SendWhatsAppArgs,
@@ -11,6 +13,8 @@ import type { Env } from '../../../config/env.schema';
 
 /** Versión de la Graph API de Meta. */
 const GRAPH_API_VERSION = 'v21.0';
+/** La misma espera que el cliente de los números de los negocios. */
+const TIMEOUT_MS = 10_000;
 
 interface MetaSendResponse {
   messages?: { id: string }[];
@@ -28,7 +32,8 @@ interface MetaSendResponse {
  *     aprobada en Meta Business.
  *
  * Mismo patrón que `ResendEmailProvider`: si la API responde error, lanzamos
- * para que el outbox marque `failed` y reintente (la cola ya hace retry).
+ * para que el outbox marque `failed` y reintente (la cola ya hace retry). Si no
+ * hay una respuesta clara, `WhatsappUncertainError`: pudo llegar y no se repite.
  */
 @Injectable()
 export class MetaWabaProvider extends WhatsAppProvider {
@@ -68,15 +73,21 @@ export class MetaWabaProvider extends WhatsAppProvider {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
       });
     } catch (err) {
+      if (!neverSent(err)) {
+        this.logger.error(`[whatsapp:meta] envio a ${args.to} sin respuesta`);
+        throw new WhatsappUncertainError();
+      }
       throw new Error(
         `[whatsapp:meta] error de red: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
 
-    const json = (await res.json().catch(() => ({}))) as MetaSendResponse;
+    const json = ((await res.json().catch(() => ({}))) ?? {}) as MetaSendResponse;
     if (!res.ok) {
+      if (res.status >= 500 && !json.error) throw new WhatsappUncertainError();
       const detail = json.error?.message ?? `HTTP ${res.status}`;
       this.logger.error(`[whatsapp:meta] envio a ${args.to} fallido: ${detail}`);
       throw new Error(`[whatsapp:meta] envio fallido: ${detail}`);

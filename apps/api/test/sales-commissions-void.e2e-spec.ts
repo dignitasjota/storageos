@@ -334,6 +334,194 @@ describe('Comisiones ante anulaciones y concurrencia (e2e)', () => {
     await db.platformLead.delete({ where: { id: lead.id } });
   });
 
+  /** Deja un pago devuelto (entero si no se dice cuánto) o deshace la devolución. */
+  const refund = async (tenantId: string, id: string, refunded?: number) => {
+    const row = await db.tenantSubscriptionPayment.findUniqueOrThrow({ where: { id } });
+    const amount = refunded ?? Number(row.amount);
+    const status =
+      amount === 0 ? 'paid' : amount < Number(row.amount) ? 'partially_refunded' : 'refunded';
+    await db.tenantSubscriptionPayment.update({
+      where: { id },
+      data: { status, refundedAmount: amount, refundedAt: amount > 0 ? new Date() : null },
+    });
+    await commissions.computeTenant(tenantId);
+    await commissions.computeTenant(tenantId);
+  };
+
+  /** Cliente que ya pagó y contrata después un extra aprobado (fijo de 20 €). */
+  async function clientWithExtra(rep: string, paidDaysAgo: number, extraDaysAgo: number) {
+    const tenantId = await newClient(rep, 60);
+    await pay(tenantId, { paidAt: new Date(Date.now() - paidDaysAgo * DAY) });
+    const assigned = await db.tenantSubscriptionAddon.create({
+      data: {
+        tenantId,
+        addonId,
+        priceMonthly: 20,
+        quantity: 1,
+        createdAt: new Date(Date.now() - extraDaysAgo * DAY),
+      },
+    });
+    await db.salesAddonClaim.create({
+      data: {
+        tenantId,
+        tenantAddonId: assigned.id,
+        addonId,
+        repId: rep,
+        status: 'approved',
+        partOfSale: false,
+      },
+    });
+    const charge = (daysAgo = 0) =>
+      pay(tenantId, {
+        provider: 'manual',
+        amount: 24.2,
+        description: `Extra: Extra void ${STAMP}`,
+        paidAt: new Date(Date.now() - daysAgo * DAY),
+      });
+    return { tenantId, charge };
+  }
+
+  const fixedOf = (tenantId: string, kind: string) =>
+    db.salesCommissionItem.findFirst({ where: { tenantId, kind } });
+
+  it('el fijo de un extra se retira al devolver entero su cobro, no en parte', async () => {
+    const rep = await newRep();
+    const { tenantId, charge } = await clientWithExtra(rep, 5, 1);
+    const first = await charge();
+    await commissions.computeTenant(tenantId);
+    expect(await approvedSum(tenantId)).toBeCloseTo(60 + 2 + 20, 2);
+
+    // En parte: baja el %, el fijo sigue.
+    await refund(tenantId, first.id, 12.1);
+    expect((await fixedOf(tenantId, 'addon_sale'))?.status).toBe('approved');
+    expect(await approvedSum(tenantId)).toBeCloseTo(60 + 1 + 20, 2);
+
+    await refund(tenantId, first.id);
+    expect(await fixedOf(tenantId, 'addon_sale')).toMatchObject({
+      status: 'rejected',
+      decisionNote: 'Se ha devuelto su cobro',
+    });
+    expect(await approvedSum(tenantId)).toBeCloseTo(60, 2);
+
+    // La devolución se deshace (reclamación ganada): vuelve.
+    await refund(tenantId, first.id, 0);
+    expect((await fixedOf(tenantId, 'addon_sale'))?.status).toBe('approved');
+    expect(await approvedSum(tenantId)).toBeCloseTo(82, 2);
+
+    // Con otro cobro del extra que sigue en pie, el fijo se mantiene.
+    await charge();
+    await refund(tenantId, first.id);
+    expect((await fixedOf(tenantId, 'addon_sale'))?.status).toBe('approved');
+    expect(await approvedSum(tenantId)).toBeCloseTo(82, 2);
+    expect(
+      await db.salesCommissionItem.count({ where: { tenantId, kind: { in: ['addon_sale'] } } }),
+    ).toBe(1);
+  });
+
+  it('un extra cuyo único cobro ya se ha devuelto no genera su fijo', async () => {
+    const rep = await newRep();
+    const { tenantId, charge } = await clientWithExtra(rep, 5, 1);
+    const first = await charge();
+    await refund(tenantId, first.id);
+    expect(await fixedOf(tenantId, 'addon_sale')).toBeNull();
+    await charge();
+    await commissions.computeTenant(tenantId);
+    expect((await fixedOf(tenantId, 'addon_sale'))?.status).toBe('approved');
+  });
+
+  it('fijo de un extra ya liquidado: el descuento va en una partida nueva, una vez', async () => {
+    const rep = await newRep();
+    const { tenantId, charge } = await clientWithExtra(rep, 45, 40);
+    const first = await charge(35);
+    await commissions.computeTenant(tenantId);
+    const last = await settle(rep, madridMonth());
+    expect(last.status).toBe(201);
+    const settledItems = () =>
+      db.salesCommissionItem.findMany({
+        where: { settlementId: last.body.id },
+        orderBy: { id: 'asc' },
+      });
+    const before = await settledItems();
+    expect(before.some((i) => i.kind === 'addon_sale')).toBe(true);
+    // Lo ya cerrado del mes no se toca: tramo y bonus siguen como estaban.
+    const closed = await db.salesCommissionItem.createManyAndReturn({
+      data: ['tier', 'bonus'].map((kind) => ({
+        repId: rep,
+        kind,
+        description: `Cierre ${kind}`,
+        month: madridMonth(-1),
+        amount: 15,
+        status: 'approved',
+      })),
+    });
+
+    await refund(tenantId, first.id);
+    await Promise.all(Array.from({ length: 4 }, () => commissions.computeTenant(tenantId)));
+    expect(await settledItems()).toEqual(before);
+    const pending = (await itemsOf(tenantId)).filter((i) => !i.settlementId);
+    expect(pending.map((i) => Number(i.amount)).sort((a, b) => a - b)).toEqual([-20, -2]);
+    expect(
+      await db.salesCommissionItem.findMany({
+        where: { id: { in: closed.map((c) => c.id) } },
+        orderBy: { kind: 'desc' },
+      }),
+    ).toEqual(closed);
+
+    // Si vuelve a cobrarse, se reintegra una sola vez.
+    await refund(tenantId, first.id, 0);
+    expect(await approvedSum(tenantId)).toBeCloseTo(82, 2);
+  });
+
+  it('el fijo por recuperar un cliente se retira al devolver entero el pago de su vuelta', async () => {
+    const rep = await newRep();
+    const tenantId = await newClient(rep, 60);
+    await pay(tenantId, { paidAt: new Date(Date.now() - 50 * DAY) });
+    const paidAt = new Date(Date.now() - 2 * DAY);
+    const back = await pay(tenantId, { paidAt });
+    const lead = await db.platformLead.create({
+      data: { status: 'customer', source: 'admin', companyName: `Devuelve ${STAMP}`, tenantId },
+    });
+    await db.salesRecovery.create({
+      data: {
+        leadId: lead.id,
+        repId: rep,
+        tenantId,
+        kind: 'client',
+        archivedAt: new Date(Date.now() - 10 * DAY),
+        recoveredAt: paidAt,
+        wonAt: paidAt,
+      },
+    });
+    await commissions.computeTenant(tenantId);
+    expect(await approvedSum(tenantId)).toBeCloseTo(90, 2);
+
+    await refund(tenantId, back.id, 60.5);
+    expect((await fixedOf(tenantId, 'recovery'))?.status).toBe('approved');
+    expect(await approvedSum(tenantId)).toBeCloseTo(87.5, 2);
+
+    // La venta original sigue: solo se pierde lo de la vuelta.
+    await refund(tenantId, back.id);
+    expect(await fixedOf(tenantId, 'recovery')).toMatchObject({
+      status: 'rejected',
+      decisionNote: 'Se han devuelto los pagos de su vuelta',
+    });
+    expect((await fixedOf(tenantId, 'sale'))?.status).toBe('approved');
+    expect(await approvedSum(tenantId)).toBeCloseTo(60, 2);
+
+    // Paga de nuevo: vuelve; ya liquidada, la devolución va en un descuento.
+    const again = await pay(tenantId);
+    await commissions.computeTenant(tenantId);
+    expect(await approvedSum(tenantId)).toBeCloseTo(90, 2);
+    expect((await settle(rep)).status).toBe(201);
+    await refund(tenantId, again.id);
+    const pending = (await itemsOf(tenantId)).filter(
+      (i) => !i.settlementId && i.status === 'approved',
+    );
+    expect(pending.map((i) => Number(i.amount)).sort((a, b) => a - b)).toEqual([-25, -5]);
+    expect((await fixedOf(tenantId, 'recovery'))?.status).toBe('approved');
+    await db.platformLead.delete({ where: { id: lead.id } });
+  });
+
   it('recálculos a la vez: una partida por cobro y un solo descuento', async () => {
     const rep = await newRep();
     const tenantId = await newClient(rep);

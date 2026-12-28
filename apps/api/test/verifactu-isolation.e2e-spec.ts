@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import request from 'supertest';
 
 import { AEAT_CLIENT, type AeatClient } from '../src/modules/billing/aeat-client';
@@ -25,7 +27,7 @@ const FAULT = 'aeat_fault: Codigo[4102].El XML no cumple el esquema.';
 
 /**
  * La AEAT devuelve el envío entero (SoapFault) si un registro está mal formado:
- * se busca de uno en uno, se aparta y lo demás sigue saliendo. La AEAT se
+ * se busca por mitades, se aparta y lo demás sigue saliendo. La AEAT se
  * simula con su espera de 60 segundos; el reloj se adelanta a mano.
  */
 describe('Veri*Factu: apartar el registro que tumba el lote (e2e)', () => {
@@ -127,7 +129,7 @@ describe('Veri*Factu: apartar el registro que tumba el lote (e2e)', () => {
       const before = await emitter();
       const waits = [before.nextSendAt, before.retryAt].map((d) => d?.getTime() ?? 0);
       // Nunca antes de lo que pide la AEAT.
-      expect(Math.max(...waits)).toBeGreaterThan(Date.now() + 40_000);
+      expect(Math.max(...waits)).toBeGreaterThan(before.updatedAt.getTime() + 50_000);
       const sent = sim.calls.length;
       expect(await app.get(VerifactuService).sendPending(owner.tenantId, null)).toMatchObject({
         submissions: 0,
@@ -167,30 +169,35 @@ describe('Veri*Factu: apartar el registro que tumba el lote (e2e)', () => {
     const chain = await s.chain();
 
     expect(await s.next()).toBe('ABCDE');
-    expect((await s.emitter()).isolatingSince).not.toBeNull();
-    // A falla sola: aún podría ser cosa del emisor, así que no se rechaza.
+    expect(await s.emitter()).toMatchObject({ isolationSpan: 5 });
+    // Se parte por la mitad.
+    expect(await s.next()).toBe('ABC');
+    expect(await s.next()).toBe('AB');
+    // A falla sola tras otro fallo: aún podría ser cosa del emisor.
     expect(await s.next()).toBe('A');
     expect((await s.statuses()).A).toBe('error');
     expect(await s.next()).toBe('B');
-    // El resto del mensaje es válido. Un corte no aparta a nadie…
+    // Un corte no aparta a nadie, y después hay que ver que la AEAT procesa…
     s.sim.mode = 'timeout';
     expect(await s.next()).toBe('A');
-    expect((await s.statuses()).A).toBe('error');
-    // …que la AEAT vuelva a devolverla sola, sí.
     s.sim.mode = 'ok';
+    expect(await s.next()).toBe('C');
+    expect((await s.statuses()).A).toBe('error');
+    // …para que, si la vuelve a devolver sola, se aparte.
     expect(await s.next()).toBe('A');
-    expect(await s.statuses()).toMatchObject({ A: 'rejected', B: 'accepted' });
+    expect(await s.statuses()).toMatchObject({ A: 'rejected', B: 'accepted', C: 'accepted' });
     expect(await s.emitter()).toMatchObject({
       isolatingSince: null,
       isolationOkAt: null,
+      isolationSpan: null,
       consecutiveFailures: 0,
       lastError: null,
     });
     // De vuelta a los lotes, hasta el siguiente que falle.
-    expect(await s.next()).toBe('CDE');
-    expect(await s.next()).toBe('C');
+    expect(await s.next()).toBe('DE');
     expect(await s.next()).toBe('D');
     expect(await s.next()).toBe('E');
+    expect(await s.next()).toBe('D');
     expect(await s.statuses()).toEqual({
       A: 'rejected',
       B: 'accepted',
@@ -223,6 +230,7 @@ describe('Veri*Factu: apartar el registro que tumba el lote (e2e)', () => {
     const s = await scenario('vfisob', 3);
     s.sim.mode = 'fault';
     expect(await s.next()).toBe('ABC');
+    expect(await s.next()).toBe('AB');
     expect(await s.next()).toBe('A');
     expect(await s.next()).toBe('B');
     expect(await s.next()).toBe('C');
@@ -240,6 +248,7 @@ describe('Veri*Factu: apartar el registro que tumba el lote (e2e)', () => {
     const s = await scenario('vfisoc', 4);
     s.sim.mode = 'fault';
     expect(await s.next()).toBe('ABCD');
+    expect(await s.next()).toBe('AB');
     expect(await s.next()).toBe('A');
     s.sim.mode = 'ok';
     expect(await s.next()).toBe('B');
@@ -252,6 +261,118 @@ describe('Veri*Factu: apartar el registro que tumba el lote (e2e)', () => {
       C: 'accepted',
       D: 'accepted',
     });
+  });
+
+  it('un fallo general que empieza en plena búsqueda no rechaza a nadie', async () => {
+    const s = await scenario('vfisoe', 4);
+    s.sim.bad = new Set(['D']);
+    expect(await s.next()).toBe('ABCD');
+    expect(await s.next()).toBe('AB');
+    s.sim.mode = 'timeout';
+    expect(await s.next()).toBe('C');
+    s.sim.mode = 'fault';
+    expect(await s.next()).toBe('C');
+    expect(await s.next()).toBe('D');
+    expect(await s.next()).toBe('CD');
+    expect(await s.statuses()).toEqual({
+      A: 'accepted',
+      B: 'accepted',
+      C: 'error',
+      D: 'error',
+    });
+  });
+
+  it('una búsqueda de uno en uno empezada antes de la actualización termina bien', async () => {
+    const s = await scenario('vfisof', 4);
+    s.sim.bad = new Set(['B']);
+    expect(await s.next()).toBe('ABCD');
+    // Como la dejaba la versión anterior: sin tramo; B ya falló sola.
+    const { id, tenantId, isolatingSince } = await s.emitter();
+    await admin.verifactuEmitter.update({ where: { id }, data: { isolationSpan: null } });
+    await admin.verifactuRecord.updateMany({
+      where: { tenantId, invoiceId: s.ids.B! },
+      data: { aloneFaultAt: new Date(isolatingSince!.getTime() + 1) },
+    });
+    expect(await s.next()).toBe('A');
+    expect(await s.next()).toBe('B');
+    expect((await s.statuses()).B).toBe('rejected');
+    expect(await s.next()).toBe('CD');
+    expect((await s.statuses()).D).toBe('accepted');
+  });
+
+  it('…y también si aún no había fallado ninguno solo', async () => {
+    const s = await scenario('vfisog', 4);
+    s.sim.bad = new Set(['D']);
+    expect(await s.next()).toBe('ABCD');
+    const { id } = await s.emitter();
+    await admin.verifactuEmitter.update({
+      where: { id },
+      data: { isolationSpan: null, isolationOkAt: new Date() },
+    });
+    expect(await s.next()).toBe('AB');
+    expect(await s.next()).toBe('C');
+    expect(await s.next()).toBe('D');
+    expect((await s.statuses()).D).toBe('rejected');
+  });
+
+  // Peor caso con 200 registros: el primero (12 envíos) y el primero y el tercero (23).
+  it.each([
+    [[1], 12],
+    [[200], 9],
+    [[1, 3], 23],
+    [[100, 137], 19],
+  ])('en un lote de 200 con %j mal formados, los encuentra', async (bad, sends) => {
+    const s = await scenario(`vfisoh${bad.join('x')}`, 1);
+    const { id, tenantId, invoiceId, kind, chainSeq, hash, recordTimestamp } =
+      await admin.verifactuRecord.findFirstOrThrow({ where: { invoiceId: s.ids.A! } });
+    const base = { tenantId, invoiceId, kind, chainSeq, hash, recordTimestamp };
+    const ids = [id];
+    for (let i = 1; i < 200; i++) ids.push(randomUUID());
+    await admin.verifactuRecord.createMany({
+      data: ids
+        .slice(1)
+        .map((recordId, i) => ({ ...base, id: recordId, chainSeq: base.chainSeq + 1 + i })),
+    });
+    const culprits = bad.map((n) => ids[n - 1]!);
+    const order: string[] = [];
+    let count = 0;
+    jest.spyOn(aeat, 'sendBatch').mockImplementation(async (args) => {
+      count += 1;
+      const seqs = args.recordIds.map((r) => ids.indexOf(r));
+      expect(seqs).toEqual([...seqs].sort((x, y) => x - y));
+      if (args.recordIds.some((r) => culprits.includes(r))) return failed(args, FAULT, true);
+      order.push(...args.recordIds);
+      return {
+        outcome: 'sent',
+        emitterTaxId: 'B12345674',
+        recordCount: args.recordIds.length,
+        status: 'accepted',
+        csv: 'CSV',
+        waitSeconds: 60,
+        results: Object.fromEntries(
+          args.recordIds.map((id) => [id, { status: 'accepted' as const, csv: 'CSV' }]),
+        ),
+      };
+    });
+    const where = {
+      tenantId: base.tenantId,
+      status: { in: ['pending' as const, 'error' as const] },
+    };
+    while (count < 40 && (await admin.verifactuRecord.count({ where })) > 0) {
+      const past = new Date(Date.now() - 1_000);
+      await admin.verifactuEmitter.updateMany({
+        where: { tenantId: base.tenantId },
+        data: { nextSendAt: past, retryAt: past },
+      });
+      await app.get(VerifactuService).sendPending(base.tenantId, null);
+    }
+    const rejected = await admin.verifactuRecord.findMany({
+      where: { tenantId: base.tenantId, status: 'rejected' },
+      select: { id: true },
+    });
+    expect(rejected.map((r) => r.id).sort()).toEqual([...culprits].sort());
+    expect(order).toHaveLength(200 - bad.length);
+    expect(count).toBe(sends);
   });
 
   it('un corte de conexión del lote no abre la búsqueda', async () => {

@@ -214,8 +214,24 @@ export interface BankTransactionDto {
   canUndo: boolean;
 }
 
+/**
+ * Factura pendiente con un adeudo SEPA que el banco cobró y falta aplicar o
+ * resolver: no se concilia sola ni se sugiere (el ingreso puede ser ese mismo
+ * cobro). A mano sí se puede.
+ */
+export interface BankUnappliedDebitDto {
+  invoiceId: string;
+  invoiceNumber: string;
+  customerName: string;
+  amountPending: number;
+  remittanceId: string;
+  remittanceName: string;
+}
+
 export interface BankStatementDetailDto extends BankStatementDto {
   transactions: BankTransactionDto[];
+  /** Solo si el extracto tiene abonos sin revisar. */
+  unappliedDebits: BankUnappliedDebitDto[];
 }
 
 export interface ImportN43ResultDto {

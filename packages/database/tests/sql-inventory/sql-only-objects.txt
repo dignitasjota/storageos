@@ -34,6 +34,7 @@ check | invoices | invoices_withholding_pct_check | CHECK (((withholding_pct >= 
 check | legacy_invoices | legacy_invoices_status_check | CHECK ((status = ANY (ARRAY['paid'::text, 'pending'::text, 'cancelled'::text])))
 check | payment_plans | payment_plans_status_check | CHECK ((status = ANY (ARRAY['active'::text, 'completed'::text, 'broken'::text, 'cancelled'::text])))
 check | payments | payments_amount_positive_check | CHECK ((amount > (0)::numeric))
+check | payments | payments_refund_unconfirmed_check | CHECK ((((refund_unconfirmed_total IS NULL) = (refund_unconfirmed_at IS NULL)) AND ((refund_unconfirmed_total IS NULL) OR ((refund_unconfirmed_total > (0)::numeric) AND (refund_unconfirmed_total <= amount)))))
 check | payments | payments_refunded_amount_check | CHECK (((refunded_amount >= (0)::numeric) AND (refunded_amount <= amount)))
 check | platform_email_settings | platform_email_settings_health_pct_check | CHECK (((health_bounce_pct > (0)::double precision) AND (health_bounce_pct <= (100)::double precision) AND (health_complaint_pct > (0)::double precision) AND (health_complaint_pct <= (100)::double precision) AND (health_failure_pct > (0)::double precision) AND (health_failure_pct <= (100)::double precision) AND (health_min_volume >= 1)))
 check | platform_email_settings | platform_email_settings_provider_check | CHECK (((provider IS NULL) OR (provider = ANY (ARRAY['brevo'::text, 'resend'::text]))))

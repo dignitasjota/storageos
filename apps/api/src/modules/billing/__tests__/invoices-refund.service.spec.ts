@@ -321,7 +321,11 @@ describe('InvoicesService.refund — reembolso real vía pasarela', () => {
         meta: {},
       }),
     ).rejects.toMatchObject({ response: { code: 'gateway_refund_failed' } });
-    expect(tx.payment.update).not.toHaveBeenCalled();
+    // Solo la marca de «sin confirmar», puesta antes y quitada al negarla.
+    expect(tx.payment.update).toHaveBeenLastCalledWith({
+      where: { id: 'pay-1' },
+      data: { refundUnconfirmedTotal: null, refundUnconfirmedAt: null },
+    });
     expect(tx.invoice.update).not.toHaveBeenCalled();
   });
 
@@ -395,7 +399,11 @@ describe('InvoicesService.refund — reembolso real vía pasarela', () => {
         meta: {},
       }),
     ).rejects.toMatchObject({ response: { code: 'gateway_refund_failed' } });
-    expect(tx.payment.update).not.toHaveBeenCalled();
+    // Solo la marca de «sin confirmar», puesta antes y quitada al negarla.
+    expect(tx.payment.update).toHaveBeenLastCalledWith({
+      where: { id: 'pay-1' },
+      data: { refundUnconfirmedTotal: null, refundUnconfirmedAt: null },
+    });
     expect(tx.invoice.update).not.toHaveBeenCalled();
   });
 
@@ -458,5 +466,87 @@ describe('InvoicesService.refund — reembolso real vía pasarela', () => {
       }),
     ).rejects.toMatchObject({ response: { code: 'duplicate_refund' } });
     expect(tx.invoice.update).not.toHaveBeenCalled();
+  });
+
+  describe('sin respuesta de la pasarela', () => {
+    const PAYMENT = {
+      id: 'pay-1',
+      gatewayPaymentId: 'PM1',
+      gateway: 'gocardless',
+      amount: 100,
+      refundedAmount: 20,
+      status: 'partially_refunded',
+    };
+    const PENDING = { refundUnconfirmedTotal: 70, refundUnconfirmedAt: new Date() };
+    const refund = (service: InvoicesService, input: { amount: number; method?: 'credit' }) =>
+      service.refund({ tenantId: TENANT, userId: 'user-1', invoiceId: INVOICE, input, meta: {} });
+
+    it('queda anotada antes de pedirla y dice que no se sabe', async () => {
+      const goCardlessRefund = jest.fn();
+      const { service, tx } = buildService({ gatewayPayment: PAYMENT, goCardlessRefund });
+      goCardlessRefund.mockImplementation(async () => {
+        expect(tx.payment.update).toHaveBeenCalledWith({
+          where: { id: 'pay-1' },
+          data: { refundUnconfirmedTotal: 70, refundUnconfirmedAt: expect.any(Date) },
+        });
+        return { gatewayRefundId: '', status: 'unknown' };
+      });
+      await expect(refund(service, { amount: 50 })).rejects.toMatchObject({
+        response: { code: 'refund_unconfirmed' },
+      });
+      // La marca sigue puesta y no se anota ninguna devolución.
+      expect(tx.payment.update).toHaveBeenCalledTimes(1);
+      expect(tx.invoice.update).not.toHaveBeenCalled();
+      expect(tx.invoiceRefund.create).not.toHaveBeenCalled();
+    });
+
+    it('repetida por el mismo importe: misma clave, comprobando antes', async () => {
+      const goCardlessRefund = jest
+        .fn()
+        .mockResolvedValue({ gatewayRefundId: 'RF1', status: 'processing' });
+      const { service, tx } = buildService({
+        gatewayPayment: { ...PAYMENT, ...PENDING },
+        goCardlessRefund,
+      });
+      await refund(service, { amount: 50 });
+      expect(goCardlessRefund).toHaveBeenCalledWith(
+        expect.objectContaining({ idempotencyKey: 'refund-pay-1-7000', checkExisting: true }),
+      );
+      expect(tx.payment.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ refundedAmount: 70, refundUnconfirmedTotal: null }),
+        }),
+      );
+    });
+
+    it.each([{ amount: 30 }, { amount: 50, method: 'credit' as const }])(
+      'de otra forma (%j): avisa y no devuelve nada',
+      async (input) => {
+        const goCardlessRefund = jest.fn();
+        const { service, tx } = buildService({
+          gatewayPayment: { ...PAYMENT, ...PENDING },
+          goCardlessRefund,
+        });
+        await expect(refund(service, input)).rejects.toMatchObject({
+          response: { code: 'refund_unconfirmed_pending', details: { amount: 50 } },
+        });
+        expect(goCardlessRefund).not.toHaveBeenCalled();
+        expect(tx.invoice.update).not.toHaveBeenCalled();
+      },
+    );
+
+    it('aclarada por el aviso de la pasarela: se puede devolver el resto', async () => {
+      const goCardlessRefund = jest
+        .fn()
+        .mockResolvedValue({ gatewayRefundId: 'RF2', status: 'processing' });
+      const { service } = buildService({
+        gatewayPayment: { ...PAYMENT, ...PENDING, refundedAmount: 70 },
+        goCardlessRefund,
+      });
+      await refund(service, { amount: 30 });
+      expect(goCardlessRefund).toHaveBeenCalledWith(
+        expect.objectContaining({ idempotencyKey: 'refund-pay-1-10000' }),
+      );
+    });
   });
 });

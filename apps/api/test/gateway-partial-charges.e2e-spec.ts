@@ -353,4 +353,44 @@ describe('Varios cobros de pasarela por factura (e2e)', () => {
     expect((await t.payments()).map((p) => p.status)).toEqual(['refunded', 'refunded']);
     expect((await t.invoice()).status).toBe('refunded');
   });
+
+  it('una devolución sin confirmar se repite en su mismo pago antes de devolver el otro', async () => {
+    const t = await setup();
+    cardWorks();
+    await t.charge({ amount: 100 }).expect(200);
+    await t.later();
+    await t.charge().expect(200);
+    const [first, second] = await admin.payment.findMany({
+      where: { invoiceId: t.invoiceId },
+      orderBy: { createdAt: 'asc' },
+    });
+    const refund = jest
+      .spyOn(gateway, 'refund')
+      .mockResolvedValueOnce({ gatewayRefundId: '', status: 'unknown' })
+      .mockResolvedValue({ gatewayRefundId: 're_part', status: 'succeeded' });
+    const back = (amount: number) =>
+      http().post(`/invoices/${t.invoiceId}/refund`).set(auth()).send({ amount, reason: 'Baja' });
+
+    // Se pide devolver el de 100 € y la pasarela no contesta.
+    expect((await back(100).expect(409)).body.code).toBe('refund_unconfirmed');
+    // El otro pago (21 €) no se devuelve mientras tanto.
+    expect((await back(21)).status).toBeGreaterThanOrEqual(400);
+    expect(refund).toHaveBeenCalledTimes(1);
+
+    await back(100).expect(200);
+    await back(21).expect(200);
+    expect(
+      refund.mock.calls.map(([a]) => [a.gatewayPaymentId, a.idempotencyKey, !!a.checkExisting]),
+    ).toEqual([
+      [first!.gatewayPaymentId, `refund-${first!.id}-10000`, false],
+      [first!.gatewayPaymentId, `refund-${first!.id}-10000`, true],
+      [second!.gatewayPaymentId, `refund-${second!.id}-2100`, false],
+    ]);
+    const after = await admin.payment.findMany({ where: { invoiceId: t.invoiceId } });
+    expect(after.map((p) => [p.status, p.refundUnconfirmedAt])).toEqual([
+      ['refunded', null],
+      ['refunded', null],
+    ]);
+    expect((await t.invoice()).status).toBe('refunded');
+  });
 });

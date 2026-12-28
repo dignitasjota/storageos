@@ -9,7 +9,7 @@ import {
   type SepaRemittanceDto,
 } from '@storageos/shared';
 import { type ColumnDef } from '@tanstack/react-table';
-import { CheckCircle2, Download, FileText, Plus, Search, Upload } from 'lucide-react';
+import { BellOff, CheckCircle2, Download, FileText, Plus, Search, Upload } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
@@ -578,6 +578,30 @@ function CreateRemittanceDialog() {
                           : w.expiredMandate
                             ? ': su mandato caducó (36 meses sin cobros); necesita uno nuevo'
                             : ': no tiene mandato'}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+              {data && data.paused.length > 0 && (
+                <details className="text-xs text-amber-700 dark:text-amber-300">
+                  <summary className="cursor-pointer">
+                    <BellOff className="mr-1 inline h-3 w-3" />
+                    {data.paused.length === 1
+                      ? '1 saldo del programa anterior con la reclamación pausada (no se incluye)'
+                      : `${data.paused.length} saldos del programa anterior con la reclamación pausada (no se incluyen)`}
+                  </summary>
+                  <p className="mt-1 pl-4">
+                    No se domicilian hasta que los actives: abre el saldo y pulsa «Activar cobros y
+                    recordatorios».
+                  </p>
+                  <ul className="mt-1 space-y-0.5 pl-4">
+                    {data.paused.map((p) => (
+                      <li key={p.invoiceId}>
+                        <Link href={`/invoices/${p.invoiceId}`} className="underline">
+                          {p.invoiceNumber}
+                        </Link>{' '}
+                        · {p.customerName} · {formatEur(p.amount)}
                       </li>
                     ))}
                   </ul>

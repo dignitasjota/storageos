@@ -17,6 +17,7 @@ export const NOTICE_GROUPS = [
   'payments',
   'collections',
   'billing',
+  'unplaced_payments',
   'tasks',
   'access',
   'deadlines',
@@ -28,6 +29,13 @@ export interface NoticeGroupInfo {
   description: string;
   /** Sin elegir nada, ¿llega? Los grupos que ya llegaban al móvil, sí. */
   defaultOn: boolean;
+  /** Sin elegir nada, al propietario sí le llega aunque `defaultOn` sea falso. */
+  defaultOnForOwner?: boolean;
+  /**
+   * Grupo del que se separó: quien ya eligió en aquel (encendido o apagado)
+   * sigue igual hasta que elija en este.
+   */
+  splitFrom?: NoticeGroup;
   /** Solo lo recibe (y lo ve en su perfil) quien tiene este permiso. */
   permission?: Permission;
   types: readonly string[];
@@ -132,8 +140,6 @@ export const NOTICE_GROUP_INFO: Record<NoticeGroup, NoticeGroupInfo> = {
       'invoice.refund_credit_note_failed',
       'payment.overpaid',
       'payment.stuck',
-      'redsys.notice_mismatch',
-      'redsys.overpayment_needs_review',
       'payment.dispute_won_unapplied',
       'reservation.signal_not_issued',
       'reservation.signal_credit_pending',
@@ -149,6 +155,16 @@ export const NOTICE_GROUP_INFO: Record<NoticeGroup, NoticeGroupInfo> = {
       'verifactu.renuncia_not_sent',
       'invoicing_mode.holded_not_ready',
     ],
+  },
+  unplaced_payments: {
+    label: 'Cobros sin colocar',
+    description:
+      'Redsys ha cobrado y no se ha podido aplicar a ninguna factura: hay que revisarlo a mano.',
+    defaultOn: false,
+    defaultOnForOwner: true,
+    splitFrom: 'billing',
+    permission: 'invoices:read',
+    types: ['redsys.notice_mismatch', 'redsys.overpayment_needs_review'],
   },
   tasks: {
     label: 'Incidencias y tareas',
@@ -209,16 +225,23 @@ function storedChannel(raw: unknown, channel: NoticeChannel): Record<string, unk
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
 }
 
-/** Lo que tiene elegido un usuario en un canal, con los valores por defecto. */
+/**
+ * Lo que tiene elegido un usuario en un canal, con los valores por defecto (el
+ * propietario tiene alguno propio).
+ */
 export function resolveNoticePrefs(
   raw: unknown,
   channel: NoticeChannel,
+  isOwner = false,
 ): Record<NoticeGroup, boolean> {
   const stored = storedChannel(raw, channel);
   return Object.fromEntries(
     NOTICE_GROUPS.map((g) => {
-      const value = stored[g];
-      return [g, typeof value === 'boolean' ? value : NOTICE_GROUP_INFO[g].defaultOn];
+      const { defaultOn, defaultOnForOwner, splitFrom } = NOTICE_GROUP_INFO[g];
+      const chosen = [stored[g], splitFrom && stored[splitFrom]].find(
+        (v): v is boolean => typeof v === 'boolean',
+      );
+      return [g, chosen ?? (defaultOn || (isOwner && !!defaultOnForOwner))];
     }),
   ) as Record<NoticeGroup, boolean>;
 }
@@ -279,6 +302,7 @@ export function wantsNotice(
   channel: NoticeChannel,
   type: string,
   permissions: readonly string[],
+  isOwner = false,
 ): boolean {
   const group = noticeGroupOf(type);
   if (!group) return true;
@@ -286,7 +310,7 @@ export function wantsNotice(
   if (typePermission && !permissions.includes(typePermission)) return false;
   const { permission } = NOTICE_GROUP_INFO[group];
   if (permission && !permissions.includes(permission)) return false;
-  return resolveNoticePrefs(raw, channel)[group];
+  return resolveNoticePrefs(raw, channel, isOwner)[group];
 }
 
 const GroupTogglesSchema = z

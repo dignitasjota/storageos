@@ -1257,7 +1257,7 @@ function PortalConsumeContent() {
       }
     } catch (err) {
       if (err instanceof ApiError && err.body.code === 'no_payment_method') {
-        if (account?.sepaMandate) {
+        if (account?.sepaMandate && !invoice.collectionPaused) {
           // Con mandato SEPA la factura va en la remesa: no hay que pagarla aquí.
           toast.message(tInvoices('chargedBySepa', { last4: account.sepaMandate.ibanLast4 }));
         } else if (cardPaymentsEnabled) {
@@ -1295,7 +1295,7 @@ function PortalConsumeContent() {
       } catch (err) {
         if (err instanceof ApiError && err.body.code === 'no_payment_method') {
           toast.message(
-            account?.sepaMandate
+            account?.sepaMandate && !invoice.collectionPaused
               ? tInvoices('chargedBySepa', { last4: account.sepaMandate.ibanLast4 })
               : cardPaymentsEnabled
                 ? tInvoices('addPaymentMethodFirst')

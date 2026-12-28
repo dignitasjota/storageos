@@ -63,6 +63,10 @@ const PAID_STATUSES = ['paid', 'partially_refunded', 'refunded'];
 
 type Db = Prisma.TransactionClient;
 
+/** Lo que queda de un pago tras lo devuelto. */
+const netOf = (p: { amount: Prisma.Decimal; refundedAmount: Prisma.Decimal | null }): number =>
+  Number(p.amount) - Number(p.refundedAmount ?? 0);
+
 const money = (n: number) =>
   n.toLocaleString('es-ES', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2 });
 
@@ -643,14 +647,16 @@ export class SalesCommissionsService {
   /**
    * Primer cobro de un extra (decisión 18): el primer pago del tenant en el
    * que entra ese extra según el mismo reparto que usan las comisiones (cobro
-   * del extra a solas, su línea en la factura o su parte de la cuota).
+   * del extra a solas, su línea en la factura o su parte de la cuota). Un pago
+   * devuelto entero no cuenta, salvo que se pidan también los perdidos.
    */
   private async addonFirstChargedAt(
     db: Db,
     tenantId: string,
     addonId: string,
-    statuses: string[] = PAID_STATUSES,
+    lost: 'none' | 'refunded' | 'voided' = 'none',
   ): Promise<Date | null> {
+    const statuses = lost === 'voided' ? [...PAID_STATUSES, 'voided'] : PAID_STATUSES;
     const [ta, payments, settings] = await Promise.all([
       db.tenantSubscriptionAddon.findMany({
         where: { tenantId },
@@ -677,6 +683,7 @@ export class SalesCommissionsService {
       select: { plan: { select: { priceMonthly: true } } },
     });
     for (const p of payments) {
+      if (lost === 'none' && netOf(p) <= 0.005) continue;
       const paidAt = p.paidAt ?? p.createdAt;
       if (paidAt.getTime() < own.createdAt.getTime()) continue;
       const split = splitPaymentForCommission({
@@ -801,6 +808,8 @@ export class SalesCommissionsService {
    * - Un cobro devuelto (total o en parte) sigue contando con lo que queda, y
    *   uno anulado (o que ha dejado de estar cobrado) no cuenta: se descuenta
    *   entero, también del fijo, los objetivos y la recuperación.
+   * - Los fijos (venta, extra y recuperación) se mantienen mientras quede algo
+   *   cobrado: una devolución parcial no los toca, una entera los retira.
    * - El reparto entre plan y extras se guarda al cobrarse: contratar o quitar
    *   un extra después no cambia la comisión de cobros anteriores.
    * - Un comercial desactivado no genera comisiones nuevas; las devoluciones de
@@ -928,14 +937,17 @@ export class SalesCommissionsService {
     let created = 0;
 
     // Con pagos anulados después de volver, la vuelta es la del primer cobro que
-    // sigue contando (o ninguna, si no queda ninguno).
+    // sigue contando. Si todo lo cobrado desde entonces se ha devuelto, no vale.
     const at = (x: { paidAt: Date | null; createdAt: Date }) => x.paidAt ?? x.createdAt;
     const wonRecoveries = recoveries.map((r) => {
       const after = (x: { paidAt: Date | null; createdAt: Date }) =>
         at(x).getTime() > r.archivedAt.getTime();
-      if (!voided.some(after)) return { ...r, wonAt: r.wonAt!, voided: false, valid: true };
-      const kept = allPaid.find(after);
-      return { ...r, wonAt: kept ? at(kept) : r.wonAt!, voided: true, valid: !!kept };
+      const back = allPaid.filter(after);
+      const wonAt = voided.some(after) && back[0] ? at(back[0]) : r.wonAt!;
+      const lost = voided.some(after) || back.length > 0;
+      const valid = !lost || back.some((x) => netOf(x) > 0.005);
+      const reason = back.length > 0 ? 'Se han devuelto' : 'Se han anulado';
+      return { ...r, wonAt, valid, lostReason: `${reason} los pagos de su vuelta` };
     });
     const recoveryAt = (when: Date) =>
       [...wonRecoveries].reverse().find((r) => r.wonAt.getTime() <= when.getTime()) ?? null;
@@ -1060,22 +1072,24 @@ export class SalesCommissionsService {
       if (await this.createAddonFixed(db, claim, claim.addon.name, null, now)) created += 1;
     }
 
-    // Y se retira si el pago con el que se ganó se ha anulado (vuelve al cobrarlo).
-    if (voided.length > 0) {
-      for (const claim of claims) {
-        const fixed = claim.items[0];
-        if (claim.partOfSale || !fixed) continue;
-        const charged = await this.addonFirstChargedAt(db, tenantId, claim.addonId);
-        const wasCharged =
-          charged ??
-          (await this.addonFirstChargedAt(db, tenantId, claim.addonId, [
-            ...PAID_STATUSES,
-            'voided',
-          ]));
-        if (!wasCharged) continue;
-        if (!fixed.settlementId && (fixed.status === 'approved') === !!charged) continue;
-        await this.syncClaimFixed(db, claim, !!charged, null, now, 'Se ha anulado su cobro');
+    // Y se retira si el pago con el que se ganó se ha anulado o devuelto entero
+    // (vuelve al cobrarlo, o si la devolución se deshace).
+    const lostPayments = voided.length > 0 || allPaid.some((p) => netOf(p) <= 0.005);
+    for (const claim of claims) {
+      const fixed = claim.items[0];
+      if (claim.partOfSale || !fixed) continue;
+      const withdrawn =
+        fixed.status !== 'approved' ||
+        items.some((i) => i.claimId === claim.id && i.kind === 'adjustment');
+      if (!lostPayments && !withdrawn) continue;
+      const charged = await this.addonFirstChargedAt(db, tenantId, claim.addonId);
+      let reason = 'Se ha devuelto su cobro';
+      if (!charged && !(await this.addonFirstChargedAt(db, tenantId, claim.addonId, 'refunded'))) {
+        if (!(await this.addonFirstChargedAt(db, tenantId, claim.addonId, 'voided'))) continue;
+        reason = 'Se ha anulado su cobro';
       }
+      if (!fixed.settlementId && (fixed.status === 'approved') === !!charged) continue;
+      await this.syncClaimFixed(db, claim, !!charged, null, now, reason);
     }
 
     // Fijo por la venta: el primer cobro del cliente con el comercial.
@@ -1090,10 +1104,7 @@ export class SalesCommissionsService {
     if (firstPaidAt) {
       const saleRep = repAt(assignments, firstPaidAt);
       const sale = items.find((i) => i.kind === 'sale');
-      const netPaid = allPaid.reduce(
-        (s, x) => s + Number(x.amount) - Number(x.refundedAmount ?? 0),
-        0,
-      );
+      const netPaid = allPaid.reduce((s, x) => s + netOf(x), 0);
       if (saleRep && netPaid > 0.005) await this.ensureWin(db, tenantId, saleRep, firstPaidAt);
       if (saleRep && !sale && netPaid > 0.005 && activeRep.has(saleRep)) {
         const fixed = Number(planOf.get(saleRep)?.perSaleAmount ?? 0);
@@ -1164,13 +1175,14 @@ export class SalesCommissionsService {
   /**
    * Fijo por recuperar un cliente que se dio de baja: la mitad del fijo por
    * venta de su plan, una vez por recuperación, con su aviso. Si los pagos con
-   * los que volvió se han anulado, se retira (y vuelve si paga de verdad).
+   * los que volvió se han anulado o devuelto enteros, se retira (y vuelve si
+   * paga de verdad).
    */
   private async syncRecoveryFixed(
     db: Db,
     tenantId: string,
     tenantName: string,
-    recoveries: { id: string; repId: string; wonAt: Date; voided: boolean; valid: boolean }[],
+    recoveries: { id: string; repId: string; wonAt: Date; valid: boolean; lostReason: string }[],
     planOf: Map<string, { perSaleAmount: Prisma.Decimal }>,
     activeRep: Set<string>,
     now: Date,
@@ -1178,22 +1190,13 @@ export class SalesCommissionsService {
   ): Promise<number> {
     let created = 0;
     for (const r of recoveries) {
-      if (r.voided) {
-        const item = await db.salesCommissionItem.findFirst({
-          where: { recoveryId: r.id, kind: 'recovery' },
-        });
-        if (item) {
-          await this.syncFixedItem(db, item, r.valid, 'Se han anulado los pagos de su vuelta', now);
-        }
-        if (item || !r.valid) continue;
-      }
+      const item = await db.salesCommissionItem.findFirst({
+        where: { recoveryId: r.id, kind: 'recovery' },
+      });
+      if (item) await this.syncFixedItem(db, item, r.valid, r.lostReason, now);
+      if (item || !r.valid) continue;
       if (r.wonAt.getTime() < now.getTime() - NEW_ITEM_WINDOW_DAYS * DAY) continue;
       if (!activeRep.has(r.repId)) continue;
-      const exists = await db.salesCommissionItem.findFirst({
-        where: { recoveryId: r.id, kind: 'recovery' },
-        select: { id: true },
-      });
-      if (exists) continue;
       const fixed = round2(
         Number(planOf.get(r.repId)?.perSaleAmount ?? 0) * SALES_RECOVERY_COMMISSION_FACTOR,
       );
