@@ -15,6 +15,7 @@ import {
   type InvoicePaymentHint,
 } from '../../common/invoice-payment-hint';
 import { IdlePdfBrowser } from '../../common/puppeteer';
+import { isPausedLegacyBalance } from '../../common/sepa-remittance-guard';
 import { HoldedSyncService } from '../accounting/holded-sync.service';
 import { PrismaService } from '../database/prisma.service';
 import { FilesService } from '../files/files.service';

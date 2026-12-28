@@ -1,6 +1,7 @@
 import { PrismaClient } from '@storageos/database';
 import request from 'supertest';
 
+import { InvoicePdfService } from '../src/modules/billing/invoice-pdf.service';
 import { DunningService } from '../src/modules/dunning/dunning.service';
 import { SepaAutomationService } from '../src/modules/sepa/sepa-automation.service';
 
@@ -311,6 +312,26 @@ describe('Saldos pendientes del sistema anterior (e2e)', () => {
       return mail.bodyText;
     };
     expect(await hint()).not.toContain('por domiciliación en tu cuenta');
+    // Chromium simulado: interesa el HTML del recibo en PDF.
+    let html = '';
+    const pdfService = app.get(InvoicePdfService);
+    jest
+      .spyOn(
+        (pdfService as unknown as { pdfBrowser: { openPage: () => Promise<unknown> } }).pdfBrowser,
+        'openPage',
+      )
+      .mockResolvedValue({
+        page: {
+          setContent: async (content: string) => {
+            html = content;
+          },
+          pdf: async () => Buffer.from('%PDF-1.4\n%%EOF\n'),
+        },
+        release: async () => undefined,
+      });
+    await pdfService.ensure(owner.tenantId, a.id);
+    expect(html).toContain('Recibo pendiente');
+    expect(html).not.toContain('por domiciliación');
     // Y en «Cobros del mes» cuentan como cobro a mano.
     const byVia = async () =>
       (await http().get('/collections-month?month=2025-09').set(auth).expect(200)).body.expected;
@@ -319,6 +340,9 @@ describe('Saldos pendientes del sistema anterior (e2e)', () => {
     // Remesa SEPA de los activados: el concepto del adeudo es la factura original.
     await http().post(`/invoices/${a.id}/reminders`).set(auth).send({ enabled: true }).expect(200);
     expect(await hint()).toContain('por domiciliación en tu cuenta');
+    // El recibo guardado decía otra cosa: se rehace.
+    await pdfService.ensure(owner.tenantId, a.id);
+    expect(html).toContain('por domiciliación en la cuenta');
     expect(await byVia()).toMatchObject({ manual: { amount: 0 }, remittance: { amount: 45 } });
     const mixed = await http().post('/sepa/remittances/preview').set(auth).expect(200);
     expect(mixed.body.eligible.map((e: { invoiceId: string }) => e.invoiceId)).toEqual([a.id]);
