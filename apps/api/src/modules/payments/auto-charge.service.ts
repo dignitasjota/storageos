@@ -228,7 +228,7 @@ export class AutoChargeService {
           } catch (err) {
             // Sin cola no hay cobro: vuelve a quedar retenida y se corta el repaso.
             await this.admin.invoice.updateMany({
-              where: { id: inv.id, chargeHeldAt: null },
+              where: { id: inv.id, tenantId: inv.tenantId, chargeHeldAt: null },
               data: { chargeHeldAt: inv.chargeHeldAt },
             });
             throw err;
