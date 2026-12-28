@@ -6,6 +6,7 @@ import { Queue } from 'bullmq';
 
 import { discardExpiredAdvances } from '../../common/advance-invoices';
 import { toCents } from '../../common/money';
+import { monthsPeriodEnd } from '../../common/months';
 import { pendingPriceChanges, priceOn } from '../../common/price-changes';
 import {
   coveringInvoiceWhere,
@@ -341,7 +342,7 @@ export class BillingJobsService {
         ? this.addDays(new Date(last.periodEnd), 1)
         : new Date(c.billingStartsOn ?? c.startDate);
       if (cStart > periodEnd) return null; // cobertura aún vigente / periodo futuro
-      cEnd = this.addDays(this.addMonths(cStart, interval), -1);
+      cEnd = monthsPeriodEnd(cStart, interval, c.billingStartsOn ?? c.startDate);
     } else {
       // Alta a mitad de mes: se factura desde el alta (prorrateado); un
       // contrato que empieza después de este mes no se factura aún. Un
@@ -684,10 +685,5 @@ export class BillingJobsService {
     const copy = new Date(d);
     copy.setUTCDate(copy.getUTCDate() + days);
     return copy;
-  }
-
-  /** Suma N meses conservando el día del mes (para los periodos de prepago). */
-  private addMonths(d: Date, months: number): Date {
-    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + months, d.getUTCDate()));
   }
 }

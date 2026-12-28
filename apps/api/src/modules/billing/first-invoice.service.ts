@@ -4,6 +4,7 @@ import { firstMonthCents, firstMonthPlan, rentTax } from '@storageos/shared';
 
 import { todayInTimezone } from '../../common/format';
 import { toCents } from '../../common/money';
+import { monthsPeriodEnd } from '../../common/months';
 import {
   DOMAIN_EVENTS,
   type DomainEventPayload,
@@ -40,15 +41,6 @@ const firstInvoiceWhere = (tenantId: string, contractId: string) =>
     deletedAt: null,
   }) satisfies Prisma.InvoiceWhereInput;
 
-/** Suma meses; si el día no existe en el mes de destino, el último del mes (31 ene + 1 → 28 feb). */
-export function addMonths(d: Date, months: number): Date {
-  const first = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + months, 1));
-  const lastDay = new Date(
-    Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0),
-  ).getUTCDate();
-  first.setUTCDate(Math.min(d.getUTCDate(), lastDay));
-  return first;
-}
 function addDays(d: Date, days: number): Date {
   const copy = new Date(d);
   copy.setUTCDate(copy.getUTCDate() + days);
@@ -227,7 +219,7 @@ export class FirstInvoiceService {
       } else if (interval > 1 || months > 1 || coupon) {
         // Meses completos desde el alta: [alta, alta + N meses − 1 día].
         periodStart = start;
-        periodEnd = addDays(addMonths(start, months), -1);
+        periodEnd = monthsPeriodEnd(start, months);
         const monthCents = toCents(fullPrice);
         const subtotal = monthCents * months;
         const range = `${ymd(periodStart)}–${ymd(periodEnd)}`;

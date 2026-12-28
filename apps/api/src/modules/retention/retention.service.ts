@@ -4,6 +4,7 @@ import { Prisma, type RetentionOffer } from '@storageos/database';
 import { rentTax } from '@storageos/shared';
 
 import { assertFacilityAllowed } from '../../common/facility-scope';
+import { addMonthsUtc } from '../../common/months';
 import { endDateAfterCancellingMoveOut } from '../../common/move-out';
 import { AuditService } from '../auth/audit.service';
 import { DOMAIN_EVENTS } from '../automations/domain-events';
@@ -37,15 +38,6 @@ function discountAmountFor(
 ): number {
   const raw = discountType === 'percentage' ? (priceMonthly * discountValue) / 100 : discountValue;
   return Math.min(Math.round(raw * 100) / 100, priceMonthly);
-}
-
-/** Suma `months` meses a una fecha, ajustando el desbordamiento de fin de mes. */
-function addMonths(date: Date, months: number): Date {
-  const d = new Date(date);
-  const day = d.getDate();
-  d.setMonth(d.getMonth() + months);
-  if (d.getDate() < day) d.setDate(0); // p. ej. 31 ene + 1 mes → 28/29 feb
-  return d;
 }
 
 /** El descuento guardado antes de la oferta, si sigue vigente. */
@@ -294,7 +286,7 @@ export class RetentionService {
           noticeReceivedOn: null,
           discountAmount: disc,
           discountReason: `Retención: oferta ${offer.id}`,
-          discountExpiresAt: addMonths(new Date(), Math.max(1, offer.months)),
+          discountExpiresAt: addMonthsUtc(new Date(), Math.max(1, offer.months)),
           // Al caducar la oferta vuelve el descuento que tenía.
           ...(previous > 0
             ? {

@@ -1,3 +1,5 @@
+import { addMonthsUtc, monthsPeriodEnd, renewalDay } from '../../common/months';
+
 /**
  * Baja anticipada de un periodo PREPAGADO (semestral/anual, o el primer pago
  * de varios meses al contratar): cuántos meses
@@ -10,12 +12,16 @@ export function unusedPrepaidMonths(
   periodStart: Date,
   intervalMonths: number,
   endDate: Date,
+  /** Desde cuándo factura el contrato (fija el día de renovación). */
+  contractFrom?: Date | null,
 ): number {
   if (intervalMonths <= 1) return 0;
+  const start = utcDay(periodStart);
+  const day = renewalDay(start, contractFrom);
   const end = utcDay(endDate);
   let consumed = 0;
   // Meses iniciados hasta la fecha de baja (incluida).
-  while (consumed < intervalMonths && addMonthsUtc(utcDay(periodStart), consumed) <= end) {
+  while (consumed < intervalMonths && addMonthsUtc(start, consumed, day) <= end) {
     consumed++;
   }
   return Math.max(0, intervalMonths - consumed);
@@ -35,14 +41,17 @@ export function creditForLine(lineAmount: number, intervalMonths: number, unused
  * meses − 1 día]` con N ≥ 2. 0 si no es un número entero de meses (una
  * factura mensual, o la de un alta prorrateada).
  */
-export function prepaidPeriodMonths(periodStart: Date, periodEnd: Date): number {
+export function prepaidPeriodMonths(
+  periodStart: Date,
+  periodEnd: Date,
+  contractFrom?: Date | null,
+): number {
   const start = utcDay(periodStart);
   const end = utcDay(periodEnd).getTime();
   for (let n = 2; n <= 24; n++) {
-    const last = addMonthsUtc(start, n);
-    last.setUTCDate(last.getUTCDate() - 1);
-    if (last.getTime() === end) return n;
-    if (last.getTime() > end) return 0;
+    const last = monthsPeriodEnd(start, n, contractFrom).getTime();
+    if (last === end) return n;
+    if (last > end) return 0;
   }
   return 0;
 }
@@ -71,12 +80,4 @@ export function rentCreditWithoutDiscount(args: {
 
 function utcDay(d: Date): Date {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
-}
-
-function addMonthsUtc(date: Date, months: number): Date {
-  const day = date.getUTCDate();
-  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + months, 1));
-  const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
-  d.setUTCDate(Math.min(day, last));
-  return d;
 }

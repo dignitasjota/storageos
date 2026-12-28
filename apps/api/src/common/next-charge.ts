@@ -1,9 +1,9 @@
+import { monthsPeriodEnd } from './months';
+
 const DAY = 86_400_000;
 
 const startOfMonth = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
 const endOfMonth = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0));
-const addMonthsKeepDay = (d: Date, months: number) =>
-  new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + months, d.getUTCDate()));
 const daysBetween = (from: Date, to: Date) => Math.round((to.getTime() - from.getTime()) / DAY) + 1;
 const latest = (...dates: (Date | null | undefined)[]): Date | null =>
   dates.filter((d): d is Date => !!d).reduce<Date | null>((a, b) => (!a || b > a ? b : a), null);
@@ -84,7 +84,7 @@ export function nextContractCharge(
       ? new Date(c.coveredUntil.getTime() + DAY)
       : (c.billingStartsOn ?? c.startDate ?? today);
     if (c.endDate && c.endDate < periodStart) return null;
-    const fullEnd = new Date(addMonthsKeepDay(periodStart, n).getTime() - DAY);
+    const fullEnd = monthsPeriodEnd(periodStart, n, c.billingStartsOn ?? c.startDate);
     const periodEnd = c.endDate && c.endDate < fullEnd ? c.endDate : fullEnd;
     const factor = Math.min(
       1,
