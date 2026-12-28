@@ -12,13 +12,14 @@ import {
   breakdownFromItems,
   formatSpanishDate,
   formatTimestampWithMadridTimezone,
+  isSimplifiedInvoice,
   VerifactuXmlBuilder,
 } from './aeat-client/verifactu-xml-builder';
 import { emitterKey } from './verifactu-flow';
 import { computeAltaHash, computeAnulacionHash } from './verifactu-hash';
 import { ownerInstallationNumber, verifactuInstallationNumber } from './verifactu-installation';
 
-import type { Customer, Invoice, InvoiceItem, Prisma, VerifactuRecord } from '@storageos/database';
+import type { Invoice, InvoiceItem, Prisma, VerifactuRecord } from '@storageos/database';
 import type { BillToParty } from '@storageos/shared';
 
 type Db = Prisma.TransactionClient;
@@ -57,7 +58,8 @@ interface CreateCommon {
 
 /**
  * NIF español válido → `<NIF>`; si no, `<IDOtro>` con el país del cliente
- * (pasaporte → 03; documento extranjero → 04).
+ * (pasaporte → 03; documento extranjero → 04). `null` si no tiene documento:
+ * un `<IDOtro>` vacío no identifica a nadie.
  */
 export function recipientId(
   customer: {
@@ -65,9 +67,13 @@ export function recipientId(
     documentType: string | null;
     country: string | null;
   } | null,
-): { taxId: string } | { otherId: { country: string; idType: '03' | '04' | '06'; id: string } } {
+):
+  | { taxId: string }
+  | { otherId: { country: string; idType: '03' | '04' | '06'; id: string } }
+  | null {
   const doc = (customer?.documentNumber ?? '').trim();
-  if (doc && isValidSpanishTaxId(doc)) return { taxId: normalizeTaxId(doc) };
+  if (!doc) return null;
+  if (isValidSpanishTaxId(doc)) return { taxId: normalizeTaxId(doc) };
   const country = (customer?.country ?? 'ES').toUpperCase();
   const passport = /pasaporte|passport/i.test(customer?.documentType ?? '');
   return {
@@ -89,10 +95,26 @@ export function recipientName(
 }
 
 /**
- * `<DescripcionOperacion>` (500 caracteres): las notas de la factura o, si no
- * tiene, el mes facturado.
+ * `<DescripcionOperacion>` (500 caracteres): lo que se factura, con las
+ * descripciones de sus líneas en su orden y sin repetir. Las notas de la
+ * factura no van: son texto libre, a veces interno.
  */
 export function operationDescription(
+  invoiceNumber: string,
+  items: readonly { description: string }[],
+): string {
+  const lines = new Set(items.map((i) => i.description.replace(/\s+/g, ' ').trim()));
+  lines.delete('');
+  const text = [...lines].join('; ');
+  if (!text) return `Factura ${invoiceNumber}`;
+  return text.length > 500 ? `${text.slice(0, 499).replace(/[\uD800-\uDBFF]$/, '')}…` : text;
+}
+
+/**
+ * La de los registros que no guardaron su XML (anteriores a hacerlo): se sigue
+ * componiendo como cuando se generaron.
+ */
+function legacyOperationDescription(
   invoice: Pick<Invoice, 'notes' | 'periodStart' | 'issueDate'>,
 ): string {
   if (invoice.notes && invoice.notes.trim().length > 0) return invoice.notes.slice(0, 500);
@@ -148,12 +170,14 @@ export class VerifactuRecordsService {
       issueDate?: Date;
       subsanacion?: boolean;
       rechazoPrevio?: 'S' | 'X' | null;
+      /** El cliente que va en el registro; sin decirlo, el de su ficha. */
+      recipient?: BillToParty | null;
     },
   ): Promise<CreatedVerifactuRecord> {
     await this.lockChain(db, args.tenantId, args.ownerId);
     const invoice = await db.invoice.findUniqueOrThrow({
       where: { id: args.invoiceId },
-      include: { items: true, customer: true },
+      include: { items: { orderBy: [{ position: 'asc' }, { id: 'asc' }] }, customer: true },
     });
     const invoiceNumber = args.invoiceNumber ?? invoice.invoiceNumber;
     const issueDate = args.issueDate ?? invoice.issueDate;
@@ -176,6 +200,8 @@ export class VerifactuRecordsService {
     const id = randomUUID();
     const xml = await this.altaXml(db, {
       invoice: { ...invoice, invoiceNumber, issueDate },
+      description: operationDescription(invoiceNumber, invoice.items),
+      recipient: args.recipient ?? (invoice.customer ? billToParty(invoice.customer) : null),
       emitter,
       recordId: id,
       hash,
@@ -317,6 +343,8 @@ export class VerifactuRecordsService {
       : null;
     return this.altaXml(db, {
       invoice: { ...invoice, issueDate: invoice.issueDate },
+      description: legacyOperationDescription(invoice),
+      recipient: invoice.customer ? billToParty(invoice.customer) : null,
       emitter: await this.emitter(db, record.tenantId, record.ownerId),
       recordId: record.id,
       hash: record.hash,
@@ -464,7 +492,9 @@ export class VerifactuRecordsService {
   private async altaXml(
     db: Db,
     args: {
-      invoice: Invoice & { items: InvoiceItem[]; customer: Customer | null; issueDate: Date };
+      invoice: Invoice & { items: InvoiceItem[]; issueDate: Date };
+      description: string;
+      recipient: BillToParty | null;
       emitter: Emitter;
       recordId: string;
       hash: string;
@@ -476,6 +506,8 @@ export class VerifactuRecordsService {
     },
   ): Promise<string> {
     const { invoice, emitter } = args;
+    const recipient = isSimplifiedInvoice(invoice.invoiceType) ? null : args.recipient;
+    const recipientIdentity = recipientId(recipient);
     // Rectificativa: la factura original (`<FacturasRectificadas>`) y, si es
     // por sustitución, sus importes (`<ImporteRectificacion>`).
     const original =
@@ -522,7 +554,7 @@ export class VerifactuRecordsService {
         refExterna: args.recordId,
         invoiceNumber: invoice.invoiceNumber,
         issueDate: invoice.issueDate,
-        description: operationDescription(invoice),
+        description: args.description,
         invoiceType: invoice.invoiceType as 'F1' | 'F2' | 'R1' | 'R2' | 'R3' | 'R4' | 'R5',
         breakdown,
         taxAmount: Number(invoice.taxAmount),
@@ -541,15 +573,10 @@ export class VerifactuRecordsService {
         subsanacion: args.subsanacion,
         rechazoPrevio: args.rechazoPrevio,
       },
-      // Una F2 sin cliente (simplificada) va sin destinatario.
-      ...(invoice.customer
-        ? {
-            recipient: {
-              // Con «Facturar a otros datos», el destinatario es ese.
-              name: recipientName(billToParty(invoice.customer)),
-              ...recipientId(billToParty(invoice.customer)),
-            },
-          }
+      // Con «Facturar a otros datos», el destinatario es ese. Una simplificada
+      // (F2 o su rectificativa R5) va siempre sin destinatario.
+      ...(recipient && recipientIdentity
+        ? { recipient: { name: recipientName(recipient), ...recipientIdentity } }
         : {}),
     });
   }

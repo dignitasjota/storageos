@@ -173,6 +173,30 @@ const CASES: Array<[string, () => BuildRegistroAltaArgs]> = [
       return a;
     },
   ],
+  [
+    'F2 de un cliente con NIF',
+    () => {
+      const a = baseArgs();
+      a.invoice.invoiceType = 'F2';
+      return a;
+    },
+  ],
+  [
+    'F1 sin identificación del cliente',
+    () => {
+      const a = baseArgs();
+      a.recipient = { name: 'Ana', otherId: { country: 'ES', idType: '06', id: '' } };
+      return a;
+    },
+  ],
+  [
+    'descripción larguísima, con símbolos y caracteres de control',
+    () => {
+      const a = baseArgs();
+      a.invoice.description = `Candado <A&B>\u0007 "x" ${'🔒'.repeat(400)}`;
+      return a;
+    },
+  ],
 ];
 
 describeXsd('XML de Veri*Factu contra los esquemas de la AEAT', () => {
