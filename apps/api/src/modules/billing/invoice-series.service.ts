@@ -191,6 +191,16 @@ export class InvoiceSeriesService {
     return this.toDto(updated);
   }
 
+  /** Con la serie desactivada no se emite. */
+  async assertActive(tx: Prisma.TransactionClient, seriesId: string): Promise<void> {
+    const series = await tx.invoiceSeries.findUniqueOrThrow({ where: { id: seriesId } });
+    if (series.isActive) return;
+    throw new ConflictException({
+      code: 'invoice_series_inactive',
+      message: 'La serie está desactivada',
+    });
+  }
+
   /**
    * Reserva el siguiente número en la serie. Atómico: incrementa
    * `next_number` y devuelve el valor que tenía antes. En una serie «por año»
@@ -203,15 +213,7 @@ export class InvoiceSeriesService {
     seriesId: string,
     year: number,
   ): Promise<{ sequenceNumber: number; series: InvoiceSeries }> {
-    const series = await tx.invoiceSeries.findUniqueOrThrow({
-      where: { id: seriesId },
-    });
-    if (!series.isActive) {
-      throw new ConflictException({
-        code: 'invoice_series_inactive',
-        message: 'La serie está desactivada',
-      });
-    }
+    await this.assertActive(tx, seriesId);
     // Con la serie bloqueada, dos emisiones a la vez no cogen el mismo número.
     await tx.$queryRaw`SELECT "id" FROM "invoice_series" WHERE "id" = ${seriesId}::uuid FOR NO KEY UPDATE`;
     // En un año distinto del último numerado se sigue por el último número de
