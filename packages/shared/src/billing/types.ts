@@ -368,8 +368,12 @@ export interface AnonymizePreviewDto {
     debt: number;
     /** Borradores de contrato que se cancelarán antes. */
     draftContracts: number;
+    /** Adeudos en una remesa SEPA sin cerrar: impiden anonimizar. */
+    pendingDebits: number;
+    /** Adeudos cobrados por el banco sin aplicar ni resolver: impiden anonimizar. */
+    unappliedDebits: number;
   };
-  /** Sin contratos vivos ni reservas en curso. */
+  /** Sin contratos vivos, reservas en curso ni adeudos por resolver. */
   canAnonymize: boolean;
 }
 
