@@ -8,6 +8,7 @@ import { DunningService } from '../src/modules/dunning/dunning.service';
 import { PaymentRetryService } from '../src/modules/payments/payment-retry.service';
 import { PaymentsService } from '../src/modules/payments/payments.service';
 import { JOB_DUNNING_EXECUTE_ACTION, QUEUE_AUTOMATIONS } from '../src/modules/queues/queues.module';
+import { SepaAutomationService } from '../src/modules/sepa/sepa-automation.service';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createDraftInvoice, ensureDefaultSeries } from './helpers/billing-fixtures';
@@ -388,6 +389,64 @@ describe('Adeudo cobrado sin aplicar: no se reclama (e2e)', () => {
     const number = (await admin.invoice.findUniqueOrThrow({ where: { id: d.invoice } }))
       .invoiceNumber;
     expect((await importFile(number)).autoMatchedCount).toBe(1);
+  });
+
+  it('se recuerda al equipo cada 7 días, agrupado, hasta que se resuelven', async () => {
+    const automation = app.get(SepaAutomationService);
+    const resolveAll = () =>
+      admin.sepaRemittanceItem.updateMany({
+        where: { tenantId, status: 'unapplied', unappliedResolvedAt: null },
+        data: { unappliedResolvedAt: new Date() },
+      });
+    await resolveAll();
+    const notices = () =>
+      admin.notification.findMany({
+        where: { tenantId, type: 'sepa.item_unapplied' },
+        orderBy: { createdAt: 'asc' },
+      });
+    const daysAgo = (n: number) => new Date(Date.now() - n * DAY);
+    const confirmedAt = (rem: string, n: number) =>
+      admin.sepaRemittance.update({ where: { id: rem }, data: { confirmedAt: daysAgo(n) } });
+    const lastSent = (n: number) =>
+      admin.securityAlertState.update({
+        where: { kind_identifier: { kind: 'sepa_unapplied', identifier: tenantId } },
+        data: { lastSentAt: daysAgo(n) },
+      });
+    const a = await unappliedCase('aviso-uno');
+    const b = await unappliedCase('aviso-dos');
+
+    // Recién registrada ya salió su aviso: aún no se recuerda.
+    await automation.notifyUnapplied();
+    expect(await notices()).toHaveLength(0);
+
+    // Pasados 7 días, uno solo con los dos, aunque lo repasen dos réplicas.
+    await confirmedAt(a.rem, 7);
+    await Promise.all([automation.notifyUnapplied(), automation.notifyUnapplied()]);
+    await automation.notifyUnapplied();
+    const first = await notices();
+    expect(first).toHaveLength(1);
+    expect(first[0]!.title).toContain('2 adeudos SEPA cobrados siguen sin aplicar');
+    expect(first[0]!.body).toContain('«Remesa aviso-uno», «Remesa aviso-dos»');
+    expect(first[0]!.link).toBe('/sepa-remittances');
+
+    await lastSent(6);
+    await automation.notifyUnapplied();
+    expect(await notices()).toHaveLength(1);
+
+    // Resuelto uno, el siguiente recordatorio solo cuenta el que queda.
+    await resolve(b);
+    await lastSent(7);
+    await automation.notifyUnapplied();
+    const second = await notices();
+    expect(second).toHaveLength(2);
+    expect(second[1]!.title).toContain('1 adeudo SEPA cobrado sigue sin aplicar');
+    expect(second[1]!.link).toBe(`/sepa-remittances/${a.rem}`);
+
+    // Resueltos todos, deja de salir.
+    await resolve(a);
+    await lastSent(30);
+    await automation.notifyUnapplied();
+    expect(await notices()).toHaveLength(2);
   });
 
   it('un corte de acceso ya hecho no se deshace', async () => {
