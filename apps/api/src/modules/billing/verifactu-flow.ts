@@ -19,6 +19,13 @@ export const MAX_RETRY_DELAY_MS = 60 * 60 * 1000;
 /** Lo que un envío reserva al emisor: si el proceso se cae, otro lo retoma pasado este tiempo. */
 export const SEND_LEASE_MS = 5 * 60 * 1000;
 
+/**
+ * Un registro que la AEAT devolvió yendo solo no se vuelve a probar suelto
+ * hasta pasado este tiempo, mientras no se procese ningún otro: si fallan
+ * todos, el problema no es de un registro.
+ */
+export const ALONE_RETEST_MS = 24 * 60 * 60 * 1000;
+
 /** `self` (el propio negocio) o el id del propietario. */
 export function emitterKey(ownerId: string | null): string {
   return ownerId ?? 'self';

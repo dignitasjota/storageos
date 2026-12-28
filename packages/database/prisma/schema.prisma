@@ -1396,6 +1396,10 @@ model TenantSubscription {
   unitsBilledFor     DateTime? @map("units_billed_for") @db.Timestamptz(6)
   stripeCustomerId     String?            @map("stripe_customer_id")
   stripeSubscriptionId String?            @unique @map("stripe_subscription_id")
+  /// Última sesión de Checkout abierta: se caduca antes de abrir otra.
+  stripeCheckoutSessionId String?         @map("stripe_checkout_session_id")
+  /// Número del último aviso de Stripe en tratamiento (solo el último escribe).
+  stripeSyncTicket     Int                @default(0) @map("stripe_sync_ticket")
   cancelAtPeriodEnd    Boolean            @default(false) @map("cancel_at_period_end")
   /// Días de crédito concedidos por pagos manuales (acumulador permanente). El
   /// periodo efectivo = fecha de Stripe + estos días; así un pago manual se
@@ -6329,6 +6333,11 @@ model VerifactuEmitter {
   lastError           String?   @map("last_error")
   /// Quien envía lo reserva un rato: dos envíos del mismo emisor nunca van a la vez.
   leaseUntil          DateTime? @map("lease_until") @db.Timestamptz(6)
+  /// La AEAT devolvió un lote entero: desde entonces salen de uno en uno, hasta
+  /// apartar el registro que lo provoca (null = en lotes).
+  isolatingSince      DateTime? @map("isolating_since") @db.Timestamptz(6)
+  /// Último registro suelto que la AEAT sí procesó en esta búsqueda.
+  isolationOkAt       DateTime? @map("isolation_ok_at") @db.Timestamptz(6)
   createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -6403,6 +6412,8 @@ model VerifactuRecord {
   submissionId      String?     @map("submission_id") @db.Uuid
   /// Generado o retrasado por una incidencia técnica (Incidencia=S).
   incident          Boolean     @default(false)
+  /// Última vez que salió solo y la AEAT devolvió el envío (SoapFault).
+  aloneFaultAt      DateTime?   @map("alone_fault_at") @db.Timestamptz(6)
   /// Motivo de la subsanación o de la anulación.
   reason            String?
   createdByUserId   String?     @map("created_by_user_id") @db.Uuid

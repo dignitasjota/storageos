@@ -18,6 +18,8 @@ export interface ParsedSubmission {
   status?: 'accepted' | 'partially_accepted' | 'rejected';
   csv: string | null;
   waitSeconds: number | null;
+  /** La AEAT devolvió el mensaje por su contenido (ver `SendBatchResult`). */
+  contentFault?: boolean;
   message?: string;
   /** Una entrada por registro enviado. */
   results: Record<string, SendInvoiceResult>;
@@ -55,6 +57,27 @@ function errorText(code: string | null, desc: string | null, fallback: string): 
   return code ? `[${code}] ${fallback}` : fallback;
 }
 
+/** Fallos del certificado o de quien envía: ningún registro los provoca. */
+const SENDER_FAULT_CODES = new Set(['4112']);
+
+/**
+ * ¿Devolvió la AEAT el mensaje por lo que lleva dentro? En SOAP, `Server` es un
+ * fallo suyo (se repite sin más) y `Client`, del mensaje.
+ */
+function isContentFault(faultCode: string | null, text: string | null): boolean {
+  if (/(^|:)(Server|Receiver)\b/i.test(faultCode ?? '')) return false;
+  const code = text?.match(/Codigo\[(\d+)\]/i)?.[1];
+  return !code || !SENDER_FAULT_CODES.has(code);
+}
+
+/** Lo que dice un SoapFault, como el error de una línea: `[4102] El XML no cumple…`. */
+export function faultAsLineError(message: string | null | undefined): string {
+  const text = (message ?? '').replace(/^aeat_fault:\s*/, '').trim();
+  const code = text.match(/Codigo\[(\d+)\]\.?\s*/i);
+  if (!code) return text || 'SoapFault';
+  return `[${code[1]}] ${text.replace(code[0], '').trim() || 'SoapFault'}`;
+}
+
 /**
  * Resultado de un envío de registros (`RespuestaRegFactuSistemaFacturacion`):
  * el estado del envío, el CSV, la espera que pide la AEAT y una línea por
@@ -83,7 +106,10 @@ export function parseSubmissionResponse(
   const fault = body.match(/<(?:[\w-]+:)?Fault>([\s\S]*?)<\/(?:[\w-]+:)?Fault>/);
   if (fault) {
     const text = tag(fault[1] ?? '', 'faultstring') ?? tag(fault[1] ?? '', 'faultcode');
-    return failed(`aeat_fault: ${text ?? 'SoapFault'}`.slice(0, 500));
+    return {
+      ...failed(`aeat_fault: ${text ?? 'SoapFault'}`.slice(0, 500)),
+      contentFault: isContentFault(tag(fault[1] ?? '', 'faultcode'), text),
+    };
   }
   if (response.status >= 500) return failed('aeat_server_error');
 

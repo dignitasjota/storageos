@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { SchedulerRegistry } from '@nestjs/schedule';
 import request from 'supertest';
 
 import { BillingSaasService } from '../src/modules/billing-saas/billing-saas.service';
@@ -105,6 +106,9 @@ describe('Facturas de suscripción: arreglos de la revisión (e2e)', () => {
     await cleanupSuperAdmins();
     await cleanupTestTenants();
     app = await createTestApp();
+    // La tarea de reparación (minuto 25 de cada hora) factura los mismos cobros:
+    // si coincide, el guardado de los datos la deja terminar y no la espera.
+    app.get(SchedulerRegistry).getCronJob('platform-invoices.repair').stop();
     admin = app.get(PrismaAdminService);
     fakePlatformPdfBrowser(app);
     const sa = await seedSuperAdmin('pinvrev');

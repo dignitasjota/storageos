@@ -36,6 +36,7 @@ import { AdminBillingOpsService, type SubscriptionStatePatch } from './admin-bil
 import { AdminTenantsService } from './admin-tenants.service';
 import { AdminTodayService } from './admin-today.service';
 import { anonymizeBlock, recentExportAt } from './anonymize-guards';
+import { SalesCommissionsService } from './sales/sales-commissions.service';
 import { SuperAdminAuditService } from './super-admin-audit.service';
 
 import type { Env } from '../../config/env.schema';
@@ -83,6 +84,7 @@ export class AdminTenantLifecycleService {
     private readonly audit: AuditService,
     private readonly superAdminAudit: SuperAdminAuditService,
     private readonly email: EmailService,
+    private readonly commissions: SalesCommissionsService,
     config: ConfigService<Env, true>,
   ) {
     this.webBaseUrl = config.get('WEB_BASE_URL', { infer: true }).replace(/\/+$/, '');
@@ -901,6 +903,12 @@ export class AdminTenantLifecycleService {
   ): Promise<TenantSubscriptionPaymentDto> {
     await this.tenantOrThrow(tenantId);
     const res = await this.saasBilling.voidManualPayment({ tenantId, paymentId, reason });
+    // La comisión de ese pago se retira ya (si falla, lo hace la tarea horaria).
+    try {
+      await this.commissions.computeTenant(tenantId);
+    } catch (err) {
+      this.logger.warn(`Comisiones tras anular un pago de ${tenantId}: ${String(err)}`);
+    }
     await this.superAdminAudit.record({
       superAdminId: meta.superAdminId,
       action: 'admin.tenant.saas_payment_voided',

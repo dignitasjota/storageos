@@ -983,7 +983,7 @@ Pendiente antes de poner `AEAT_MODE=production` y de firmar la declaración resp
 - ~~**Registro de anulación** y **subsanación**~~ — hecho (2026-11-08): cada registro se guarda aparte con su XML; lo rechazado o aceptado con avisos se corrige con un registro de subsanación (`Subsanacion`, `RechazoPrevio`) y una factura emitida por error, sin cobros ni rectificativas, se anula con su registro de anulación (Factura → Más). El panel recomienda rectificar cuando el error está en algo que se ve en la factura.
 - ~~**Incidencias**~~ — hecho (2026-11-08): tras un envío sin respuesta, lo pendiente se marca como incidencia, sale aparte con `Incidencia=S` y el panel avisa de cuántas facturas faltan por llegar a la AEAT.
 - ~~**Renuncia**~~ — hecho (2026-11-08): con facturas enviadas en el año, desactivar programa la baja para el 31 de diciembre y los envíos hasta entonces llevan `FechaFinVeriFactu`; el 1 de enero se apaga si llegó a la AEAT y, si no, sigue activado y se avisa.
-- **Un envío que la AEAT rechaza entero** (un «SoapFault» por el formato) se repite cada hora como si no hubiera respuesta, con todos sus registros: si fuera por un solo registro, convendría apartarlo y mandar el resto.
+- ~~**Un envío que la AEAT rechaza entero**~~ — hecho (2026-12-28): tras un «SoapFault» por el contenido, los registros salen de uno en uno, se aparta el que lo provoca y el resto sigue en lotes.
 
 Por decidir con la asesoría:
 
