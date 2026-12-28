@@ -172,8 +172,14 @@ const TEXTS = {
     },
     promoNotApplied: (code: string) =>
       `La promoción ${code} no se ha podido aplicar a esta reserva; si crees que te corresponde, díselo al equipo.`,
-    priceSummary: (total: string, monthly: string, deposit: string | null, promo: string | null) =>
-      `Primer pago: ${total}${deposit ? ` (incluye ${deposit} de fianza, que se devuelve al terminar)` : ''}.${promo ? ` Con la promoción ${promo}.` : ''} Después, ${monthly} al mes, IVA incluido.`,
+    priceSummary: (
+      total: string,
+      monthly: string,
+      deposit: string | null,
+      promo: string | null,
+      free: number,
+    ) =>
+      `Primer pago: ${total}${deposit ? ` (incluye ${deposit} de fianza, que se devuelve al terminar)` : ''}.${promo ? ` Con la promoción ${promo}.` : ''} ${free > 0 ? ` ${free === 1 ? 'El primer mes completo después de ese pago es gratis' : `Los ${free} primeros meses completos después de ese pago son gratis`}.` : ''} Después, ${monthly} al mes, IVA incluido.`,
     visitRequested: (place: string, when: string) =>
       `Le he pasado al equipo que quieres ver ${place} el ${when}. Te escribirán o llamarán para confirmarte la hora.`,
     visitFail: 'No he podido apuntar la visita. Escríbenos o llámanos y te la organizamos.',
@@ -252,8 +258,14 @@ const TEXTS = {
     },
     promoNotApplied: (code: string) =>
       `The ${code} promotion could not be applied to this booking; if you think it should, tell the team.`,
-    priceSummary: (total: string, monthly: string, deposit: string | null, promo: string | null) =>
-      `First payment: ${total}${deposit ? ` (including a ${deposit} deposit, refunded at the end)` : ''}.${promo ? ` With the ${promo} promotion.` : ''} Then ${monthly} a month, VAT included.`,
+    priceSummary: (
+      total: string,
+      monthly: string,
+      deposit: string | null,
+      promo: string | null,
+      free: number,
+    ) =>
+      `First payment: ${total}${deposit ? ` (including a ${deposit} deposit, refunded at the end)` : ''}.${promo ? ` With the ${promo} promotion.` : ''} ${free > 0 ? ` ${free === 1 ? 'The first full month after that payment is free' : `The first ${free} full months after that payment are free`}.` : ''} Then ${monthly} a month, VAT included.`,
     visitRequested: (place: string, when: string) =>
       `I've told the team you'd like to see ${place} on ${when}. They will write or call to confirm the time.`,
     visitFail: "I couldn't book the visit. Please write or call us and we'll arrange it.",
@@ -1445,7 +1457,8 @@ export class WebChatService {
           money(q.totalToPay),
           money(Math.round(monthly * 100) / 100),
           q.deposit > 0 ? money(q.deposit) : null,
-          q.discountAmount > 0 || q.freeMonths > 0 ? applied : null,
+          q.discountAmount > 0 || q.freeMonths > 0 || q.promotion?.freeMonths ? applied : null,
+          q.promotion?.freeMonths ?? 0,
         );
       })
       .catch(() => null);

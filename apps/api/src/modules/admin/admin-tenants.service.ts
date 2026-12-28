@@ -1695,8 +1695,7 @@ export class AdminTenantsService {
               'Paga por Stripe: perdona la factura desde Stripe o pásalo antes a pago manual.',
           });
         }
-        const next = new Date(sub.currentPeriodEnd);
-        next.setUTCMonth(next.getUTCMonth() + 1);
+        const next = addMonthsUtc(sub.currentPeriodEnd, 1);
         const newEnd = next.getTime() > Date.now() ? next : new Date(Date.now() + 30 * 86_400_000);
         await this.admin.tenantSubscription.update({
           where: { tenantId },

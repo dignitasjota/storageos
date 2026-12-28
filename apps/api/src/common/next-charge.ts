@@ -1,9 +1,9 @@
+import { monthsPeriodEnd } from './months';
+
 const DAY = 86_400_000;
 
 const startOfMonth = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
 const endOfMonth = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0));
-const addMonthsKeepDay = (d: Date, months: number) =>
-  new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + months, d.getUTCDate()));
 const daysBetween = (from: Date, to: Date) => Math.round((to.getTime() - from.getTime()) / DAY) + 1;
 const latest = (...dates: (Date | null | undefined)[]): Date | null =>
   dates.filter((d): d is Date => !!d).reduce<Date | null>((a, b) => (!a || b > a ? b : a), null);
@@ -34,6 +34,8 @@ export interface NextCharge {
   amount: number;
   periodStart: Date;
   periodEnd: Date;
+  /** Gasta uno de los meses gratis del contrato. */
+  freeMonth: boolean;
 }
 
 /**
@@ -61,8 +63,8 @@ export const lastBilledPeriodWhere = {
  *   empieza a facturar, si no hay ninguno), los N meses con el descuento de
  *   prepago. Se factura en cuanto llega el mes en que empieza.
  *
- * Con meses gratis (solo en mensual) el alquiler sale a 0 y la protección se
- * sigue cobrando. Con la baja fijada, lo que queda se prorratea; si ya no queda
+ * Con meses gratis (solo en mensual) el alquiler de un mes completo sale a 0 y la
+ * protección se sigue cobrando; los días sueltos se cobran y no gastan ninguno. Con la baja fijada, lo que queda se prorratea; si ya no queda
  * nada por facturar, devuelve `null`.
  */
 export function nextContractCharge(
@@ -84,7 +86,7 @@ export function nextContractCharge(
       ? new Date(c.coveredUntil.getTime() + DAY)
       : (c.billingStartsOn ?? c.startDate ?? today);
     if (c.endDate && c.endDate < periodStart) return null;
-    const fullEnd = new Date(addMonthsKeepDay(periodStart, n).getTime() - DAY);
+    const fullEnd = monthsPeriodEnd(periodStart, n, c.billingStartsOn ?? c.startDate);
     const periodEnd = c.endDate && c.endDate < fullEnd ? c.endDate : fullEnd;
     const factor = Math.min(
       1,
@@ -96,6 +98,7 @@ export function nextContractCharge(
       amount: (amounts.rent * (1 - pct) + insuranceFor(periodStart)) * n * factor,
       periodStart,
       periodEnd,
+      freeMonth: false,
     };
   }
 
@@ -110,12 +113,14 @@ export function nextContractCharge(
       if (c.endDate && c.endDate < periodStart) return null;
       const periodEnd = c.endDate && c.endDate < monthEnd ? c.endDate : monthEnd;
       const share = daysBetween(periodStart, periodEnd) / daysBetween(month, monthEnd);
-      const rent = c.freeMonthsRemaining > 0 ? 0 : amounts.rent;
+      const freeMonth = share >= 1 && c.freeMonthsRemaining > 0;
+      const rent = freeMonth ? 0 : amounts.rent;
       return {
         date: issueDate(periodStart),
         amount: (rent + insuranceFor(periodStart)) * share,
         periodStart,
         periodEnd,
+        freeMonth,
       };
     }
     if (c.endDate && c.endDate <= monthEnd) return null;

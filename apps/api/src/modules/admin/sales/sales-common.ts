@@ -89,15 +89,7 @@ export function daysUntil(date: Date | null | undefined, now = new Date()): numb
   return Math.ceil((date.getTime() - now.getTime()) / DAY);
 }
 
-export function addMonths(d: Date, months: number): Date {
-  const r = new Date(d.getTime());
-  const day = r.getUTCDate();
-  r.setUTCDate(1);
-  r.setUTCMonth(r.getUTCMonth() + months);
-  const last = new Date(Date.UTC(r.getUTCFullYear(), r.getUTCMonth() + 1, 0)).getUTCDate();
-  r.setUTCDate(Math.min(day, last));
-  return r;
-}
+export { addMonthsUtc as addMonths } from '../../../common/months';
 
 /** «octubre de 2026» a partir de AAAA-MM. */
 export function monthNameEs(month: string): string {

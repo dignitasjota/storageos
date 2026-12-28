@@ -90,6 +90,36 @@ describe('nextContractCharge', () => {
     expect(r?.amount).toBe(5);
   });
 
+  it('mes gratis: los días sueltos (alta o baja a mitad de mes) se cobran y no lo gastan', () => {
+    const start = nextContractCharge(
+      monthly({ freeMonthsRemaining: 1, startDate: d('2027-01-30') }),
+      { rent: 62, insurance: 0 },
+      d('2027-01-30'),
+    );
+    expect(start).toMatchObject({ amount: 4, freeMonth: false });
+    const next = nextContractCharge(
+      monthly({
+        freeMonthsRemaining: 1,
+        startDate: d('2027-01-30'),
+        coveredUntil: d('2027-01-31'),
+      }),
+      { rent: 62, insurance: 0 },
+      d('2027-01-30'),
+    );
+    expect(day(next?.periodEnd)).toBe('2027-02-28');
+    expect(next).toMatchObject({ amount: 0, freeMonth: true });
+    const leaving = nextContractCharge(
+      monthly({
+        freeMonthsRemaining: 1,
+        coveredUntil: d('2026-12-31'),
+        endDate: d('2027-01-15'),
+      }),
+      { rent: 62, insurance: 0 },
+      d('2026-12-04'),
+    );
+    expect(leaving).toMatchObject({ amount: 30, freeMonth: false });
+  });
+
   it('con la baja este mes y el mes ya facturado: no hay próxima factura', () => {
     const r = nextContractCharge(
       monthly({ endDate: d('2026-12-20'), coveredUntil: d('2026-12-20') }),

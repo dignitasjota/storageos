@@ -29,6 +29,7 @@ import { formatDateLong, todayInTimezone } from '../../common/format';
 import { insensitiveContains } from '../../common/insensitive-match';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { addAmounts, isAtLeast, isGreaterThan, subtractAmounts, toCents } from '../../common/money';
+import { addMonthsUtc } from '../../common/months';
 import { endDateAfterCancellingMoveOut } from '../../common/move-out';
 import { lastBilledPeriodWhere, nextContractCharge } from '../../common/next-charge';
 import { CUSTOMER_CONTRACT_WHERE } from '../../common/online-booking';
@@ -578,6 +579,8 @@ export class ContractsService {
               discountAmount: true,
               billingIntervalMonths: true,
               prepaidCreditAtListPrice: true,
+              startDate: true,
+              billingStartsOn: true,
             },
           }),
         ]),
@@ -589,9 +592,14 @@ export class ContractsService {
     // pago de varios meses no se abona.
     const legacy = !contract.prepaidCreditAtListPrice;
     if (legacy && contract.billingIntervalMonths <= 1) return null;
-    const months = prepaidPeriodMonths(invoice.periodStart, invoice.periodEnd);
+    // El primer pago de varios meses va desde el alta; el prepago, desde que factura.
+    const billedFrom =
+      contract.billingIntervalMonths > 1
+        ? (contract.billingStartsOn ?? contract.startDate)
+        : contract.startDate;
+    const months = prepaidPeriodMonths(invoice.periodStart, invoice.periodEnd, billedFrom);
     if (months < 2) return null;
-    const unused = unusedPrepaidMonths(invoice.periodStart, months, endDate);
+    const unused = unusedPrepaidMonths(invoice.periodStart, months, endDate, billedFrom);
     if (unused === 0) return null;
 
     // Solo las líneas del periodo; la fianza no tiene periodo y se liquida aparte.
@@ -1014,7 +1022,7 @@ export class ContractsService {
               }: no se puede combinar con un pago de ${upfront} meses por adelantado`,
             });
           }
-          discountExpiresAt = this.addMonths(
+          discountExpiresAt = addMonthsUtc(
             preOpening?.startDate ?? new Date(`${input.startDate}T00:00:00Z`),
             applied.durationMonths,
           );
@@ -3156,10 +3164,10 @@ export class ContractsService {
           if (c.autoRenew) {
             // Siempre el plazo original: el de la primera prórroga queda guardado.
             const months = c.termMonths ?? termMonths(c.startDate, c.endDate);
-            let newEnd = this.addMonths(c.endDate, months);
+            let newEnd = addMonthsUtc(c.endDate, months);
             let guard = 0;
             while (newEnd < today && guard < 120) {
-              newEnd = this.addMonths(newEnd, months);
+              newEnd = addMonthsUtc(newEnd, months);
               guard += 1;
             }
             await this.prisma.withTenant(async (tx) => {
@@ -4277,17 +4285,6 @@ export class ContractsService {
     } satisfies Prisma.ContractInclude;
   }
 
-  /** Suma N meses a una fecha, conservando el fin de mes (evita desbordes de día). */
-  private addMonths(date: Date, months: number): Date {
-    const d = new Date(date);
-    const day = d.getUTCDate();
-    d.setUTCDate(1);
-    d.setUTCMonth(d.getUTCMonth() + months);
-    const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
-    d.setUTCDate(Math.min(day, last));
-    return d;
-  }
-
   /**
    * Renueva un contrato con fecha de fin: la alarga N meses (desde el fin
    * actual, o desde hoy si ya pasó). Si estaba en baja, vuelve a activo. Con
@@ -4359,7 +4356,7 @@ export class ContractsService {
 
     const today = todayInTimezone();
     const base = existing.endDate.getTime() >= today.getTime() ? existing.endDate : today;
-    const newEndDate = this.addMonths(base, args.months);
+    const newEndDate = addMonthsUtc(base, args.months);
     const priceFrom = new Date(base.getTime() + 86_400_000);
     const updated = await this.prisma.withTenant(async (tx) => {
       // El fin no puede haber cambiado entre la comprobación y la escritura (doble clic).

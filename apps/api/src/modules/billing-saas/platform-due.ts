@@ -5,37 +5,15 @@ import {
   type ChargeExtraUnitsInput,
 } from '@storageos/shared';
 
+import { addMonthsUtc } from '../../common/months';
+
 import { amountToCharge, type PlatformPricing } from './platform-pricing';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Tope de cuotas que se cuentan como deuda (tres años). */
 const MAX_PERIODS = 36;
 
-/**
- * Suma meses a una fecha en UTC sin desbordar el fin de mes (31 ene + 1 mes →
- * 28/29 feb, no 3 mar). Para series, calcular siempre desde la fecha inicial
- * (`addMonthsUtc(first, i * step)`) y no encadenar: 31 → 28 → 28.
- */
-export function addMonthsUtc(date: Date, months: number): Date {
-  const y = date.getUTCFullYear();
-  const m = date.getUTCMonth() + months;
-  const target = new Date(
-    Date.UTC(
-      y,
-      m,
-      1,
-      date.getUTCHours(),
-      date.getUTCMinutes(),
-      date.getUTCSeconds(),
-      date.getUTCMilliseconds(),
-    ),
-  );
-  const lastDay = new Date(
-    Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0),
-  ).getUTCDate();
-  target.setUTCDate(Math.min(date.getUTCDate(), lastDay));
-  return target;
-}
+export { addMonthsUtc };
 
 /**
  * Desde cuándo debe el tenant. En pago manual, SEPA y tarjeta de Redsys, el

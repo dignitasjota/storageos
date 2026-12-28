@@ -57,14 +57,23 @@ export function firstMonthPlan(
   };
 }
 
-/** Importes en céntimos de un precio mensual para el primer pago. */
+/**
+ * Importes en céntimos de un precio mensual para el primer pago.
+ *
+ * Con meses gratis de una promoción (`freeMonths`), el primer mes COMPLETO sale
+ * a 0: el de entrada si se entra el día 1 o el siguiente si va en este pago.
+ * Los días sueltos del mes de entrada se cobran y no gastan ninguno.
+ */
 export function firstMonthCents(
   monthCents: number,
   plan: FirstMonthPlan,
-): { firstMonth: number; nextMonth: number; total: number } {
+  freeMonths = 0,
+): { firstMonth: number; nextMonth: number; total: number; freeMonth: boolean } {
+  const freeMonth = freeMonths > 0 && (plan.fullFirstMonth || plan.includesNextMonth);
+  const fullMonth = freeMonth ? 0 : monthCents;
   const firstMonth = plan.fullFirstMonth
-    ? monthCents
+    ? fullMonth
     : Math.round((monthCents * plan.days) / plan.daysInMonth);
-  const nextMonth = plan.includesNextMonth ? monthCents : 0;
-  return { firstMonth, nextMonth, total: firstMonth + nextMonth };
+  const nextMonth = plan.includesNextMonth ? fullMonth : 0;
+  return { firstMonth, nextMonth, total: firstMonth + nextMonth, freeMonth };
 }

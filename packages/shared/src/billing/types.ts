@@ -300,8 +300,10 @@ export interface WebPromotionDto {
   listPrice: number;
   /** Descuento en cada cuota, sin IVA (0 si son meses gratis). */
   monthlyDiscount: number;
-  /** Cuotas mensuales gratis tras el primer pago. */
+  /** Meses completos gratis (los días sueltos de la entrada se cobran). */
   freeMonths: number;
+  /** El primer pago va entero: los gratis son los primeros completos de después. */
+  freeAfterFirstPayment?: boolean;
   /** Meses que dura el descuento; null = todo el contrato. */
   durationMonths?: number | null;
 }

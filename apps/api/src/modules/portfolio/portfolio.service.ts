@@ -7,6 +7,7 @@ import {
 
 import { assertFacilityAllowed, resolveFacilityFilter } from '../../common/facility-scope';
 import { formatDateLong, formatEur, todayInTimezone } from '../../common/format';
+import { addMonthsUtc } from '../../common/months';
 import { pendingPriceChanges, type PendingPriceChange } from '../../common/price-changes';
 import { resolveAnalyticsScope } from '../analytics/analytics-scope';
 import { InsightsService } from '../analytics/insights.service';
@@ -44,14 +45,6 @@ function customerName(c: {
   return c.customerType === 'business'
     ? (c.companyName ?? 'Empresa')
     : [c.firstName, c.lastName].filter(Boolean).join(' ') || 'Inquilino';
-}
-
-function addMonths(d: Date, months: number): Date {
-  const day = d.getUTCDate();
-  const out = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + months, 1));
-  const last = new Date(Date.UTC(out.getUTCFullYear(), out.getUTCMonth() + 1, 0)).getUTCDate();
-  out.setUTCDate(Math.min(day, last));
-  return out;
 }
 
 /** Meses completos entre dos fechas. */
@@ -459,7 +452,7 @@ export class PortfolioService {
     const today = todayInTimezone();
     const base = c.endDate.getTime() >= today.getTime() ? c.endDate : today;
     const from = new Date(base.getTime() + DAY);
-    const until = addMonths(base, args.input.months);
+    const until = addMonthsUtc(base, args.input.months);
     const months = args.input.months;
     const paragraphs = [
       `Las partes acuerdan prorrogar el contrato ${c.contractNumber} ${months} ${months === 1 ? 'mes' : 'meses'} más, desde el ${formatDateLong(from)} hasta el ${formatDateLong(until)}.`,

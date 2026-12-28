@@ -78,18 +78,6 @@ function unixToDate(seconds: number | null | undefined): Date | null {
   return seconds ? new Date(seconds * 1000) : null;
 }
 
-/**
- * Suma `months` meses a una fecha, ajustando el desbordamiento de fin de mes
- * (31 ene + 1 mes → 28/29 feb, no 3 mar).
- */
-function addMonths(date: Date, months: number): Date {
-  const d = new Date(date);
-  const day = d.getDate();
-  d.setMonth(d.getMonth() + months);
-  if (d.getDate() < day) d.setDate(0);
-  return d;
-}
-
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 function addDays(date: Date, days: number): Date {
@@ -2422,7 +2410,7 @@ export class BillingSaasService {
       // pagar (aunque el fin guardado estuviera en el futuro: el periodo que
       // Stripe no llegó a cobrar).
       const base = sub.status === 'expired' ? now : sub.currentPeriodEnd;
-      const newEnd = addMonths(base, args.durationMonths);
+      const newEnd = addMonthsUtc(base, args.durationMonths);
       // ¿El nuevo periodo cubre «ahora»? Si no (pago parcial de un moroso), la
       // suscripción sigue `past_due` y el tenant NO se reactiva.
       const covered = newEnd > now;
