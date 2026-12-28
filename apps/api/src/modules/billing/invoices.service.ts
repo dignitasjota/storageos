@@ -512,6 +512,11 @@ export class InvoicesService {
     issueOnPayment?: boolean;
     /** Uso interno: pago por adelantado; sin cobrar a esa hora, se descarta. */
     advanceExpiresAt?: Date;
+    /**
+     * Uso interno: comprobaciones y cambios que van en la misma transacción que
+     * la factura (la mensual bloquea el contrato). Si lanza, no se crea nada.
+     */
+    guard?: (tx: Prisma.TransactionClient) => Promise<void>;
   }): Promise<InvoiceDto> {
     const invoiceType: 'F1' | 'F2' = args.input.invoiceType ?? 'F1';
     const { subtotal, taxAmount, total } = this.computeTotals(args.input.items);
@@ -604,6 +609,7 @@ export class InvoicesService {
             message: 'No hay serie por defecto configurada',
           });
         }
+        await args.guard?.(tx);
         // En draft NO se asigna invoiceNumber; se asigna al issue.
         const placeholderNumber = draftPlaceholderNumber();
         const baseNotes = args.input.notes?.trim();

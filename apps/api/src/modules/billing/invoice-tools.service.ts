@@ -19,7 +19,7 @@ import { CustomerEmailsService } from '../customer-emails/customer-emails.servic
 import { overdueInvoiceWhere } from '../dashboard/today-filters';
 import { PrismaService } from '../database/prisma.service';
 
-import { BillingJobsService } from './billing-jobs.service';
+import { BillingJobsService, type RecurringFailure } from './billing-jobs.service';
 import {
   INVOICE_PDF_REQUESTED,
   InvoicesService,
@@ -942,6 +942,7 @@ export class InvoiceToolsService {
     userId: string,
     month: string,
     meta: RequestMeta,
+    facilityScope: string[] | null = null,
   ): Promise<MonthCloseGenerateResultDto> {
     const tenant = await this.prisma.withTenant(
       (tx) => tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { timezone: true } }),
@@ -955,22 +956,34 @@ export class InvoiceToolsService {
       });
     }
     const { start, end } = monthRange(month);
-    const result = await this.billingJobs.processGenerateRecurring({
-      tenantId,
-      periodStart: start.toISOString().slice(0, 10),
-      periodEnd: end.toISOString().slice(0, 10),
-    });
+    const result = await this.billingJobs.processGenerateRecurring(
+      {
+        tenantId,
+        periodStart: start.toISOString().slice(0, 10),
+        periodEnd: end.toISOString().slice(0, 10),
+      },
+      // Los fallos se enseñan en la pantalla.
+      { silent: true },
+    );
     await this.audit.write({
       tenantId,
       userId,
       action: 'invoice.month_generated',
       entityType: 'Tenant',
       entityId: tenantId,
-      changes: { month, created: result.created },
+      changes: { month, created: result.created, failed: result.failed.length },
       ipAddress: meta.ipAddress ?? null,
       userAgent: meta.userAgent ?? null,
     });
-    return { created: result.created };
+    const visible = (rows: RecurringFailure[]) =>
+      rows
+        .filter((f) => !facilityScope || facilityScope.includes(f.facilityId))
+        .map(({ contractId, contractNumber, reason }) => ({ contractId, contractNumber, reason }));
+    return {
+      created: result.created,
+      failed: visible(result.failed),
+      notIssued: visible(result.notIssued),
+    };
   }
 
   // -------------------------------------------------------------------------

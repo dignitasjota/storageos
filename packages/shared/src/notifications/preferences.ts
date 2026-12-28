@@ -125,6 +125,8 @@ export const NOTICE_GROUP_INFO: Record<NoticeGroup, NoticeGroupInfo> = {
     types: [
       'invoice.first_invoice_failed',
       'invoice.first_invoice_missing_series',
+      'invoice.recurring_failed',
+      'invoice.recurring_not_issued',
       'invoice.issue_after_payment_failed',
       'invoice.refund_credit_note_failed',
       'payment.overpaid',
