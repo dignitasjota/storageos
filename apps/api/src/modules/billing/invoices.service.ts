@@ -3058,7 +3058,8 @@ export class InvoicesService {
       if (list.length === 0) return list;
       await tx.invoice.updateMany({
         where: { id: { in: list } },
-        data: { dunningPaused: !args.enabled },
+        // Su recibo en PDF dice cómo se cobra: se vuelve a generar al pedirlo.
+        data: { dunningPaused: !args.enabled, pdfUrl: null },
       });
       if (!args.enabled) {
         await tx.dunningAction.updateMany({

@@ -37,9 +37,9 @@ export default function ImportLegacyInvoicesPage() {
             />
             <span>
               Crear también el <strong>saldo pendiente</strong> de las facturas que quedaron por
-              cobrar, para cobrarlas aquí (Deudores, remesas, área de clientes). Llegan sin
-              recordatorios automáticos. No lo marques si ya importaste los saldos aparte: las que
-              ya tengan su saldo solo se enlazan.
+              cobrar, para cobrarlas aquí (Deudores, área de clientes). Llegan en pausa: sin
+              recordatorios ni remesas SEPA hasta que los actives. No lo marques si ya importaste
+              los saldos aparte: las que ya tengan su saldo solo se enlazan.
             </span>
           </label>
         ) : null

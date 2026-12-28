@@ -267,6 +267,17 @@ export interface RemittancePreviewDto {
     /** Su mandato caducó (36 meses sin cobros). */
     expiredMandate?: boolean;
   }[];
+  /**
+   * Saldos del programa anterior con mandato pero con la reclamación pausada:
+   * no se domicilian hasta activarla.
+   */
+  paused: {
+    invoiceId: string;
+    invoiceNumber: string;
+    customerId: string;
+    customerName: string;
+    amount: number;
+  }[];
   /** Plazo de preaviso configurado (días): la fecha de cargo debería respetarlo. */
   prenoticeDays: number;
 }
