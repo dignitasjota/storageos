@@ -575,7 +575,78 @@ describe('RealAeatClient', () => {
     expect(res.results[RECORD_ID]?.status).toBe('error');
   });
 
+  it('presenta el certificado del titular aunque el fichero traiga delante la cadena', async () => {
+    const make = (
+      cn: string,
+      issuer: string,
+      keys: forge.pki.rsa.KeyPair,
+      signer: forge.pki.rsa.KeyPair,
+    ) => {
+      const cert = forge.pki.createCertificate();
+      cert.publicKey = keys.publicKey;
+      cert.serialNumber = '01';
+      cert.validity.notBefore = new Date(Date.now() - 86_400_000);
+      cert.validity.notAfter = new Date(Date.now() + 86_400_000);
+      cert.setSubject([{ name: 'commonName', value: cn }]);
+      cert.setIssuer([{ name: 'commonName', value: issuer }]);
+      cert.sign(signer.privateKey, forge.md.sha256.create());
+      return cert;
+    };
+    const [rootKeys, midKeys, leafKeys] = [1, 2, 3].map(() => forge.pki.rsa.generateKeyPair(1024));
+    const root = make('RAIZ', 'RAIZ', rootKeys!, rootKeys!);
+    const mid = make('INTERMEDIA', 'RAIZ', midKeys!, rootKeys!);
+    const leaf = make('TITULAR', 'INTERMEDIA', leafKeys!, midKeys!);
+    const p12 = forge.pkcs12.toPkcs12Asn1(leafKeys!.privateKey, [root, mid, leaf], 'pw', {
+      algorithm: '3des',
+    });
+    const { client } = buildClient({
+      decryptedCert: {
+        ...certArgs().decryptedCert,
+        p12Buffer: Buffer.from(forge.asn1.toDer(p12).getBytes(), 'binary'),
+        password: 'pw',
+      },
+    });
+    const post = jest
+      .spyOn(client as unknown as { postSoap: (...a: unknown[]) => Promise<unknown> }, 'postSoap')
+      .mockResolvedValue({ status: 200, body: ACCEPTED_ONE });
+    await client.sendBatch(baseBatch);
+
+    const pem = post.mock.calls[0]![2] as { cert: string; key: string };
+    const names = forge.pem
+      .decode(pem.cert)
+      .map((m) =>
+        String(forge.pki.certificateFromPem(forge.pem.encode(m)).subject.getField('CN').value),
+      );
+    expect(names).toEqual(['TITULAR', 'INTERMEDIA', 'RAIZ']);
+    const key = forge.pki.privateKeyFromPem(pem.key);
+    expect(key.n.toString(16)).toBe(leafKeys!.publicKey.n.toString(16));
+  });
+
   describe('getStatus', () => {
+    it('consulta con el NIF normalizado, como en el envío', async () => {
+      const sent: string[] = [];
+      nock(AEAT_HOST)
+        .post(AEAT_PATH, (body: string) => {
+          sent.push(body);
+          return true;
+        })
+        .times(2)
+        .reply(200, '<EstadoRegistro>Correcto</EstadoRegistro>');
+      const { client, adminMock } = buildClient(certArgs());
+      adminMock.tenant.findUnique.mockResolvedValue({ ...fakeTenant(), taxId: ' b-1234 5678 ' });
+      await client.getStatus({ invoiceId: INVOICE_ID });
+      expect(sent[0]!.match(/<sum1:NIF>([^<]*)</)![1]).toBe('B12345678');
+
+      // También el de un propietario.
+      adminMock.invoice.findUnique.mockResolvedValue({
+        ...fakeInvoice({ ownerId: OWNER_ID }),
+        owner: { taxId: 'b 12345674' },
+      });
+      adminMock.owner.findUnique.mockResolvedValue({ legalName: 'P SL', taxId: 'b 12345674' });
+      await client.getStatus({ invoiceId: INVOICE_ID });
+      expect(sent[1]!.match(/<sum1:NIF>([^<]*)</)![1]).toBe('B12345674');
+    });
+
     it('respuesta Correcto -> accepted con csv', async () => {
       nock(AEAT_HOST)
         .post(AEAT_PATH)

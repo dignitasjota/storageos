@@ -7,7 +7,7 @@ import { normalizeTaxId } from '@storageos/shared';
 import * as forge from 'node-forge';
 
 import { PrismaAdminService } from '../../database/prisma-admin.service';
-import { TenantAeatCredentialsService } from '../tenant-aeat-credentials.service';
+import { clientIdentity, TenantAeatCredentialsService } from '../tenant-aeat-credentials.service';
 import { VerifactuRecordsService } from '../verifactu-records.service';
 
 import {
@@ -259,8 +259,12 @@ export class RealAeatClient extends AeatClient {
         })
       : null;
     const issuer = owner
-      ? { name: owner.legalName, taxId: owner.taxId }
-      : { name: tenant?.billingLegalName || tenant?.name || '', taxId: tenant?.taxId ?? '' };
+      ? { name: owner.legalName, taxId: normalizeTaxId(owner.taxId) }
+      : {
+          name: tenant?.billingLegalName || tenant?.name || '',
+          // Como en el envío: la AEAT busca por el NIF exacto.
+          taxId: tenant?.taxId ? normalizeTaxId(tenant.taxId) : '',
+        };
     if (!issuer.taxId) {
       return { status: 'error', message: 'tenant_no_tax_id' };
     }
@@ -387,48 +391,18 @@ export class RealAeatClient extends AeatClient {
   // --------------------------------------------------------------------------
 
   /**
-   * Parsea el PKCS#12, extrae el primer certificado y la clave privada, y
-   * devuelve ambos en PEM listos para `https.Agent`. Si el .p12 contiene
-   * certificados intermedios (cadena de la CA emisora), los concatena al
-   * PEM del cert; algunos servidores AEAT exigen cadena completa para
-   * validar el cliente.
+   * Certificado y clave del PKCS#12 en PEM, listos para `https.Agent`: primero
+   * el del titular (el que casa con la clave privada, el mismo que se validó al
+   * subirlo) y detrás la cadena de la CA emisora, si el fichero la trae;
+   * algunos servidores de la AEAT la exigen completa.
    */
   private extractPem(p12Buffer: Buffer, password: string): { cert: string; key: string } {
     const p12Asn1 = forge.asn1.fromDer(p12Buffer.toString('binary'));
-    const p12 = forge.pkcs12.pkcs12FromAsn1(p12Asn1, password);
-
-    let leafCert: forge.pki.Certificate | null = null;
-    const otherCerts: forge.pki.Certificate[] = [];
-    let privateKey: forge.pki.PrivateKey | null = null;
-
-    for (const safeContent of p12.safeContents) {
-      for (const safeBag of safeContent.safeBags) {
-        if (safeBag.type === forge.pki.oids.certBag && safeBag.cert) {
-          if (!leafCert) {
-            leafCert = safeBag.cert;
-          } else {
-            otherCerts.push(safeBag.cert);
-          }
-        }
-        if (
-          (safeBag.type === forge.pki.oids.keyBag ||
-            safeBag.type === forge.pki.oids.pkcs8ShroudedKeyBag) &&
-          safeBag.key &&
-          !privateKey
-        ) {
-          privateKey = safeBag.key;
-        }
-      }
-    }
-
-    if (!leafCert) throw new Error('certificate_missing');
-    if (!privateKey) throw new Error('private_key_missing');
-
-    const certPem =
-      forge.pki.certificateToPem(leafCert) +
-      otherCerts.map((c) => forge.pki.certificateToPem(c)).join('');
-    const keyPem = forge.pki.privateKeyToPem(privateKey);
-    return { cert: certPem, key: keyPem };
+    const { cert, key, chain } = clientIdentity(forge.pkcs12.pkcs12FromAsn1(p12Asn1, password));
+    return {
+      cert: [cert, ...chain].map((c) => forge.pki.certificateToPem(c)).join(''),
+      key: forge.pki.privateKeyToPem(key),
+    };
   }
 
   /**
