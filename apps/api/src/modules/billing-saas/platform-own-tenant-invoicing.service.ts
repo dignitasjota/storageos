@@ -7,7 +7,7 @@ import { InvoicesService, lockInvoiceRow } from '../billing/invoices.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
 
-import type { Prisma } from '@storageos/database';
+import type { Invoice, Prisma } from '@storageos/database';
 import type { PaymentMethodTypeValue } from '@storageos/shared';
 
 /** Línea de la factura de suscripción (importes con IVA ya repartidos). */
@@ -27,6 +27,24 @@ export interface OwnTenantIssued {
   total: number;
   /** Clave del PDF en el bucket de facturas (null si no se pudo generar). */
   pdfKey: string | null;
+}
+
+/** Cobro de la suscripción que se factura en el negocio propio. */
+interface OwnTenantIssueArgs {
+  ownTenantId: string;
+  payment: {
+    id: string;
+    provider: string;
+    paidAt: Date | null;
+    periodStart: Date | null;
+    periodEnd: Date | null;
+    tenantId: string;
+  };
+  lines: OwnTenantLine[];
+  /** Lo cobrado (IVA incluido): la factura sale por este total, al céntimo. */
+  grossTotal?: number;
+  /** Nota de la factura: descripción de la operación en Veri*Factu. */
+  notes?: string;
 }
 
 const SYSTEM_META = {};
@@ -115,22 +133,7 @@ export class PlatformOwnTenantInvoicingService {
    * factura (`invoices.platform_payment_id`), la retoma donde se quedó
    * (borrador sin emitir, emitida sin cobrar).
    */
-  async issue(args: {
-    ownTenantId: string;
-    payment: {
-      id: string;
-      provider: string;
-      paidAt: Date | null;
-      periodStart: Date | null;
-      periodEnd: Date | null;
-      tenantId: string;
-    };
-    lines: OwnTenantLine[];
-    /** Lo cobrado (IVA incluido): la factura sale por este total, al céntimo. */
-    grossTotal?: number;
-    /** Nota de la factura: descripción de la operación en Veri*Factu. */
-    notes?: string;
-  }): Promise<OwnTenantIssued> {
+  async issue(args: OwnTenantIssueArgs): Promise<OwnTenantIssued> {
     const { ownTenantId, payment } = args;
     if (payment.tenantId === ownTenantId) {
       throw new BadRequestException({
@@ -139,72 +142,91 @@ export class PlatformOwnTenantInvoicingService {
       });
     }
 
+    // Reserva del pago mientras se factura (crear, emitir y anotar el cobro): dos
+    // procesos a la vez (webhook, pago manual, tarea de reparación) no emiten dos
+    // facturas ni toman por fallo que la otra se adelantara. Caduca a los 10 min.
+    const claimedAt = new Date();
+    const claimed = await this.admin.tenantSubscriptionPayment.updateMany({
+      where: {
+        id: payment.id,
+        OR: [
+          { invoicingClaimedAt: null },
+          { invoicingClaimedAt: { lt: new Date(claimedAt.getTime() - 10 * 60_000) } },
+        ],
+      },
+      data: { invoicingClaimedAt: claimedAt },
+    });
+    if (claimed.count === 0) {
+      throw new ConflictException({
+        code: 'invoicing_in_progress',
+        message: 'Este pago se está facturando',
+      });
+    }
+    let row: Invoice;
+    try {
+      row = await this.issueClaimed(args);
+    } finally {
+      // Solo la suya: si caducó, la reserva ya es de otro proceso.
+      await this.admin.tenantSubscriptionPayment.updateMany({
+        where: { id: payment.id, invoicingClaimedAt: claimedAt },
+        data: { invoicingClaimedAt: null },
+      });
+    }
+
+    return {
+      invoiceId: row.id,
+      invoiceNumber: row.invoiceNumber,
+      issueDate: row.issueDate ?? new Date(),
+      subtotal: Number(row.subtotal),
+      taxAmount: Number(row.taxAmount),
+      total: Number(row.total),
+      pdfKey: await this.pdfKeyFor(ownTenantId, row.id),
+    };
+  }
+
+  /** Crea (o retoma) la factura del pago, la emite y anota su cobro. Con el pago reservado. */
+  private async issueClaimed(args: OwnTenantIssueArgs): Promise<Invoice> {
+    const { ownTenantId, payment } = args;
     let invoice = await this.admin.invoice.findUnique({
       where: { platformPaymentId: payment.id },
       select: { id: true, status: true },
     });
 
     if (!invoice) {
-      // Reserva del pago: dos procesos (webhook + pago manual) no crean dos facturas.
-      const claimed = await this.admin.tenantSubscriptionPayment.updateMany({
-        where: {
-          id: payment.id,
-          OR: [
-            { invoicingClaimedAt: null },
-            { invoicingClaimedAt: { lt: new Date(Date.now() - 10 * 60_000) } },
-          ],
+      const customerId = await this.ensureCustomer(ownTenantId, payment.tenantId);
+      // Día del periodo en hora de España (el 1 a las 00:30 es el día 1, no el 31).
+      const day = (d: Date | null) =>
+        d ? todayInTimezone('Europe/Madrid', d).toISOString().slice(0, 10) : undefined;
+      const periodStart = day(payment.periodStart);
+      const periodEnd = day(payment.periodEnd);
+      const draft = await this.invoices.create({
+        tenantId: ownTenantId,
+        userId: null,
+        meta: SYSTEM_META,
+        // Ya ligada a su pago al crearse: un corte no deja un borrador suelto.
+        platformPaymentId: payment.id,
+        input: {
+          invoiceType: 'F1',
+          verifactuMode: 'verifactu',
+          customerId,
+          // La suscripción de un tenant no es de ningún local del negocio propio.
+          facilityId: null,
+          ...(periodStart ? { periodStart } : {}),
+          ...(periodEnd ? { periodEnd } : {}),
+          ...(args.notes ? { notes: args.notes } : {}),
+          items: args.lines.map((l) => ({
+            description: l.description,
+            quantity: l.quantity || 1,
+            unitPrice: round2(l.baseAmount / (l.quantity || 1)),
+            taxRate: l.taxRate,
+          })),
         },
-        data: { invoicingClaimedAt: new Date() },
       });
-      if (claimed.count === 0) {
-        throw new ConflictException({
-          code: 'invoicing_in_progress',
-          message: 'Este pago se está facturando',
-        });
-      }
-      try {
-        const customerId = await this.ensureCustomer(ownTenantId, payment.tenantId);
-        // Día del periodo en hora de España (el 1 a las 00:30 es el día 1, no el 31).
-        const day = (d: Date | null) =>
-          d ? todayInTimezone('Europe/Madrid', d).toISOString().slice(0, 10) : undefined;
-        const periodStart = day(payment.periodStart);
-        const periodEnd = day(payment.periodEnd);
-        const draft = await this.invoices.create({
-          tenantId: ownTenantId,
-          userId: null,
-          meta: SYSTEM_META,
-          input: {
-            invoiceType: 'F1',
-            verifactuMode: 'verifactu',
-            customerId,
-            // La suscripción de un tenant no es de ningún local del negocio propio.
-            facilityId: null,
-            ...(periodStart ? { periodStart } : {}),
-            ...(periodEnd ? { periodEnd } : {}),
-            ...(args.notes ? { notes: args.notes } : {}),
-            items: args.lines.map((l) => ({
-              description: l.description,
-              quantity: l.quantity || 1,
-              unitPrice: round2(l.baseAmount / (l.quantity || 1)),
-              taxRate: l.taxRate,
-            })),
-          },
-        });
-        await this.admin.invoice.update({
-          where: { id: draft.id },
-          data: { platformPaymentId: payment.id },
-        });
-        if (args.grossTotal !== undefined) await this.alignDraftTotal(draft.id, args.grossTotal);
-        invoice = { id: draft.id, status: 'draft' };
-      } finally {
-        await this.admin.tenantSubscriptionPayment.update({
-          where: { id: payment.id },
-          data: { invoicingClaimedAt: null },
-        });
-      }
+      invoice = { id: draft.id, status: 'draft' };
     }
 
     if (invoice.status === 'draft') {
+      if (args.grossTotal !== undefined) await this.alignDraftTotal(invoice.id, args.grossTotal);
       await this.invoices.issue({
         tenantId: ownTenantId,
         userId: null,
@@ -242,16 +264,7 @@ export class PlatformOwnTenantInvoicingService {
       });
       row = await this.admin.invoice.findUniqueOrThrow({ where: { id: invoice.id } });
     }
-
-    return {
-      invoiceId: row.id,
-      invoiceNumber: row.invoiceNumber,
-      issueDate: row.issueDate ?? new Date(),
-      subtotal: Number(row.subtotal),
-      taxAmount: Number(row.taxAmount),
-      total: Number(row.total),
-      pdfKey: await this.pdfKeyFor(ownTenantId, row.id),
-    };
+    return row;
   }
 
   /**

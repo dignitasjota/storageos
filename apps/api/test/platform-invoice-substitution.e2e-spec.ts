@@ -4,6 +4,7 @@ import { InvoicesService } from '../src/modules/billing/invoices.service';
 import { BillingSaasService } from '../src/modules/billing-saas/billing-saas.service';
 import { PlatformInvoicesRepairCron } from '../src/modules/billing-saas/platform-invoices.cron';
 import { PlatformInvoicesService } from '../src/modules/billing-saas/platform-invoices.service';
+import { PlatformOwnTenantInvoicingService } from '../src/modules/billing-saas/platform-own-tenant-invoicing.service';
 import { PrismaAdminService } from '../src/modules/database/prisma-admin.service';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
@@ -344,5 +345,75 @@ describe('Sustitución de facturas de suscripción (e2e)', () => {
       issued: [],
     });
     expect(s.drafts).toHaveLength(0);
+  });
+
+  describe('dos emisiones de la misma factura a la vez', () => {
+    /** Cobro cuya factura falló antes: la tarea de reparación lo reintenta. */
+    const failedPayment = async (amount = nextAmount()) => {
+      const spy = jest
+        .spyOn(app.get(PlatformOwnTenantInvoicingService), 'issue')
+        .mockRejectedValueOnce(new Error('corte'));
+      const paymentId = await pay(amount);
+      spy.mockRestore();
+      await admin.superAdminNotification.deleteMany({
+        where: { type: 'platform_invoice.not_issued' },
+      });
+      return paymentId;
+    };
+
+    it('la reparación y otra emisión coinciden: una factura y ningún aviso falso', async () => {
+      const paymentId = await failedPayment();
+      // Las dos llegan juntas a emitir (si es que llegan las dos).
+      const real = invoices.issue.bind(invoices);
+      let arrived = 0;
+      jest.spyOn(invoices, 'issue').mockImplementation(async (args) => {
+        arrived += 1;
+        for (let i = 0; i < 20 && arrived < 2; i += 1) await new Promise((r) => setTimeout(r, 25));
+        return real(args);
+      });
+      const other = platform.issueForPayment(paymentId).catch(() => undefined);
+      // La otra ya tiene su borrador cuando entra la tarea.
+      for (let i = 0; i < 100 && arrived < 1; i += 1) await new Promise((r) => setTimeout(r, 10));
+      await cron.run();
+      await other;
+
+      expect(
+        await admin.superAdminNotification.count({
+          where: { type: 'platform_invoice.not_issued' },
+        }),
+      ).toBe(0);
+      const payment = await admin.tenantSubscriptionPayment.findUniqueOrThrow({
+        where: { id: paymentId },
+        include: { invoice: true },
+      });
+      expect(payment.invoicingError).toBeNull();
+      expect(payment.invoicingClaimedAt).toBeNull();
+      const own = await admin.invoice.findUniqueOrThrow({
+        where: { platformPaymentId: paymentId },
+        include: { payments: true },
+      });
+      expect(own.status).toBe('paid');
+      expect(own.payments).toHaveLength(1);
+      expect(payment.invoice!.invoiceId).toBe(own.id);
+    });
+
+    it('un borrador que quedó a medias se cuadra con lo cobrado antes de emitirse', async () => {
+      const paymentId = await failedPayment(49);
+      const own = app.get(PlatformOwnTenantInvoicingService);
+      const align = jest
+        .spyOn(own as unknown as { alignDraftTotal: () => Promise<void> }, 'alignDraftTotal')
+        .mockRejectedValueOnce(new Error('corte'));
+      await platform.issueForPayment(paymentId).catch(() => undefined);
+      align.mockRestore();
+      const draft = await admin.invoice.findUniqueOrThrow({
+        where: { platformPaymentId: paymentId },
+      });
+      expect(draft.status).toBe('draft');
+      await cron.run();
+      const done = await admin.invoice.findUniqueOrThrow({
+        where: { platformPaymentId: paymentId },
+      });
+      expect([done.id, done.status, Number(done.total)]).toEqual([draft.id, 'paid', 49]);
+    });
   });
 });

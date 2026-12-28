@@ -524,6 +524,8 @@ export class InvoicesService {
      * la factura (la mensual bloquea el contrato). Si lanza, no se crea nada.
      */
     guard?: (tx: Prisma.TransactionClient) => Promise<void>;
+    /** Uso interno: cobro de la suscripción que factura (único: no hay dos). */
+    platformPaymentId?: string;
   }): Promise<InvoiceDto> {
     const invoiceType: 'F1' | 'F2' = args.input.invoiceType ?? 'F1';
     const { subtotal, taxAmount, total } = this.computeTotals(args.input.items);
@@ -653,6 +655,7 @@ export class InvoicesService {
               : {}),
             ...(args.issueOnPayment ? { issueOnPayment: true } : {}),
             ...(args.advanceExpiresAt ? { advanceExpiresAt: args.advanceExpiresAt } : {}),
+            ...(args.platformPaymentId ? { platformPaymentId: args.platformPaymentId } : {}),
             items: {
               create: args.input.items.map((item, idx) =>
                 this.toItemCreateData(item, args.tenantId, idx),
