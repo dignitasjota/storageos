@@ -201,18 +201,18 @@ export class RedsysOrdersService {
     const { order, tenantId } = row;
     // Cobro con tarjeta guardada: el pago está en curso con el número de orden.
     // Se resuelve ese pago (y el de la fianza que fuera en él), sin crear otro.
-    const inFlight = await this.prisma.withTenant(
+    const own = await this.prisma.withTenant(
       (tx) =>
-        tx.payment.count({
-          where: {
-            tenantId,
-            gateway: 'redsys',
-            gatewayPaymentId: order,
-            status: { in: ['processing', 'pending'] },
-          },
+        tx.payment.findMany({
+          where: { tenantId, gateway: 'redsys', gatewayPaymentId: order },
+          select: { status: true, returnedAt: true },
         }),
       tenantId,
     );
+    const inFlight = own.filter((p) => p.status === 'processing' || p.status === 'pending').length;
+    // Ya estaba en la factura: el corte fue justo antes de cerrar la orden. Con
+    // un cobro parcial volvería a caber, así que hay que mirarlo.
+    if (inFlight === 0 && own.some((p) => p.status !== 'failed' || p.returnedAt)) return null;
     if (inFlight > 0) {
       await this.payments.syncFromWebhook({
         tenantId,

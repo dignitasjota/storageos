@@ -806,6 +806,7 @@ export class PaymentsService {
       });
     }
     await assertNotInSepaRemittance(tx, invoiceId);
+    await assertNoUnappliedDebit(tx, invoiceId);
     if (!expected.partial) return;
     const justCharged = await tx.payment.count({
       where: {
