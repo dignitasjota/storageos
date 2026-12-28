@@ -202,9 +202,8 @@ describe('claves ajenas con tenant', () => {
   });
 
   it('borrar el padre vacía la referencia sin tocar tenant_id', async () => {
-    await admin.invoice.delete({ where: { id: a.invoiceId } });
-    const payment = await admin.payment.findUniqueOrThrow({ where: { id: a.paymentId } });
-    expect(payment).toMatchObject({ invoiceId: null, tenantId: a.tenantId });
+    // Una factura con cobros no se borra: el cobro quedaría sin ella.
+    await expect(admin.invoice.delete({ where: { id: a.invoiceId } })).rejects.toThrow();
 
     await admin.invoice.update({ where: { id: b.invoiceId }, data: { customerId: null } });
     await admin.contract.delete({ where: { id: b.contractId } });

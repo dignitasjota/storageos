@@ -90,6 +90,11 @@ export const ADMIN_CRON_INFO: Record<string, AdminCronInfo> = {
     'Baja de Veri*Factu',
     'Deja de enviar en los negocios cuya renuncia ya surte efecto.',
   ),
+  'payments.coherence': cron(
+    'billing',
+    'Cobros que no cuadran',
+    'Avisa de las facturas cuyo pagado no coincide con la suma de sus cobros.',
+  ),
   'aeat-cert-expiry.daily': cron(
     'billing',
     'Certificados de la AEAT por caducar',

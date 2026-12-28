@@ -26,6 +26,7 @@ import {
   normalizeTaxId,
   NON_CASH_PAYMENT_METHODS,
   PORTAL_APP_SESSION_DAYS,
+  PORTAL_MAX_SESSION_DAYS,
   type PortalNoticeDto,
 } from '@storageos/shared';
 import { Queue } from 'bullmq';
@@ -68,6 +69,8 @@ import {
 import { SecurityBlocksService } from '../security-events/security-blocks.service';
 import { SecurityEventsService } from '../security-events/security-events.service';
 
+import { checkPortalCode, issuePortalCode, PORTAL_CODE_TTL_SECONDS } from './portal-security-code';
+
 import type { FacilityScope } from '../../common/facility-scope';
 import type { Env } from '../../config/env.schema';
 import type {
@@ -94,7 +97,10 @@ import type {
   PortalUpdateProfileInput,
   ProductDto,
   ProductSaleDto,
+  PortalEmailChangeInput,
   PortalRequestMagicLinkInput,
+  PortalSecurityCodePurpose,
+  PortalSetPasswordInput,
   PortalSessionDto,
   SetupIntentResponseDto,
 } from '@storageos/shared';
@@ -128,6 +134,8 @@ const EMAIL_CHANGE_KEY_PREFIX = 'portal:emailchange:';
 /** Sesiones del portal cerradas a mano (hasta que caduca el token). */
 const CLOSED_SESSION_KEY_PREFIX = 'portal:closed:';
 
+const PORTAL_MAX_SESSION_SECONDS = PORTAL_MAX_SESSION_DAYS * 24 * 60 * 60;
+
 /** Desde dónde llega la petición (bloqueos y eventos de seguridad). */
 export interface PortalRequestMeta {
   ipAddress?: string | undefined;
@@ -147,6 +155,15 @@ interface MagicLinkEntry {
   secretHash: string;
   customerId: string;
   tenantId: string;
+  /** Versión de sesión al crearlo: «Cerrar sesiones» deja sin valor los pendientes. */
+  sv?: number;
+  /** El enlace lo copió alguien del negocio: al abrirlo se avisa al inquilino. */
+  handCopied?: boolean;
+}
+
+/** Los enlaces emitidos antes de guardar `sv` siguen valiendo hasta caducar. */
+function linkOutdated(entry: MagicLinkEntry, sessionVersion: number): boolean {
+  return entry.sv !== undefined && entry.sv !== sessionVersion;
 }
 
 /**
@@ -352,7 +369,9 @@ export class PortalService {
     if (!customer) {
       throw new NotFoundException({ code: 'customer_not_found', message: 'Cliente no encontrado' });
     }
-    const { url, expiresAt } = await this.issueStaffMagicLink(tenantId, customerId);
+    const { url, expiresAt } = await this.issueStaffMagicLink(tenantId, customerId, {
+      handCopied: true,
+    });
     // Trazabilidad: quién generó un acceso al portal de este inquilino (no se
     // registra el token/secreto, solo el hecho y su caducidad).
     await this.audit.write({
@@ -455,17 +474,30 @@ export class PortalService {
   async issueStaffMagicLink(
     tenantId: string,
     customerId: string,
+    opts: { handCopied?: boolean } = {},
   ): Promise<{ url: string; expiresAt: string }> {
-    const tenant = await this.admin.tenant.findUnique({
-      where: { id: tenantId },
-      select: { customDomain: true, customDomainVerifiedAt: true },
-    });
+    const [tenant, customer] = await Promise.all([
+      this.admin.tenant.findUnique({
+        where: { id: tenantId },
+        select: { customDomain: true, customDomainVerifiedAt: true },
+      }),
+      this.admin.customer.findFirst({
+        where: { id: customerId, tenantId },
+        select: { portalSessionVersion: true },
+      }),
+    ]);
     const tokenId = randomBytes(16).toString('hex');
     const secret = randomBytes(24).toString('base64url');
     const secretHash = await argonHash(secret);
     await this.storeMagicLink(
       tokenId,
-      { secretHash, customerId, tenantId },
+      {
+        secretHash,
+        customerId,
+        tenantId,
+        sv: customer?.portalSessionVersion ?? 0,
+        handCopied: opts.handCopied ?? false,
+      },
       STAFF_MAGIC_LINK_TTL_SECONDS,
     );
     const base = this.portalBaseUrl(tenant ?? { customDomain: null, customDomainVerifiedAt: null });
@@ -515,6 +547,7 @@ export class PortalService {
       secretHash,
       customerId: customer.id,
       tenantId: tenant.id,
+      sv: customer.portalSessionVersion,
     });
 
     const link = `${this.portalBaseUrl(tenant)}/portal/consume?token=${tokenId}.${secret}`;
@@ -626,11 +659,13 @@ export class PortalService {
         message: 'Enlace no válido para esta cuenta',
       });
     }
+    if (linkOutdated(entry, customer.portalSessionVersion)) throw invalidPortalLink();
     await this.blocks.assertAllowed({
       email: customer.email,
       ...meta,
       error: invalidPortalLink(),
     });
+    if (entry.handCopied) this.noticeOpenedByBusinessLink(customer, tenant);
     return this.buildSession(customer, tenant, installedApp);
   }
 
@@ -726,42 +761,32 @@ export class PortalService {
   }
 
   /**
-   * El inquilino fija/cambia su contraseña de portal (requiere sesión activa,
-   * p. ej. entró por magic link). Activa `portalAccessEnabled` para habilitar el
-   * login por contraseña.
-   */
-  /**
-   * El inquilino fija o cambia su contraseña con la sesión iniciada. Cierra
-   * TODAS sus demás sesiones del portal (incrementa `portalSessionVersion`: si
-   * cambia la clave porque sospecha que alguien entró, ese alguien sale) y
-   * devuelve una sesión nueva para que el dispositivo actual siga dentro.
+   * El inquilino fija o cambia su contraseña con la sesión iniciada. Una sesión
+   * sola no basta: para cambiarla pide la actual y para ponerla por primera vez,
+   * un código enviado al email de la ficha. Cierra TODAS sus demás sesiones del
+   * portal (incrementa `portalSessionVersion`) y devuelve una sesión nueva para
+   * que el dispositivo actual siga dentro.
    */
   async setMyPassword(
     tenantId: string,
     customerId: string,
-    password: string,
-    currentPassword?: string,
-    installedApp = false,
+    input: PortalSetPasswordInput,
   ): Promise<PortalSessionDto> {
     await this.requireCustomer(tenantId, customerId);
-    // Cambiar una contraseña ya puesta exige la actual: si no, quien abriera un
-    // enlace de acceso reenviado (válido 7 días) podría dejarse una permanente.
     const current = await this.admin.forTenant(tenantId).customer.findUniqueOrThrow({
       where: { id: customerId },
-      select: { portalPasswordHash: true },
+      select: { portalPasswordHash: true, portalSessionVersion: true, email: true },
     });
     if (current.portalPasswordHash) {
-      const ok = currentPassword
-        ? await argonVerify(current.portalPasswordHash, currentPassword).catch(() => false)
-        : false;
-      if (!ok) {
-        throw new BadRequestException({
-          code: 'current_password_invalid',
-          message: 'La contraseña actual no es correcta',
-        });
-      }
+      await this.assertCurrentPassword(current.portalPasswordHash, input.currentPassword);
+    } else {
+      const consume = await checkPortalCode(
+        this.codeScope(customerId, 'password', current),
+        input.code,
+      );
+      await consume();
     }
-    const portalPasswordHash = await argonHash(password);
+    const portalPasswordHash = await argonHash(input.password);
     const updated = await this.admin.forTenant(tenantId).customer.update({
       where: { id: customerId },
       data: {
@@ -771,24 +796,164 @@ export class PortalService {
       },
     });
     const tenant = await this.admin.tenant.findUniqueOrThrow({ where: { id: tenantId } });
-    return this.buildSession(updated, tenant, installedApp);
+    this.noticePasswordSet(updated, tenant, false);
+    return this.buildSession(updated, tenant, input.installedApp ?? false);
+  }
+
+  private async assertCurrentPassword(hash: string, password: string | undefined): Promise<void> {
+    const ok = password ? await argonVerify(hash, password).catch(() => false) : false;
+    if (!ok) {
+      throw new BadRequestException({
+        code: 'current_password_invalid',
+        message: 'La contraseña actual no es correcta',
+      });
+    }
+  }
+
+  private codeScope(
+    customerId: string,
+    purpose: PortalSecurityCodePurpose,
+    customer: { email: string | null; portalSessionVersion: number },
+  ) {
+    // Sin email no hay a dónde mandar el código: lo arregla el negocio.
+    if (!customer.email) {
+      throw new BadRequestException({
+        code: 'identity_email_required',
+        message: 'No tenemos tu email. Pide al negocio que lo añada a tu ficha.',
+      });
+    }
+    return {
+      queue: this.emailQueue,
+      secret: this.portalSecret(),
+      customerId,
+      purpose,
+      sessionVersion: customer.portalSessionVersion,
+      email: customer.email,
+    };
+  }
+
+  /** Envía al email de la ficha el código para poner contraseña o cambiar de email. */
+  async sendSecurityCode(
+    tenantId: string,
+    customerId: string,
+    purpose: PortalSecurityCodePurpose,
+  ): Promise<void> {
+    await this.requireCustomer(tenantId, customerId);
+    const [customer, tenant] = await Promise.all([
+      this.admin.forTenant(tenantId).customer.findUniqueOrThrow({
+        where: { id: customerId },
+        select: { email: true, locale: true, portalSessionVersion: true },
+      }),
+      this.admin.tenant.findUniqueOrThrow({ where: { id: tenantId } }),
+    ]);
+    const code = await issuePortalCode(this.codeScope(customerId, purpose, customer));
+    const en = emailLocale(customer.locale) === 'en';
+    const minutes = PORTAL_CODE_TTL_SECONDS / 60;
+    const action =
+      purpose === 'password'
+        ? en
+          ? 'set a password'
+          : 'poner una contraseña'
+        : en
+          ? 'change your email'
+          : 'cambiar tu email';
+    await this.email.sendRendered(
+      this.customerMail(tenant, customer.email!, {
+        subject: en ? `Your code — ${tenant.name}` : `Tu código — ${tenant.name}`,
+        body: en
+          ? `Your code to ${action} in your customer area is ${code}. It is valid for ${minutes} minutes. If you did not ask for it, do not share it and contact us.`
+          : `Tu código para ${action} en tu área de clientes es ${code}. Vale ${minutes} minutos. Si no lo has pedido tú, no lo compartas y escríbenos.`,
+      }),
+    );
+  }
+
+  /** Correo breve al inquilino con la marca del negocio. */
+  private customerMail(
+    tenant: {
+      id: string;
+      name: string;
+      portalBrandColor: string | null;
+      portalLogoUrl: string | null;
+    },
+    to: string,
+    message: { subject: string; body: string },
+  ) {
+    return {
+      tenantId: tenant.id,
+      to,
+      subject: message.subject,
+      text: `${message.body}\n\n${tenant.name}`,
+      html: tenantEmailShell(
+        { name: tenant.name, logoUrl: tenant.portalLogoUrl, brandColor: tenant.portalBrandColor },
+        `<p>${escapeHtml(message.body)}</p>`,
+      ),
+    };
+  }
+
+  private noticePasswordSet(
+    customer: { email: string | null; locale: string },
+    tenant: Parameters<PortalService['customerMail']>[0],
+    viaBusinessLink: boolean,
+  ): void {
+    const to = customer.email;
+    if (!to) return;
+    const en = emailLocale(customer.locale) === 'en';
+    const how = !viaBusinessLink
+      ? ''
+      : en
+        ? ' It was done with a link generated by the business.'
+        : ' Se ha hecho con un enlace que generó el negocio.';
+    respondThenRun(this.logger, 'portal-password-set', () =>
+      this.email.sendRendered(
+        this.customerMail(tenant, to, {
+          subject: en ? `Password saved — ${tenant.name}` : `Contraseña guardada — ${tenant.name}`,
+          body: en
+            ? `A password has been set for your customer area.${how} If it was not you, contact us.`
+            : `Se ha puesto una contraseña en tu área de clientes.${how} Si no has sido tú, escríbenos.`,
+        }),
+      ),
+    );
+  }
+
+  /** Aviso de que se ha entrado con un enlace que copió alguien del negocio. */
+  private noticeOpenedByBusinessLink(
+    customer: { email: string | null; locale: string; isTest: boolean },
+    tenant: Parameters<PortalService['customerMail']>[0],
+  ): void {
+    const to = customer.email;
+    if (!to || customer.isTest) return;
+    const en = emailLocale(customer.locale) === 'en';
+    respondThenRun(this.logger, 'portal-business-link-opened', () =>
+      this.email.sendRendered(
+        this.customerMail(tenant, to, {
+          subject: en
+            ? `Your customer area was opened — ${tenant.name}`
+            : `Se ha abierto tu área de clientes — ${tenant.name}`,
+          body: en
+            ? 'Your customer area has just been opened with a link generated by the business. If it was you, there is nothing to do. If not, contact us.'
+            : 'Se acaba de abrir tu área de clientes con un enlace que generó el negocio. Si has sido tú, no tienes que hacer nada. Si no, escríbenos.',
+        }),
+      ),
+    );
   }
 
   /**
    * Sesión nueva para quien ya tiene una válida. La app instalada la pide cada
-   * vez que se abre para que no caduque mientras la siga usando.
+   * vez que se abre para que no caduque mientras la siga usando, con un tope
+   * desde la última identificación real (`authTime`).
    */
   async renewSession(
     tenantId: string,
     customerId: string,
-    installedApp = false,
+    installedApp: boolean,
+    authTime: number,
   ): Promise<PortalSessionDto> {
     await this.requireCustomer(tenantId, customerId);
     const customer = await this.admin
       .forTenant(tenantId)
       .customer.findUniqueOrThrow({ where: { id: customerId } });
     const tenant = await this.admin.tenant.findUniqueOrThrow({ where: { id: tenantId } });
-    return this.buildSession(customer, tenant, installedApp);
+    return this.buildSession(customer, tenant, installedApp, authTime);
   }
 
   /**
@@ -816,7 +981,12 @@ export class PortalService {
     const secretHash = await argonHash(secret);
     await this.storeMagicLink(
       tokenId,
-      { secretHash, customerId: customer.id, tenantId: tenant.id },
+      {
+        secretHash,
+        customerId: customer.id,
+        tenantId: tenant.id,
+        sv: customer.portalSessionVersion,
+      },
       RESET_TOKEN_TTL_SECONDS,
       RESET_KEY_PREFIX,
     );
@@ -875,6 +1045,7 @@ export class PortalService {
         message: 'Enlace no válido para esta cuenta',
       });
     }
+    if (linkOutdated(entry, customer.portalSessionVersion)) throw invalidPortalLink();
     await this.blocks.assertAllowed({
       email: customer.email,
       ...meta,
@@ -900,6 +1071,7 @@ export class PortalService {
         ...meta,
       });
     }
+    this.noticePasswordSet(updated, tenant, entry.handCopied ?? false);
     return this.buildSession(updated, tenant, installedApp);
   }
 
@@ -959,7 +1131,7 @@ export class PortalService {
     const [customer, tenant] = await Promise.all([
       this.admin.customer.findFirst({
         where: { id: customerId, tenantId, deletedAt: null },
-        select: { id: true },
+        select: { portalSessionVersion: true },
       }),
       this.admin.tenant.findUnique({
         where: { id: tenantId },
@@ -974,7 +1146,13 @@ export class PortalService {
     const secretHash = await argonHash(secret);
     await this.storeMagicLink(
       tokenId,
-      { secretHash, customerId, tenantId },
+      {
+        secretHash,
+        customerId,
+        tenantId,
+        sv: customer.portalSessionVersion,
+        handCopied: true,
+      },
       STAFF_RESET_TTL_SECONDS,
       RESET_KEY_PREFIX,
     );
@@ -1036,17 +1214,24 @@ export class PortalService {
    * El staff cierra TODAS las sesiones vivas del portal de un inquilino (móvil
    * perdido, enlace de acceso reenviado a quien no debía…). Incrementa la
    * versión de sesión: los JWT ya emitidos dejan de valer en la siguiente
-   * petición. El inquilino vuelve a entrar con magic link o contraseña. Auditado.
+   * petición y los enlaces pendientes (también un cambio de email sin confirmar)
+   * se quedan sin valor. Con `removePassword` borra además la contraseña, que
+   * pudo ponerla quien no debía; el inquilino entra con un enlace por email.
+   * Auditado.
    */
   async revokePortalSessions(
     tenantId: string,
     customerId: string,
     userId: string,
     meta: { ipAddress: string | null; userAgent: string | null },
+    removePassword = true,
   ): Promise<void> {
     const res = await this.admin.customer.updateMany({
       where: { id: customerId, tenantId, deletedAt: null },
-      data: { portalSessionVersion: { increment: 1 } },
+      data: {
+        portalSessionVersion: { increment: 1 },
+        ...(removePassword ? { portalAccessEnabled: false, portalPasswordHash: null } : {}),
+      },
     });
     if (res.count === 0) {
       throw new NotFoundException({ code: 'customer_not_found', message: 'Cliente no encontrado' });
@@ -1057,6 +1242,7 @@ export class PortalService {
       action: 'portal.sessions_revoked',
       entityType: 'Customer',
       entityId: customerId,
+      changes: { passwordRemoved: removePassword },
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,
     });
@@ -1065,13 +1251,26 @@ export class PortalService {
   /**
    * El inquilino pide cambiar su email de acceso: enlace de confirmación (24 h)
    * al email nuevo y aviso al actual. No cambia nada hasta que lo confirma.
+   * Antes de enviarlo pide la contraseña actual o, si no tiene, un código
+   * enviado al email actual.
    */
-  async requestEmailChange(tenantId: string, customerId: string, email: string): Promise<void> {
+  async requestEmailChange(
+    tenantId: string,
+    customerId: string,
+    input: PortalEmailChangeInput,
+  ): Promise<void> {
     await this.requireCustomer(tenantId, customerId);
+    const { email } = input;
     const [customer, tenant, taken] = await Promise.all([
       this.admin.forTenant(tenantId).customer.findUniqueOrThrow({
         where: { id: customerId },
-        select: { email: true, firstName: true, locale: true },
+        select: {
+          email: true,
+          firstName: true,
+          locale: true,
+          portalPasswordHash: true,
+          portalSessionVersion: true,
+        },
       }),
       this.admin.tenant.findUniqueOrThrow({
         where: { id: tenantId },
@@ -1095,18 +1294,34 @@ export class PortalService {
     if (sameEmail(customer.email, email)) {
       throw new BadRequestException({ code: 'same_email', message: 'Ya es tu email' });
     }
+    let consumeCode: (() => Promise<void>) | null = null;
+    if (customer.portalPasswordHash) {
+      await this.assertCurrentPassword(customer.portalPasswordHash, input.currentPassword);
+    } else {
+      consumeCode = await checkPortalCode(
+        this.codeScope(customerId, 'email', customer),
+        input.code,
+      );
+    }
     if (taken > 0) {
       throw new BadRequestException({
         code: 'email_in_use',
         message: 'Ese email ya es de otra persona en este negocio. Escríbenos si es tuyo.',
       });
     }
+    await consumeCode?.();
     const tokenId = randomBytes(16).toString('hex');
     const secret = randomBytes(24).toString('base64url');
     const client = await this.emailQueue.client;
     await client.set(
       `${EMAIL_CHANGE_KEY_PREFIX}${tokenId}`,
-      JSON.stringify({ secretHash: await argonHash(secret), customerId, tenantId, email }),
+      JSON.stringify({
+        secretHash: await argonHash(secret),
+        customerId,
+        tenantId,
+        email,
+        sv: customer.portalSessionVersion,
+      }),
       'EX',
       EMAIL_CHANGE_TTL_SECONDS,
     );
@@ -1174,12 +1389,21 @@ export class PortalService {
       customerId: string;
       tenantId: string;
       email: string;
+      sv?: number;
     };
     if (!(await argonVerify(entry.secretHash, secret).catch(() => false))) {
       throw new UnauthorizedException({
         code: 'portal_token_invalid',
         message: 'Enlace no válido',
       });
+    }
+    // Pendiente de antes de «Cerrar sesiones» (o de pedir la comprobación): no vale.
+    const owner = await this.admin.customer.findFirst({
+      where: { id: entry.customerId, tenantId: entry.tenantId, deletedAt: null },
+      select: { portalSessionVersion: true },
+    });
+    if (!owner || entry.sv !== owner.portalSessionVersion) {
+      throw new UnauthorizedException({ code: 'portal_token_expired', message: 'Enlace caducado' });
     }
     // Entre pedirlo y confirmarlo (24 h) ese email puede haber pasado a ser el
     // de otra ficha: el área de clientes se abre por email y no se comparte.
@@ -1238,14 +1462,27 @@ export class PortalService {
       portalLogoUrl: string | null;
     },
     installedApp = false,
+    authTime?: number,
   ): Promise<PortalSessionDto> {
-    const ttl = installedApp ? PORTAL_APP_SESSION_TTL_SECONDS : PORTAL_SESSION_TTL_SECONDS;
+    const now = Math.floor(Date.now() / 1000);
+    const identifiedAt = authTime ?? now;
+    const ttl = Math.min(
+      installedApp ? PORTAL_APP_SESSION_TTL_SECONDS : PORTAL_SESSION_TTL_SECONDS,
+      identifiedAt + PORTAL_MAX_SESSION_SECONDS - now,
+    );
+    if (ttl <= 0) {
+      throw new UnauthorizedException({
+        code: 'portal_session_revoked',
+        message: 'Tu sesión ha caducado. Vuelve a entrar.',
+      });
+    }
     const accessToken = await this.jwt.signAsync(
       {
         customerId: customer.id,
         tenantId: tenant.id,
         purpose: 'portal',
         sv: customer.portalSessionVersion,
+        auth_time: identifiedAt,
       },
       // `jwtid`: permite cerrar esta sesión concreta al salir (`logout`).
       { subject: customer.id, secret: this.portalSecret(), expiresIn: ttl, jwtid: randomUUID() },
@@ -1268,13 +1505,17 @@ export class PortalService {
     };
   }
 
-  async verifyPortalToken(token: string): Promise<{ customerId: string; tenantId: string }> {
+  async verifyPortalToken(
+    token: string,
+  ): Promise<{ customerId: string; tenantId: string; authTime: number }> {
     let payload: {
       customerId: string;
       tenantId: string;
       purpose: string;
       sv?: number;
       jti?: string;
+      iat?: number;
+      auth_time?: number;
     };
     try {
       payload = await this.jwt.verifyAsync<{
@@ -1344,7 +1585,12 @@ export class PortalService {
         }
       })();
     }
-    return { customerId: payload.customerId, tenantId: payload.tenantId };
+    return {
+      customerId: payload.customerId,
+      tenantId: payload.tenantId,
+      // Las sesiones de antes (y la de la firma) no lo llevan: cuenta su emisión.
+      authTime: payload.auth_time ?? payload.iat ?? Math.floor(Date.now() / 1000),
+    };
   }
 
   /**

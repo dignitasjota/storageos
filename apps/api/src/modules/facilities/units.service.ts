@@ -496,14 +496,16 @@ export class UnitsService {
           tx.contract.count({ where: { unitId: args.unitId } }),
           tx.reservation.count({ where: { unitId: args.unitId } }),
           tx.unitTenancy.count({ where: { unitId: args.unitId } }),
+          // Una cesión terminada guarda quién lo tuvo y su fianza.
+          tx.unitCession.count({ where: { unitId: args.unitId } }),
         ]),
       args.tenantId,
     );
-    if (history[0] + history[1] + history[2] > 0) {
+    if (history.some((count) => count > 0)) {
       throw new ConflictException({
         code: 'unit_has_history',
         message:
-          'Este trastero tiene contratos o reservas: no se puede borrar. Si ya no se alquila, cámbialo a «Bloqueado».',
+          'Este trastero tiene contratos, reservas o cesiones: no se puede borrar. Si ya no se alquila, cámbialo a «Bloqueado».',
       });
     }
     const pending = await this.prisma.withTenant(

@@ -112,6 +112,16 @@ async function deleteTenants(admin: PrismaClient, ids: string[]): Promise<void> 
     admin.tenantAeatCredential.deleteMany({ where: { tenantId: { in: ids } } }),
     // Fase 4: facturas, pagos, dunning, rgpd.
     admin.dunningAction.deleteMany({ where: { tenantId: { in: ids } } }),
+    // Registros fiscales y pruebas: no caen solos al borrar su fila padre.
+    admin.invoiceRefund.deleteMany({ where: { tenantId: { in: ids } } }),
+    admin.verifactuRecord.deleteMany({ where: { tenantId: { in: ids } } }),
+    admin.contractSignature.deleteMany({ where: { tenantId: { in: ids } } }),
+    admin.legalDocAcceptance.deleteMany({ where: { tenantId: { in: ids } } }),
+    admin.sepaRemittanceItem.deleteMany({ where: { tenantId: { in: ids } } }),
+    admin.sepaMandate.deleteMany({ where: { tenantId: { in: ids } } }),
+    admin.cashClosure.deleteMany({ where: { tenantId: { in: ids } } }),
+    admin.ownerStatement.deleteMany({ where: { tenantId: { in: ids } } }),
+    admin.unitCession.deleteMany({ where: { tenantId: { in: ids } } }),
     admin.payment.deleteMany({ where: { tenantId: { in: ids } } }),
     admin.paymentMethod.deleteMany({ where: { tenantId: { in: ids } } }),
     admin.invoiceItem.deleteMany({ where: { tenantId: { in: ids } } }),

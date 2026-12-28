@@ -31,6 +31,7 @@ import {
   PortalLoginPasswordSchema,
   PortalSetPasswordSchema,
   PortalRenewSessionSchema,
+  PortalSecurityCodeSchema,
   PortalResetPasswordSchema,
   PortalGoCardlessMandateCompleteSchema,
   PortalGoCardlessMandateStartSchema,
@@ -214,6 +215,7 @@ class PortalOfflinePaymentDto extends createZodDto(PortalOfflinePaymentSchema) {
 class PortalAuthorizedPersonDto extends createZodDto(CustomerAuthorizedPersonSchema) {}
 class PortalVisitorPassDto extends createZodDto(PortalVisitorPassSchema) {}
 class PortalEmailChangeDto extends createZodDto(PortalEmailChangeSchema) {}
+class PortalSecurityCodeDto extends createZodDto(PortalSecurityCodeSchema) {}
 class PortalPreferencesBodyDto extends createZodDto(PortalPreferencesSchema) {}
 class PortalEmailChangeConfirmDto extends createZodDto(PortalEmailChangeConfirmSchema) {}
 
@@ -320,13 +322,20 @@ export class PortalController {
     const { customerId, tenantId } = await this.requirePortalSession(auth);
     // Devuelve una sesión NUEVA: el cambio cierra las demás sesiones (y la
     // actual, cuyo token queda con la versión anterior).
-    return this.portal.setMyPassword(
-      tenantId,
-      customerId,
-      input.password,
-      input.currentPassword,
-      input.installedApp ?? false,
-    );
+    return this.portal.setMyPassword(tenantId, customerId, input);
+  }
+
+  /** Código al email de la ficha para poner contraseña o cambiar de email. */
+  @Public()
+  @ThrottleLogin()
+  @Post('me/security-code')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async sendSecurityCode(
+    @Headers('authorization') auth: string | undefined,
+    @Body() input: PortalSecurityCodeDto,
+  ): Promise<void> {
+    const { customerId, tenantId } = await this.requirePortalSession(auth);
+    await this.portal.sendSecurityCode(tenantId, customerId, input.purpose);
   }
 
   /**
@@ -341,11 +350,11 @@ export class PortalController {
     @Headers('authorization') auth: string | undefined,
     @Body() input: PortalRenewSessionDto,
   ): Promise<PortalSessionDto> {
-    const { customerId, tenantId } = await this.requirePortalSession(auth);
-    return this.portal.renewSession(tenantId, customerId, input.installedApp ?? false);
+    const { customerId, tenantId, authTime } = await this.requirePortalSession(auth);
+    return this.portal.renewSession(tenantId, customerId, input.installedApp ?? false, authTime);
   }
 
-  /** Cambiar el email de acceso: envía el enlace de confirmación al nuevo. */
+  /** Cambiar el email de acceso: comprueba quién es y envía el enlace al nuevo. */
   @Public()
   @ThrottleRegister()
   @Post('me/email-change')
@@ -355,7 +364,7 @@ export class PortalController {
     @Body() input: PortalEmailChangeDto,
   ): Promise<void> {
     const { customerId, tenantId } = await this.requirePortalSession(auth);
-    await this.portal.requestEmailChange(tenantId, customerId, input.email);
+    await this.portal.requestEmailChange(tenantId, customerId, input);
   }
 
   /** Confirmar el email nuevo con el enlace (no hace falta sesión). */
@@ -2002,7 +2011,7 @@ export class PortalController {
    */
   private async requirePortalSession(
     auth: string | undefined,
-  ): Promise<{ customerId: string; tenantId: string }> {
+  ): Promise<{ customerId: string; tenantId: string; authTime: number }> {
     if (!auth?.startsWith('Bearer ')) {
       throw new UnauthorizedException({
         code: 'portal_token_required',

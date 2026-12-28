@@ -257,14 +257,14 @@ describe('Emails con comodines: nunca resuelven a otra persona (e2e)', () => {
     const taken = await api()
       .post('/portal/me/email-change')
       .set(portal)
-      .send({ email: other.email!.toUpperCase() });
+      .send({ email: other.email!.toUpperCase(), currentPassword: 'ClaveMia123' });
     expect(taken.status).toBe(400);
     expect(taken.body.code).toBe('email_in_use');
     // …y una parecida, que es de otra persona distinta, sí.
     const lookalike = await api()
       .post('/portal/me/email-change')
       .set(portal)
-      .send({ email: `nuria_sanz-${stamp}@e2e.local` });
+      .send({ email: `nuria_sanz-${stamp}@e2e.local`, currentPassword: 'ClaveMia123' });
     expect(lookalike.status).toBe(204);
   });
 
