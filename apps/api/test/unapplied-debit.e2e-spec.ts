@@ -13,12 +13,14 @@ import { registerVerifiedUser } from './helpers/auth-flow';
 import { createDraftInvoice, ensureDefaultSeries } from './helpers/billing-fixtures';
 import { signedContractFor } from './helpers/contract-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
+import { buildN43 } from './helpers/n43';
 import { futureCollectionDate } from './helpers/platform-sepa';
 import { reachCollectionDate } from './helpers/sepa';
 import { cleanupTestTenants, setTenantPlan } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
 import type { INestApplication } from '@nestjs/common';
+import type { BankStatementDetailDto } from '@storageos/shared';
 import type { Queue } from 'bullmq';
 
 const DAY = 86_400_000;
@@ -322,6 +324,70 @@ describe('Adeudo cobrado sin aplicar: no se reclama (e2e)', () => {
     await resolve(c);
     await service.runJob(job);
     expect(await runs()).toBe(1);
+  });
+
+  it('el ingreso del banco no la da por cobrada solo; a mano sí, y dice por qué', async () => {
+    const c = await unappliedCase('conciliar');
+    const { invoiceNumber } = await admin.invoice.findUniqueOrThrow({ where: { id: c.invoice } });
+    // Otra factura del mismo importe y sin adeudo: esa sí se concilia sola.
+    const other = await overdueInvoice(c.customerId, c.contractId);
+    const otherNumber = (await admin.invoice.findUniqueOrThrow({ where: { id: other } }))
+      .invoiceNumber;
+    await http()
+      .put('/bank-statements/settings')
+      .set(auth())
+      .send({ autoReconcile: true })
+      .expect(200);
+    const importFile = async (reference: string) => {
+      const r = await http()
+        .post('/bank-statements/import')
+        .set(auth())
+        .send({ filename: `${reference}.n43`, content: buildN43('00000000012100', reference) })
+        .expect(201);
+      return r.body as { autoMatchedCount: number; statements: { id: string }[] };
+    };
+    const detail = async (id: string) =>
+      (await http().get(`/bank-statements/${id}`).set(auth()).expect(200))
+        .body as BankStatementDetailDto;
+
+    const mine = await importFile(invoiceNumber);
+    expect(mine.autoMatchedCount).toBe(0);
+    const statement = await detail(mine.statements[0]!.id);
+    const credit = statement.transactions.find((t) => t.type === 'credit')!;
+    expect(credit.status).toBe('pending');
+    // Ni sola ni sumada con otras.
+    expect(
+      credit.suggestions.flatMap((s) => s.invoiceIds ?? [s.invoiceId]).includes(c.invoice),
+    ).toBe(false);
+    expect(statement.unappliedDebits).toContainEqual({
+      invoiceId: c.invoice,
+      invoiceNumber,
+      customerName: expect.any(String),
+      amountPending: 121,
+      remittanceId: c.rem,
+      remittanceName: 'Remesa conciliar',
+    });
+    expect((await importFile(otherNumber)).autoMatchedCount).toBe(1);
+
+    // A mano se puede: queda cobrada y el adeudo sigue por resolver.
+    await http()
+      .post(`/bank-statements/transactions/${credit.id}/match`)
+      .set(auth())
+      .send({ invoiceId: c.invoice })
+      .expect((r) => expect([200, 201]).toContain(r.status));
+    expect((await admin.invoice.findUniqueOrThrow({ where: { id: c.invoice } })).status).toBe(
+      'paid',
+    );
+    expect(
+      await admin.sepaRemittanceItem.findUniqueOrThrow({ where: { id: c.item } }),
+    ).toMatchObject({ status: 'unapplied', unappliedResolvedAt: null });
+
+    // Resuelto el adeudo, su factura vuelve a conciliarse sola.
+    const d = await unappliedCase('conciliar-resuelto');
+    await resolve(d);
+    const number = (await admin.invoice.findUniqueOrThrow({ where: { id: d.invoice } }))
+      .invoiceNumber;
+    expect((await importFile(number)).autoMatchedCount).toBe(1);
   });
 
   it('un corte de acceso ya hecho no se deshace', async () => {
