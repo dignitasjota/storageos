@@ -386,8 +386,13 @@ export class AutomationsService {
       (await hasPaymentInFlight(this.admin.forTenant(job.tenantId), job.entityId))
     ) {
       await this.admin.automationRun.updateMany({
-        where: { id: run.id, tenantId: job.tenantId },
-        data: { status: 'pending', scheduledFor: new Date(Date.now() + DAY_MS) },
+        where: { id: run.id, tenantId: job.tenantId, status: { in: ['pending', 'failed'] } },
+        data: {
+          status: 'pending',
+          scheduledFor: new Date(Date.now() + DAY_MS),
+          finishedAt: null,
+          errorMessage: null,
+        },
       });
       await this.queue.add(JOB_AUTOMATIONS_RUN, { ...job, runId: run.id }, { delay: DAY_MS });
       return;
