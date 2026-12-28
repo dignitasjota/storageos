@@ -5910,3 +5910,106 @@ No retirar una clave mientras haya algo cifrado con ella: las copias de segurida
 ### Usuario limitado de MinIO
 
 Con `mc` y el usuario raíz: política con `s3:*` solo sobre `arn:aws:s3:::storageos-*` y `arn:aws:s3:::storageos-*/*`, un usuario con ella, y `MINIO_APP_ACCESS_KEY` y `MINIO_APP_SECRET_KEY` en Portainer. Probar una subida y una descarga; para volver atrás, quitar las dos variables.
+
+## §323. Fase 2 de la auditoría: cobros y facturación (2026-12-28)
+
+Cubre de la #1195 a la #1205. Se despliega **junto con lo del §317**: api, worker y web a la vez. Las migraciones se aplican solas y no hay variables nuevas.
+
+### Antes de desplegar
+
+- **Clave de Stripe.** Si `STRIPE_SECRET_KEY` empieza por `rk_` (clave restringida), necesita leer suscripciones y leer y escribir sesiones de Checkout. Si empieza por `sk_`, nada que hacer.
+
+### Después de desplegar
+
+1. **Remesas SEPA** con adeudos «cobrados sin aplicar» (consulta en el §324): «Volver a aplicar» si la factura sigue pendiente, o «Marcar como resuelto» si el dinero se devolvió o el cobro se apuntó a mano. Hasta entonces esa factura no entra en remesas ni se le reclama al inquilino.
+2. **Stripe** → Developers → Webhooks: los avisos `customer.subscription.*` responden 200. Mirar también si algún cliente tiene dos suscripciones activas: el aviso solo salta cuando llega un evento de la segunda.
+3. **Equipo comercial** → cada comercial → Comisiones. En la primera hora se descuentan las comisiones de pagos anulados antes; lo ya liquidado sale como descuento en la siguiente liquidación. Avisar a quien le afecte.
+4. **Asesoría.** Fiscalidad → Retenciones y la exportación pueden dar cifras menores en trimestres con facturas sustituidas, anuladas o abonadas que llevaban retención. Avisarla si ya usó alguna.
+
+## §324. Consultas de comprobación de la fase 2 (2026-12-28)
+
+Todas son de solo lectura. No corregir nada a mano sin revisarlo antes.
+
+**Adeudos SEPA cobrados sin aplicar:**
+
+```sql
+SELECT r.name, i.invoice_id, i.amount/100.0 AS importe
+  FROM sepa_remittance_items i JOIN sepa_remittances r ON r.id = i.remittance_id
+ WHERE i.status = 'unapplied' AND i.unapplied_resolved_at IS NULL;
+```
+
+**Pagos de Redsys aprobados y no apuntados.** Pueden salir también cobros de facturas que ya estaban pagadas, de los que se avisó en su día:
+
+```sql
+SELECT o."order", o.tenant_id, o.invoice_id, o.amount_cents, o.paid_at
+  FROM redsys_orders o
+ WHERE o.status = 'paid' AND NOT EXISTS (
+   SELECT 1 FROM payments p WHERE p.tenant_id = o.tenant_id
+      AND (p.notes = 'Redsys ' || o."order" OR p.gateway_payment_id = o."order"));
+```
+
+**Fianzas con dos justificantes vivos.** Deshacer el cobro repetido desde la factura y anular ese justificante:
+
+```sql
+SELECT tenant_id, contract_id, count(*) FROM invoices
+ WHERE kind = 'deposit_receipt' AND status <> 'cancelled' AND deleted_at IS NULL
+ GROUP BY 1, 2 HAVING count(*) > 1;
+```
+
+**Facturas con fecha futura.** Bloquean su serie hasta esa fecha; si son un error y no tienen cobros, «Anular por error»:
+
+```sql
+SELECT tenant_id, invoice_number, issue_date, status FROM invoices
+ WHERE sequence_number > 0 AND voided_at IS NULL AND issue_date > CURRENT_DATE;
+```
+
+**NIF repetidos entre empresas y propietarios.** Siguen facturando; se avisa al cambiarlos:
+
+```sql
+WITH e AS (
+  SELECT upper(regexp_replace(tax_id,'[^A-Za-z0-9]','','g')) nif, 'empresa' tipo, name nombre, id tenant_id
+    FROM tenants WHERE deleted_at IS NULL AND tax_id <> ''
+  UNION ALL
+  SELECT upper(regexp_replace(o.tax_id,'[^A-Za-z0-9]','','g')), 'propietario', o.legal_name, o.tenant_id
+    FROM owners o JOIN tenants t ON t.id = o.tenant_id
+   WHERE o.is_active AND t.deleted_at IS NULL)
+SELECT * FROM e WHERE nif IN (SELECT nif FROM e GROUP BY nif HAVING count(*) > 1) ORDER BY nif;
+```
+
+**Facturas de suscripción con una corrección a medias.** Debe dar 0 filas; si sale alguna, no emitir ni anular nada antes de revisarla:
+
+```sql
+SELECT s.id AS borrador, s.platform_payment_id, o.invoice_number AS original, o.status, o.amount_paid
+  FROM invoices s JOIN invoices o ON o.id = s.rectifies_invoice_id
+ WHERE s.status = 'draft' AND s.correction_method = 'by_substitution' AND s.platform_payment_id IS NOT NULL
+UNION ALL
+SELECT NULL, o.platform_payment_id, o.invoice_number, o.status, o.amount_paid
+  FROM invoices o
+ WHERE o.platform_payment_id IS NOT NULL AND o.status IN ('issued','overdue') AND o.amount_paid = 0;
+```
+
+**Copias de rectificativas de suscripción con los datos antiguos.** La factura real, su PDF y la exportación están bien; solo afecta a lo que se ve en la lista. Es una primera criba por nombre y NIF; el domicilio se mira a mano:
+
+```sql
+SELECT p.id, p.full_number,
+       p.tenant_name AS copia_nombre, i.customer_name_snapshot AS real_nombre,
+       p.tenant_tax_id AS copia_nif, i.customer_tax_id_snapshot AS real_nif
+  FROM platform_invoices p
+  JOIN invoices i ON i.id = p.invoice_id
+  JOIN tenants t ON t.id = p.tenant_id
+ WHERE p.rectifies_invoice_id IS NOT NULL AND t.deleted_at IS NULL
+   AND i.customer_name_snapshot IS NOT NULL
+   AND (p.tenant_name IS DISTINCT FROM i.customer_name_snapshot
+     OR p.tenant_tax_id IS DISTINCT FROM i.customer_tax_id_snapshot);
+```
+
+## §325. Qué cambia con la fase 2 (2026-12-28)
+
+- **Factura mensual.** El fallo de un contrato no afecta a los demás. Un trabajo `generate-recurring` fallido en Sistema y colas indica contratos sin factura. La primera noche, los negocios con periodos sin facturar de los dos meses anteriores reciben un aviso y los ven en «Hoy»; no se factura nada solo: se hace en Facturas → Cierre del mes. Una reserva sin pagar no recibe la factura del mes siguiente hasta cobrarse.
+- **Emisión.** No se emite con fecha futura ni dentro de un trimestre cerrado (hay que reabrirlo). Con el aviso «Cobro recibido sin factura emitida» no hay que volver a cobrar: corregir el motivo y pulsar «Emitir».
+- **Redsys.** Un pago cortado a medias se termina solo en unos 15 minutos. Si el importe, la moneda o el comercio no coinciden, no se aplica: queda en revisión y se avisa al equipo.
+- **Remesas SEPA.** Un error técnico al registrar la remesa deja el adeudo pendiente y se termina con un botón. Cancelar un mandato con un adeudo enviado al banco pide confirmación. No se puede anonimizar a un inquilino con adeudos sin cerrar, ni un negocio hasta que pase el último cargo de sus inquilinos.
+- **Fianzas y caja.** Una fianza usada entera para pagar deuda se ve como «Devuelta parcialmente» con 0 € devueltos. Un cobro en efectivo que coincide con el cierre entra en el recuento o se rechaza.
+- **Propietarios.** Un NIF solo puede emitir desde una empresa o un propietario activo.
+- **Veri\*Factu.** No hay que volver a subir certificados. Si la AEAT devuelve un lote por su contenido, los registros salen de uno en uno (al menos 60 segundos entre envíos) y el que falla queda «Rechazada». Mientras dura, `verifactu_emitters.isolating_since` tiene fecha.
+- **Facturas de suscripción.** La primera pasada de `platform-invoices.repair` (minuto 25) copia las rectificativas del negocio propio que no llegaron a Facturas emitidas y envía al negocio el correo de cada una.

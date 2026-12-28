@@ -305,6 +305,8 @@ describe('RealAeatClient', () => {
 
   afterAll(() => {
     nock.enableNetConnect();
+    // Sin esto, `http` sigue interceptado para las demás suites del mismo proceso.
+    nock.restore();
   });
 
   afterEach(() => {
