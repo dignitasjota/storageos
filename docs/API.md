@@ -2470,7 +2470,7 @@ Páginas propias por promoción en la web del tenant, con el estilo de su planti
 
 - `GET /me/notification-prefs` (cualquier usuario del panel): `{ groups: [{ key, label, description, push }] }`, solo los grupos que sus permisos dejan ver.
 - `PATCH /me/notification-prefs` body `{ push: { <grupo>: boolean } }`: cambia solo lo enviado y devuelve lo mismo que el `GET`. Un grupo desconocido → 400.
-- Grupos: `bookings`, `contracts_signed`, `leads`, `messages`, `move_outs`, `payments`, `collections`, `billing`, `tasks`, `access`, `deadlines` (`NOTICE_GROUP_INFO` en shared). `contracts_signed`, `payments` y `billing` empiezan apagados.
+- Grupos: `bookings`, `contracts_signed`, `leads`, `messages`, `move_outs`, `payments`, `collections`, `billing`, `unplaced_payments`, `tasks`, `access`, `deadlines` (`NOTICE_GROUP_INFO` en shared). `contracts_signed`, `payments` y `billing` empiezan apagados; `unplaced_payments` (cobros de Redsys sin aplicar) solo empieza encendido para el propietario, y quien ya eligió en `billing` sigue igual hasta que elija en este.
 
 ### Avisos por Telegram
 

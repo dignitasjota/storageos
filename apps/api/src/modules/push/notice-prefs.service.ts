@@ -22,8 +22,9 @@ export class NoticePrefsService {
   async get(tenantId: string, userId: string): Promise<MyNoticePrefsDto> {
     const user = await this.findUser(tenantId, userId);
     const permissions = staffPermissions(user);
-    const push = resolveNoticePrefs(user.notificationPrefs, 'push');
-    const telegram = resolveNoticePrefs(user.notificationPrefs, 'telegram');
+    const isOwner = user.role === 'owner';
+    const push = resolveNoticePrefs(user.notificationPrefs, 'push', isOwner);
+    const telegram = resolveNoticePrefs(user.notificationPrefs, 'telegram', isOwner);
     return {
       delivery: resolveNoticeDelivery(user.notificationPrefs),
       groups: NOTICE_GROUPS.filter((g) => {
