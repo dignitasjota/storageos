@@ -1,4 +1,14 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, Req, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Post,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   type AuthSuccessResponse,
@@ -22,6 +32,7 @@ import {
 } from '../../common/decorators/current-user.decorator';
 import { Public } from '../../common/decorators/public.decorator';
 import { Throttle2fa } from '../../common/decorators/throttle-presets';
+import { PanelOriginGuard } from '../../common/guards/panel-origin.guard';
 import { isInstalledAppRequest } from '../../common/http/app-mode';
 
 import { TwoFactorService } from './two-factor.service';
@@ -103,6 +114,7 @@ export class TwoFactorController {
   @Public()
   @Throttle2fa()
   @Post('challenge')
+  @UseGuards(PanelOriginGuard)
   @HttpCode(HttpStatus.OK)
   async challenge(
     @Body() input: Challenge2faDto,
@@ -131,6 +143,7 @@ export class TwoFactorController {
   @Public()
   @Throttle2fa()
   @Post('enrol-required/verify')
+  @UseGuards(PanelOriginGuard)
   @HttpCode(HttpStatus.OK)
   async enrolRequiredVerify(
     @Body() input: Enrol2faRequiredVerifyDto,
