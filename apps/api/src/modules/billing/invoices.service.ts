@@ -340,6 +340,14 @@ const REMINDER_GAP_MS = 24 * 60 * 60 * 1000;
 /** Total máximo de una factura (por encima, el importe es un error). */
 const MAX_INVOICE_TOTAL_CENTS = 99_999_999_900;
 
+/**
+ * Línea de una rectificativa. Con `exact`, sus importes van tal cual (la
+ * anulación copia los de la original) en vez de calcularse con el precio.
+ */
+type RectifyLine = RectifyInvoiceItemInput & {
+  exact?: { taxCents: number; totalCents: number };
+};
+
 /** Pide el PDF de una factura (lo genera el worker). */
 export const INVOICE_PDF_REQUESTED = 'billing.invoice_pdf_requested';
 export interface InvoicePdfRequestedPayload {
@@ -3368,17 +3376,21 @@ export class InvoicesService {
       return fresh;
     }, args.tenantId);
 
-    // Líneas en negativo: mismas cantidades y tipos de IVA, precio con signo
-    // contrario → la rectificativa resta exactamente lo facturado.
-    const items = original.items.map((it) => {
+    // Líneas en negativo con los importes EXACTOS de la original: volver a
+    // calcularlos con el precio (que se guarda con dos decimales) podía dejar
+    // céntimos sin compensar. La cantidad y el precio se conservan si dan esa
+    // misma base; si no (cantidad con decimales), una unidad por la base.
+    const items = original.items.map((it): RectifyLine => {
+      const taxCents = toCents(it.taxAmount);
+      const totalCents = toCents(it.total);
+      const baseCents = totalCents - taxCents;
       const qty = Number(it.quantity);
-      const integer = Number.isInteger(qty) && qty > 0;
+      const same = Number.isInteger(qty) && qty > 0 && toCents(it.unitPrice) * qty === baseCents;
       return {
         description: it.description,
-        quantity: integer ? qty : 1,
-        unitPrice: -(integer
-          ? Number(it.unitPrice)
-          : Math.round(qty * Number(it.unitPrice) * 100) / 100),
+        quantity: same ? qty : 1,
+        unitPrice: -(same ? toCents(it.unitPrice) : baseCents) / 100,
+        exact: { taxCents: -taxCents, totalCents: -totalCents },
         taxRate: Number(it.taxRate),
         taxCategory: it.taxCategory as InvoiceTaxCategory,
         ...(it.relatedContractId ? { relatedContractId: it.relatedContractId } : {}),
@@ -5190,7 +5202,7 @@ export class InvoicesService {
     tenantId: string;
     facilityScope?: string[] | null;
     userId: string | null;
-    input: RectifyInvoiceInput;
+    input: Omit<RectifyInvoiceInput, 'items'> & { items: RectifyLine[] };
     meta: RequestMeta;
     /** Uso interno de la anulación: la original ya está reservada como `rectified`. */
     allowRectifiedOriginal?: boolean;
@@ -5610,7 +5622,7 @@ export class InvoicesService {
    * ser negativo (la rectificativa "por diferencias" puede reducir
    * importes). El total resultante puede tambien ser negativo.
    */
-  private computeTotalsRectify(items: RectifyInvoiceItemInput[]): {
+  private computeTotalsRectify(items: RectifyLine[]): {
     subtotal: number;
     taxAmount: number;
     total: number;
@@ -5623,7 +5635,7 @@ export class InvoicesService {
     let taxCents = 0;
     let totalCents = 0;
     for (const it of items) {
-      const line = lineCents(it.quantity, it.unitPrice, it.taxRate);
+      const line = it.exact ?? lineCents(it.quantity, it.unitPrice, it.taxRate);
       taxCents += line.taxCents;
       totalCents += line.totalCents;
     }
@@ -5636,11 +5648,11 @@ export class InvoicesService {
   }
 
   private toRectifyItemCreateData(
-    item: RectifyInvoiceItemInput,
+    item: RectifyLine,
     tenantId: string,
     position: number,
   ): Prisma.InvoiceItemUncheckedCreateWithoutInvoiceInput {
-    const line = lineCents(item.quantity, item.unitPrice, item.taxRate);
+    const line = item.exact ?? lineCents(item.quantity, item.unitPrice, item.taxRate);
     return {
       tenantId,
       description: item.description,
