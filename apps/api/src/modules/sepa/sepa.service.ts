@@ -31,7 +31,7 @@ import {
 
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { customerScopeWhere } from '../../common/customer-scope';
-import { formatEur, todayInTimezone, zonedDayStart } from '../../common/format';
+import { todayInTimezone, zonedDayStart } from '../../common/format';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { subtractAmounts, toCents } from '../../common/money';
 import { isUniqueViolation } from '../../common/prisma-errors';
@@ -51,6 +51,7 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 
+import { type LiveDebit, liveDebits, liveDebitsText, mandateInRemittance } from './live-debits';
 import { markSepaItemReturned } from './sepa-items';
 import { isRejectedStatus, parsePain002 } from './sepa-pain002';
 import { buildPain008, type Pain008Transaction } from './sepa-pain008';
@@ -416,7 +417,7 @@ export class SepaService {
               select: { id: true },
             });
         if (!signedActive) {
-          const live = await this.liveDebits(tx, {
+          const live = await liveDebits(tx, {
             customerId: input.customerId,
             status: 'active',
           });
@@ -706,7 +707,7 @@ export class SepaService {
     const res = await this.prisma.withTenant(async (tx) => {
       // Sustituye a otro mandato firmado: este pasa a ser el activo.
       if (mandate.status === 'replacing') {
-        replacedDebits = await this.liveDebits(tx, {
+        replacedDebits = await liveDebits(tx, {
           customerId: mandate.customerId,
           status: 'active',
           id: { not: mandate.id },
@@ -840,49 +841,10 @@ export class SepaService {
   ): Promise<void> {
     await this.visibleMandate(tenantId, id, opts.scope);
     await this.prisma.withTenant(async (tx) => {
-      const live = await this.liveDebits(tx, { id });
+      const live = await liveDebits(tx, { id });
       if (live.length > 0 && !opts.acknowledgeLiveDebits) throw mandateInRemittance(live);
       await tx.sepaMandate.updateMany({ where: { id, tenantId }, data: { status: 'cancelled' } });
     }, tenantId);
-  }
-
-  /**
-   * Adeudos sin resolver de esos mandatos en remesas vivas. Bloquea los
-   * mandatos: una remesa que se esté generando a la vez, o ya se ve aquí, o ve
-   * después que el mandato no está activo.
-   */
-  private async liveDebits(
-    tx: Prisma.TransactionClient,
-    where: Prisma.SepaMandateWhereInput,
-  ): Promise<LiveDebit[]> {
-    const mandates = await tx.sepaMandate.findMany({ where, select: { id: true } });
-    if (mandates.length === 0) return [];
-    const ids = mandates.map((m) => m.id);
-    await tx.$queryRaw`SELECT id FROM sepa_mandates WHERE id = ANY(${ids}::uuid[]) ORDER BY id FOR UPDATE`;
-    const items = await tx.sepaRemittanceItem.findMany({
-      where: { mandateId: { in: ids }, status: 'pending' },
-      select: {
-        amount: true,
-        mandate: { select: { ibanLast4: true } },
-        remittance: { select: { id: true, name: true, collectionDate: true } },
-      },
-      orderBy: { id: 'asc' },
-    });
-    const byRemittance = new Map<string, LiveDebit>();
-    for (const i of items) {
-      const cur = byRemittance.get(i.remittance.id);
-      if (cur) cur.amountCents += i.amount;
-      else {
-        byRemittance.set(i.remittance.id, {
-          remittanceId: i.remittance.id,
-          remittanceName: i.remittance.name,
-          collectionDate: i.remittance.collectionDate.toISOString().slice(0, 10),
-          amountCents: i.amount,
-          ibanLast4: i.mandate.ibanLast4,
-        });
-      }
-    }
-    return [...byRemittance.values()];
   }
 
   /** El mandato se sustituyó sin que el equipo lo decidiera: que sepa qué cobrará el banco. */
@@ -2276,40 +2238,6 @@ function notUnapplied(): ConflictException {
   return new ConflictException({
     code: 'item_not_unapplied',
     message: 'Este adeudo ya se ha aplicado o resuelto',
-  });
-}
-
-/** Lo que cobrará igualmente el banco de un mandato que se retira. */
-interface LiveDebit {
-  remittanceId: string;
-  remittanceName: string;
-  collectionDate: string;
-  amountCents: number;
-  ibanLast4: string;
-}
-
-function liveDebitsText(live: LiveDebit[]): string {
-  const list = live
-    .map(
-      (d) =>
-        `${formatEur(d.amountCents / 100)} en la remesa «${d.remittanceName}» (cargo del ${d.collectionDate.split('-').reverse().join('/')})`,
-    )
-    .join(' y ');
-  return `El banco cobrará ${list} en la cuenta anterior, acabada en ${live[0]!.ibanLast4}: el fichero ya la lleva.`;
-}
-
-function mandateInRemittance(live: LiveDebit[]): ConflictException {
-  return new ConflictException({
-    code: 'mandate_in_remittance',
-    message: `${liveDebitsText(live)} Si aún no lo has subido al banco, cancela antes la remesa; si ya está subido, puedes seguir y registrar después lo que responda el banco.`,
-    details: {
-      remittances: live.map((d) => ({
-        id: d.remittanceId,
-        name: d.remittanceName,
-        collectionDate: d.collectionDate,
-        amount: d.amountCents / 100,
-      })),
-    },
   });
 }
 

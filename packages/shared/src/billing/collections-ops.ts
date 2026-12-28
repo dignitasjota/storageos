@@ -130,6 +130,8 @@ export interface ArrearsInvoiceDto {
   /** Lo que queda por pagar (€). */
   pending: number;
   dueDate: string | null;
+  /** El banco cobró un adeudo suyo y falta aplicarlo o resolverlo: no se reclama. */
+  unappliedDebit: boolean;
 }
 
 /** Una fila de `GET /arrears`: un inquilino con deuda vencida. */
@@ -163,9 +165,10 @@ export interface ArrearsRowDto {
   accessCutPendingSince: string | null;
   /**
    * Ya se está cobrando (pasarela en curso o adeudo en una remesa SEPA sin
-   * confirmar): no se reclama ni se cobra otra vez.
+   * confirmar), o el banco ya cobró todas sus facturas y falta aplicarlo
+   * (`unapplied`): no se reclama ni se cobra otra vez.
    */
-  paymentInFlight: 'charge' | 'remittance' | null;
+  paymentInFlight: 'charge' | 'remittance' | 'unapplied' | null;
   nextStep: ArrearsStepDto | null;
   plan: { id: string; status: PaymentPlanStatus; nextDue: string | null } | null;
   collectionsCase: { id: string; status: string } | null;

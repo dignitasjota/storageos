@@ -311,6 +311,63 @@ describe('Conciliación bancaria: mejoras (e2e)', () => {
     );
   });
 
+  it('el abono de una remesa cuenta también los adeudos cobrados sin aplicar', async () => {
+    const invoices: string[] = [];
+    for (const price of [70, 30]) {
+      const customerId = await createCustomer(app, owner.accessToken);
+      await http()
+        .post('/sepa/mandates')
+        .set(auth())
+        .send({ customerId, iban: DEBTOR_IBAN, signedOutside: true, signedAt: '2026-01-15' })
+        .expect(201);
+      invoices.push(await issued(customerId, price));
+    }
+    const remittance = await http()
+      .post('/sepa/remittances')
+      .set(auth())
+      .send({
+        name: 'Remesa con uno sin aplicar',
+        collectionDate: futureCollectionDate(20),
+        invoiceIds: invoices,
+      })
+      .expect(201);
+    const remittanceId = remittance.body.id as string;
+    await reachCollectionDate(app, remittanceId);
+    // Se pagó por otra vía sin quitarla de la remesa: el banco la cobra igual.
+    await admin.invoice.update({
+      where: { id: invoices[1]! },
+      data: { status: 'paid', amountPaid: 36.3 },
+    });
+    const confirmed = await http()
+      .post(`/sepa/remittances/${remittanceId}/confirm`)
+      .set(auth())
+      .send({})
+      .expect(200);
+    expect(confirmed.body).toMatchObject({ collectedCount: 1, unappliedCount: 1 });
+
+    const { detail } = await importCsv(
+      csv([{ day: esDay(1), concept: 'ABONO REMESA ENTERA', amount: '121,00' }], 'sin-aplicar'),
+    );
+    const credit = tx(detail, 'ABONO REMESA ENTERA');
+    const suggested = expect.arrayContaining([
+      expect.objectContaining({ remittanceId, amount: 121, status: 'confirmed' }),
+    ]);
+    expect(credit.remittanceSuggestions).toEqual(suggested);
+    // Resolverlo (devolver el dinero al inquilino) no cambia lo que ingresó el banco.
+    const item = await admin.sepaRemittanceItem.findFirstOrThrow({
+      where: { remittanceId, status: 'unapplied' },
+    });
+    await http()
+      .post(`/sepa/remittances/${remittanceId}/items/${item.id}/resolve`)
+      .set(auth())
+      .expect((r) => expect([200, 201]).toContain(r.status));
+    await http()
+      .post(`/bank-statements/transactions/${credit.id}/match-remittance`)
+      .set(auth())
+      .send({ remittanceId })
+      .expect(200);
+  });
+
   it('un cargo es un gasto, y la regla lo propone la próxima vez', async () => {
     const { detail } = await importCsv(
       csv(

@@ -26,7 +26,7 @@ import { gatewayCutPendingSince } from '../../common/gateway-cut';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { toCents } from '../../common/money';
 import { tenantPortalLoginUrl } from '../../common/portal-url';
-import { CHARGEABLE_MANDATE_WHERE } from '../../common/sepa-remittance-guard';
+import { CHARGEABLE_MANDATE_WHERE, UNAPPLIED_DEBIT_ITEM } from '../../common/sepa-remittance-guard';
 import { InvoicesService } from '../billing/invoices.service';
 import { REMINDER_SOURCES, SUMMARY_REMINDER_SOURCES } from '../billing/reminder-summary';
 import { PrismaService } from '../database/prisma.service';
@@ -601,8 +601,11 @@ export class CollectionsOpsService {
           select: { invoiceId: true },
         }),
         tx.sepaRemittanceItem.findMany({
-          where: { invoiceId: { in: invoiceIds }, status: 'pending' },
-          select: { invoiceId: true },
+          where: {
+            invoiceId: { in: invoiceIds },
+            OR: [{ status: 'pending' }, UNAPPLIED_DEBIT_ITEM],
+          },
+          select: { invoiceId: true, status: true },
         }),
         // Recordatorios enviados (automáticos o desde el panel), como el estado
         // de cobro de las facturas.
@@ -648,7 +651,13 @@ export class CollectionsOpsService {
         lastReminderBy.set(r.customerId, Math.max(lastReminderBy.get(r.customerId) ?? 0, at));
       }
       const charging = new Set(inFlightCharges.map((p) => p.invoiceId));
-      const remitted = new Set(inRemittance.map((i) => i.invoiceId));
+      const remitted = new Set(
+        inRemittance.filter((i) => i.status === 'pending').map((i) => i.invoiceId),
+      );
+      // Cobradas por el banco y sin aplicar: no se reclaman, pero sus otras facturas sí.
+      const unapplied = new Set(
+        inRemittance.filter((i) => i.status === 'unapplied').map((i) => i.invoiceId),
+      );
       const chargeable = new Set(methods.map((m) => m.customerId));
       const mandate = new Set(mandates.map((m) => m.customerId));
       const agingCents = emptyAging.map(() => ({ c: 0, count: 0 }));
@@ -700,7 +709,9 @@ export class CollectionsOpsService {
           ? 'charge'
           : invs.some((i) => remitted.has(i.id))
             ? 'remittance'
-            : null;
+            : invs.every((i) => unapplied.has(i.id))
+              ? 'unapplied'
+              : null;
         const snooze = snoozeOf.get(c.id);
         if (!inFlight && plan?.status !== 'active' && !snooze) actionable++;
         const caseRow = cases.find((k) => k.customerId === c.id);
@@ -731,6 +742,7 @@ export class CollectionsOpsService {
             invoiceNumber: i.invoiceNumber,
             pending: (toCents(i.total) - toCents(i.amountPaid)) / 100,
             dueDate: i.dueDate ? i.dueDate.toISOString().slice(0, 10) : null,
+            unappliedDebit: unapplied.has(i.id),
           })),
           snoozed: snooze ? { id: snooze.id, until: snooze.until.toISOString() } : null,
           chargeable: chargeable.has(c.id),
