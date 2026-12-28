@@ -186,6 +186,11 @@ export const CreateSepaMandateSchema = z
     signedOutside: z.boolean().default(false),
     /** Fecha de firma del mandato en papel (YYYY-MM-DD). */
     signedAt: dateOnly.optional(),
+    /**
+     * Sustituir el mandato actual sabiendo que tiene un adeudo en una remesa
+     * viva (sin esto, 409 `mandate_in_remittance`).
+     */
+    acknowledgeLiveDebits: z.boolean().optional(),
   })
   .refine((v) => !v.signedOutside || !!v.signedAt, {
     message: 'Indica la fecha en que firmó el mandato en papel',

@@ -139,8 +139,13 @@ export class SepaController {
   async cancelMandate(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', new ParseUUIDPipe()) id: string,
+    /** `true`: cancelarlo aunque tenga un adeudo en una remesa viva. */
+    @Query('acknowledgeLiveDebits') acknowledge?: string,
   ): Promise<void> {
-    await this.sepa.cancelMandate(user.tenantId, id, user.facilityScope ?? null);
+    await this.sepa.cancelMandate(user.tenantId, id, {
+      scope: user.facilityScope ?? null,
+      acknowledgeLiveDebits: acknowledge === 'true',
+    });
   }
 
   // -------- remesas --------

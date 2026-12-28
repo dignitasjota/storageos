@@ -72,7 +72,11 @@ export function useResendMandateSigning() {
 export function useCancelSepaMandate() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => apiFetch<void>(`/sepa/mandates/${id}`, { method: 'DELETE' }),
+    mutationFn: (args: { id: string; acknowledgeLiveDebits?: boolean }) =>
+      apiFetch<void>(
+        `/sepa/mandates/${args.id}${args.acknowledgeLiveDebits ? '?acknowledgeLiveDebits=true' : ''}`,
+        { method: 'DELETE' },
+      ),
     onSuccess: () => qc.invalidateQueries({ queryKey: mandatesKey }),
   });
 }

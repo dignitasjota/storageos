@@ -13,9 +13,13 @@ import { NotificationsService } from '../notifications/notifications.service';
 
 import { SepaService } from './sepa.service';
 
+import type { Prisma } from '@storageos/database';
+
 const DAY_MS = 86_400_000;
 /** Días tras la fecha de cobro para avisar de una remesa sin confirmar. */
 const STALE_AFTER_DAYS = 3;
+/** Tiempo tras registrar una remesa para avisar de que se quedó a medias. */
+const INCOMPLETE_AFTER_MS = 3_600_000;
 /** Antelación del aviso de que un mandato caduca. */
 const MANDATE_NOTICE_DAYS = 60;
 
@@ -36,7 +40,7 @@ const day = (d: Date) => d.toISOString().slice(0, 10);
 /**
  * Lo que hacen solas las remesas SEPA: la remesa mensual (el día elegido, sin
  * confirmar, para que el equipo la suba al banco), el aviso de las remesas que
- * siguen sin confirmar pasada su fecha y el de los mandatos que caducan.
+ * siguen sin confirmar pasada su fecha o se registraron a medias y el de los mandatos que caducan.
  */
 @Injectable()
 export class SepaAutomationService {
@@ -143,7 +147,11 @@ export class SepaAutomationService {
     return { prepared };
   }
 
-  /** Remesas sin confirmar unos días después de su fecha de cobro: un aviso. */
+  /**
+   * Remesas que alguien tiene que cerrar: las que siguen sin confirmar unos días
+   * después de su fecha de cobro y las registradas a medias (sus facturas quedan
+   * congeladas: ni vencen, ni se reclaman, ni entran en otra). Un aviso.
+   */
   async notifyStale(now = new Date()): Promise<{ notified: number }> {
     const limit = new Date(`${day(new Date(now.getTime() - STALE_AFTER_DAYS * DAY_MS))}T00:00:00Z`);
     const stale = await this.admin.sepaRemittance.findMany({
@@ -168,7 +176,48 @@ export class SepaAutomationService {
         })
         .catch(() => undefined);
     }
-    return { notified };
+    return { notified: notified + (await this.notifyIncomplete(now)) };
+  }
+
+  /** Confirmadas hace más de una hora con adeudos aún pendientes. */
+  private async notifyIncomplete(now: Date): Promise<number> {
+    const { confirmedAt } = this.admin.sepaRemittance.fields;
+    const where = {
+      status: 'confirmed',
+      confirmedAt: { lt: new Date(now.getTime() - INCOMPLETE_AFTER_MS) },
+      items: { some: { status: 'pending' } },
+      // El aviso anterior a registrarla era por seguir sin confirmar: no cuenta.
+      OR: [{ staleNotifiedAt: null }, { staleNotifiedAt: { lt: confirmedAt } }],
+    } satisfies Prisma.SepaRemittanceWhereInput;
+    const rows = await this.admin.sepaRemittance.findMany({
+      where,
+      select: {
+        id: true,
+        tenantId: true,
+        name: true,
+        _count: { select: { items: { where: { status: 'pending' } } } },
+      },
+      take: 500,
+    });
+    let notified = 0;
+    for (const r of rows) {
+      const { count } = await this.admin.sepaRemittance.updateMany({
+        where: { id: r.id, tenantId: r.tenantId, ...where },
+        data: { staleNotifiedAt: now },
+      });
+      if (count === 0) continue;
+      notified++;
+      const n = r._count.items;
+      await this.notifications
+        .create(r.tenantId, {
+          type: 'sepa.remittance_incomplete',
+          title: `La remesa «${r.name}» se registró a medias`,
+          body: `${n} ${plural(n, 'adeudo sigue', 'adeudos siguen')} por registrar y sus facturas no se reclaman ni entran en otra remesa. Ábrela y pulsa «Terminar de registrar».`,
+          link: `/sepa-remittances/${r.id}`,
+        })
+        .catch(() => undefined);
+    }
+    return notified;
   }
 
   /**

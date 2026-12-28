@@ -68,7 +68,7 @@ export const ADMIN_CRON_INFO: Record<string, AdminCronInfo> = {
   'sepa.automation': cron(
     'billing',
     'Remesas SEPA de los negocios',
-    'Prepara la remesa del mes y avisa de las que siguen sin confirmar y de los mandatos por caducar.',
+    'Prepara la remesa del mes y avisa de las que siguen sin confirmar o se registraron a medias y de los mandatos por caducar.',
   ),
   'sepa.mandate-expiry': cron(
     'billing',

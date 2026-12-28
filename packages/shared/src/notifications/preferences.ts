@@ -133,6 +133,7 @@ export const NOTICE_GROUP_INFO: Record<NoticeGroup, NoticeGroupInfo> = {
       'reservation.signal_credit_pending',
       'reservation.signal_partially_paid',
       'sepa.item_unapplied',
+      'sepa.mandate_live_debit',
       'sepa.mandates_expiring',
       'sepa.remittance_auto_failed',
       'sepa.remittance_incomplete',
