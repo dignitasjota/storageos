@@ -18,6 +18,7 @@ import {
 } from '@storageos/shared';
 import StripeSDK from 'stripe';
 
+import { claimAlert } from '../admin/alert-state';
 import { AuditService } from '../auth/audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
@@ -39,6 +40,12 @@ import { PlatformSepaDebitsService } from './platform-sepa/platform-sepa-debits.
 import { PlatformSepaMandateService } from './platform-sepa/platform-sepa-mandate.service';
 import { acceptContractedQuoteOffers } from './quote-offers/quote-offer-state';
 import { addonFitsPlan, SaasAddonsService } from './saas-addons.service';
+import {
+  isLiveStripeStatus,
+  type StripeSubscriptionLike,
+  subscriptionSyncArgs,
+  TERMINAL_STRIPE_STATUSES,
+} from './stripe-subscription';
 import { subscriptionDueOf } from './subscription-due.loader';
 import { assertTenantFiscalData } from './tenant-fiscal-data';
 
@@ -200,9 +207,6 @@ type BillingPortalSession = Awaited<
  * Stripe usa: incomplete | incomplete_expired | trialing | active |
  * past_due | canceled | unpaid | paused.
  */
-/** Estados de Stripe de una suscripción que ya no cobra. */
-const TERMINAL_STRIPE_STATUSES = new Set(['canceled', 'incomplete_expired']);
-
 function mapStripeStatus(stripeStatus: string): SubscriptionStatus {
   switch (stripeStatus) {
     case 'trialing':
@@ -257,6 +261,31 @@ function looksYearly(
   const yearly = amountToCharge(priceYearly, pricing) * years;
   const monthly = amountToCharge(priceMonthly, pricing) * months;
   return Math.abs(gross - yearly) < Math.abs(gross - monthly);
+}
+
+/** Otro aviso posterior ya ha leído (o está leyendo) el estado de la suscripción. */
+class StaleStripeSyncError extends Error {}
+
+/** Condición de escritura de un tratamiento con número (sin número, ninguna). */
+function ticketGuard(ticket: number | undefined): { stripeSyncTicket?: number } {
+  return ticket === undefined ? {} : { stripeSyncTicket: ticket };
+}
+
+/** La fila existe siempre: con número, «no encontrada» es que ya no es el último. */
+function rethrowStaleSync(ticket: number | undefined) {
+  return (err: unknown): never => {
+    if (ticket !== undefined && (err as { code?: string }).code === 'P2025') {
+      throw new StaleStripeSyncError();
+    }
+    throw err;
+  };
+}
+
+/** Hasta dónde está pagada: con la renovación fallida, donde empieza ese periodo. */
+function paidUntilOf(
+  sub: Parameters<typeof subscriptionDueDate>[0] & { status: string; currentPeriodEnd: Date },
+): Date {
+  return sub.status === 'past_due' ? subscriptionDueDate(sub) : sub.currentPeriodEnd;
 }
 
 @Injectable()
@@ -558,6 +587,7 @@ export class BillingSaasService {
           planPriceMonthly: true,
           planPriceYearly: true,
           extraUnitPrice: true,
+          stripeCheckoutSessionId: true,
         },
       }),
     ]);
@@ -637,6 +667,11 @@ export class BillingSaasService {
     // Antes de la primera llamada a Stripe.
     this.assertStripeAvailable();
 
+    // Solo un pago abierto a la vez: el anterior (otra pestaña, volver atrás) se
+    // caduca antes de abrir otro, o se podrían completar los dos.
+    const previousSessionId = currentSub?.stripeCheckoutSessionId ?? null;
+    if (previousSessionId) await this.closeCheckoutSession(args.tenantId, previousSessionId);
+
     // Obtener o crear el Stripe Customer.
     const stripeCustomerId = await this.getOrCreateStripeCustomer({
       tenantId: args.tenantId,
@@ -708,6 +743,26 @@ export class BillingSaasService {
       });
     }
 
+    // La sesión se anota solo si nadie ha abierto otra mientras tanto: dos
+    // peticiones a la vez no dejan dos pagos abiertos (la que pierde no llega a
+    // recibir la dirección de su pago).
+    const noted = await this.admin.tenantSubscription.updateMany({
+      where: { tenantId: args.tenantId, stripeCheckoutSessionId: previousSessionId },
+      data: { stripeCheckoutSessionId: session.id },
+    });
+    if (noted.count === 0) {
+      await this.stripe.checkout.sessions
+        .expire(session.id)
+        .catch((err: unknown) =>
+          this.logger.warn(`No se pudo caducar el Checkout ${session.id}: ${String(err)}`),
+        );
+      throw new ConflictException({
+        code: 'checkout_in_progress',
+        message:
+          'Ya se está abriendo el pago en otra ventana. Termínalo allí o vuelve a intentarlo.',
+      });
+    }
+
     await this.audit.write({
       tenantId: args.tenantId,
       userId: args.userId,
@@ -724,6 +779,56 @@ export class BillingSaasService {
     });
 
     return { url: session.url };
+  }
+
+  /**
+   * Deja sin efecto una sesión de Checkout anterior. Si ya se pagó y su
+   * suscripción sigue viva (el aviso de Stripe aún no ha llegado), no se abre
+   * otro pago. Si Stripe no responde, tampoco: podrían pagarse los dos.
+   */
+  private async closeCheckoutSession(tenantId: string, sessionId: string): Promise<void> {
+    let paid = false;
+    try {
+      const previous = await this.stripe.checkout.sessions.retrieve(sessionId);
+      if (previous.status === 'open') {
+        await this.stripe.checkout.sessions.expire(sessionId);
+      } else if (previous.status === 'complete' && previous.subscription) {
+        paid = await this.stripeSubscriptionIsLive(
+          typeof previous.subscription === 'string'
+            ? previous.subscription
+            : previous.subscription.id,
+        );
+      }
+    } catch (err) {
+      // Una sesión que Stripe ya no conoce no se puede pagar.
+      if ((err as { code?: string }).code === 'resource_missing') return;
+      this.logger.error(
+        `No se pudo cerrar el Checkout anterior ${sessionId} (tenant ${tenantId}): ${String(err)}`,
+      );
+      throw new BadGatewayException({
+        code: 'stripe_api_error',
+        message:
+          'No hemos podido cerrar el pago que tenías abierto, y no abrimos otro para no cobrarte dos veces. Vuelve a intentarlo en un momento.',
+      });
+    }
+    if (paid) {
+      throw new BadRequestException({
+        code: 'already_subscribed',
+        message:
+          'Ya has completado el pago de tu suscripción. En unos minutos la verás activa; no hace falta pagar otra vez.',
+      });
+    }
+  }
+
+  /** ¿Sigue viva en Stripe? Lanza si Stripe no responde: no se da por terminada. */
+  private async stripeSubscriptionIsLive(stripeSubscriptionId: string): Promise<boolean> {
+    try {
+      const sub = await this.stripe.subscriptions.retrieve(stripeSubscriptionId);
+      return isLiveStripeStatus(sub.status);
+    } catch (err) {
+      if ((err as { code?: string }).code === 'resource_missing') return false;
+      throw err;
+    }
   }
 
   /**
@@ -1166,10 +1271,56 @@ export class BillingSaasService {
   }
 
   /**
-   * Sincroniza el estado de la suscripcion local con los datos de un evento
-   * de Stripe Webhook. Se invoca desde `StripeWebhookController` para los
-   * eventos `customer.subscription.{created,updated,deleted}` y
-   * `invoice.payment_{succeeded,failed}`.
+   * Aviso `customer.subscription.{created,updated,deleted}`. Stripe no garantiza
+   * el orden de entrega (y un aviso que falla se repite más tarde), así que el
+   * aviso solo dice «esta suscripción ha cambiado»: lo que se guarda es su
+   * estado de ahora, leído de Stripe.
+   *
+   * Cada tratamiento coge un número antes de leer y solo escribe si sigue siendo
+   * el último: dos avisos a la vez no dejan lo leído primero encima de lo nuevo.
+   * El que se queda atrás vuelve a leer (el otro puede ser de otra suscripción).
+   */
+  async handleStripeSubscriptionEvent(sub: StripeSubscriptionLike): Promise<void> {
+    const args = subscriptionSyncArgs(sub);
+    // Sin Stripe configurado (desarrollo) no hay de dónde leer.
+    if (!this.stripeConfigured()) return this.syncSubscriptionFromStripe(args);
+    const tenantId = await this.resolveTenantId(args);
+    if (!tenantId) return this.syncSubscriptionFromStripe(args); // avisa al super admin
+
+    for (let attempt = 1; ; attempt += 1) {
+      const [taken] = await this.admin.tenantSubscription.updateManyAndReturn({
+        where: { tenantId },
+        data: { stripeSyncTicket: { increment: 1 } },
+        select: { stripeSyncTicket: true },
+      });
+      let fresh: StripeSubscriptionLike;
+      try {
+        fresh = await this.stripe.subscriptions.retrieve(args.stripeSubscriptionId);
+      } catch (err) {
+        if ((err as { code?: string }).code === 'resource_missing') {
+          this.logger.error(
+            `Aviso de la suscripción ${args.stripeSubscriptionId} ignorado: Stripe no la conoce (tenant ${tenantId})`,
+          );
+          return;
+        }
+        throw err; // el aviso se libera y Stripe lo vuelve a mandar
+      }
+      try {
+        await this.syncSubscriptionFromStripe({
+          ...subscriptionSyncArgs(fresh),
+          ...(taken ? { syncTicket: taken.stripeSyncTicket } : {}),
+        });
+        return;
+      } catch (err) {
+        // Tras varios intentos falla, y Stripe vuelve a mandar el aviso.
+        if (!(err instanceof StaleStripeSyncError) || attempt >= 5) throw err;
+      }
+    }
+  }
+
+  /**
+   * Sincroniza el estado de la suscripcion local con el de una suscripción de
+   * Stripe (ver `handleStripeSubscriptionEvent`).
    *
    * No requiere tenant context: resolvemos el tenant via:
    *   1. `metadata.tenantId` del objeto Stripe (lo seteamos al crear el
@@ -1188,6 +1339,8 @@ export class BillingSaasService {
     couponIdHint?: string | null;
     /** Ciclo que pusimos en los metadatos de la suscripción de Stripe. */
     billingCycleHint?: string | null;
+    /** Número del tratamiento: solo escribe si sigue siendo el último. */
+    syncTicket?: number;
   }): Promise<void> {
     // Resolver tenantId.
     const tenantId = await this.resolveTenantId({
@@ -1223,7 +1376,14 @@ export class BillingSaasService {
     // Así un pago manual no se pisa con el siguiente cobro de Stripe.
     const current = await this.admin.tenantSubscription.findUnique({
       where: { tenantId },
-      select: { manualExtensionDays: true, stripeSubscriptionId: true, status: true },
+      select: {
+        manualExtensionDays: true,
+        stripeSubscriptionId: true,
+        status: true,
+        billingMode: true,
+        currentPeriodStart: true,
+        currentPeriodEnd: true,
+      },
     });
     // Aviso de una suscripción que ya no es la nuestra y está terminada (p. ej.
     // la que se canceló al pasar el tenant a pago manual o SEPA, o una anterior
@@ -1243,8 +1403,41 @@ export class BillingSaasService {
     // Stripe y baja al plan Free. Antes quedaba «cancelada» con su id puesto y
     // ningún control la tocaba: el tenant seguía con su plan sin pagar.
     if (TERMINAL_STRIPE_STATUSES.has(args.status)) {
-      await this.endStripeSubscription(tenantId, args.stripeSubscriptionId, args.status);
+      // Si tenía otra viva (un pago duplicado del que se ha cancelado esta), esa
+      // pasa a ser la suya: la sigue pagando.
+      const other = await this.otherLiveSubscription(args);
+      if (other) {
+        await this.syncSubscriptionFromStripe({
+          ...subscriptionSyncArgs(other),
+          ...(args.syncTicket !== undefined ? { syncTicket: args.syncTicket } : {}),
+        });
+        return;
+      }
+      await this.endStripeSubscription(
+        tenantId,
+        args.stripeSubscriptionId,
+        args.status,
+        args.syncTicket,
+      );
       return;
+    }
+    // Una suscripción distinta de la guardada: si la guardada sigue viva, no la
+    // pisa (las dos cobran: lo decide el super admin en Stripe).
+    const replaced =
+      current?.stripeSubscriptionId && current.stripeSubscriptionId !== args.stripeSubscriptionId
+        ? current.stripeSubscriptionId
+        : null;
+    if (replaced) {
+      const keepsCharging = this.stripeConfigured()
+        ? await this.stripeSubscriptionIsLive(replaced)
+        : current?.status !== 'cancelled' && current?.status !== 'expired';
+      if (keepsCharging) {
+        // Una con el primer pago a medias aún no cobra nada.
+        if (isLiveStripeStatus(args.status)) {
+          await this.warnDuplicateSubscription(tenantId, replaced, args.stripeSubscriptionId);
+        }
+        return;
+      }
     }
     const manualDays = current?.manualExtensionDays ?? 0;
     // El plan de los metadatos de Stripe solo vale para una suscripción NUEVA
@@ -1266,8 +1459,8 @@ export class BillingSaasService {
     const lostDisputeOpen =
       newStatus === 'active' ? await this.hasOpenLostDispute(tenantId) : false;
     const keepStatus = args.status === 'incomplete' || lostDisputeOpen;
-    const updated = await this.admin.tenantSubscription.update({
-      where: { tenantId },
+    const update = this.admin.tenantSubscription.update({
+      where: { tenantId, ...ticketGuard(args.syncTicket) },
       data: {
         ...(keepStatus ? {} : { status: newStatus }),
         currentPeriodStart: periodStart,
@@ -1288,6 +1481,14 @@ export class BillingSaasService {
         ...(applyPlanHint && args.planIdHint ? { planId: args.planIdHint } : {}),
       },
     });
+    const [updated] = await this.admin
+      .$transaction([
+        update,
+        // Los extras que iban como líneas de la suscripción sustituida ya no los
+        // cobra nadie: vuelven al cobro a mano desde donde estaban pagados.
+        ...(replaced && current ? this.detachStripeAddons(tenantId, paidUntilOf(current)) : []),
+      ])
+      .catch(rethrowStaleSync(args.syncTicket));
 
     // Suscripción nueva del Checkout: anota el cupón que llevaba y da por
     // aceptada la propuesta de cuota de ese plan.
@@ -1360,9 +1561,55 @@ export class BillingSaasService {
         cancelAtPeriodEnd: args.cancelAtPeriodEnd,
         stripeSubscriptionId: args.stripeSubscriptionId,
         currentPeriodEnd: periodEnd.toISOString(),
+        ...(replaced ? { replacedStripeSubscriptionId: replaced } : {}),
       },
       ipAddress: null,
       userAgent: null,
+    });
+  }
+
+  /** Otra suscripción viva del mismo cliente de Stripe (mejor si está al día). */
+  private async otherLiveSubscription(args: {
+    stripeSubscriptionId: string;
+    stripeCustomerId: string;
+  }): Promise<StripeSubscriptionLike | null> {
+    if (!this.stripeConfigured() || !args.stripeCustomerId) return null;
+    const list = await this.stripe.subscriptions.list({
+      customer: args.stripeCustomerId,
+      limit: 100,
+    });
+    const live = list.data.filter(
+      (s) => s.id !== args.stripeSubscriptionId && isLiveStripeStatus(s.status),
+    );
+    return live.find((s) => s.status === 'active') ?? live[0] ?? null;
+  }
+
+  /**
+   * Dos suscripciones vivas en Stripe cobran las dos. No se cancela ninguna
+   * sola: el super admin decide cuál sobra (se le recuerda cada semana mientras
+   * sigan llegando avisos de la segunda).
+   */
+  private async warnDuplicateSubscription(
+    tenantId: string,
+    kept: string,
+    extra: string,
+  ): Promise<void> {
+    this.logger.error(
+      `Tenant ${tenantId} con dos suscripciones vivas en Stripe: ${kept} (la guardada) y ${extra}`,
+    );
+    const type = 'saas_billing.duplicate_subscription';
+    if (!(await claimAlert(this.admin, type, extra, 7 * 24 * 60))) return;
+    const tenant = await this.admin.tenant.findUnique({
+      where: { id: tenantId },
+      select: { name: true },
+    });
+    await this.admin.superAdminNotification.create({
+      data: {
+        type,
+        title: 'Un tenant tiene dos suscripciones en Stripe',
+        body: `Stripe está cobrando dos suscripciones a ${tenant?.name ?? 'un tenant'}: ${kept} (la que usa TrasterOS) y ${extra}. Cancela en Stripe la que sobre y devuelve lo que haya cobrado de más.`,
+        link: `/admin/tenants/${tenantId}`,
+      },
     });
   }
 
@@ -1376,6 +1623,7 @@ export class BillingSaasService {
     tenantId: string,
     stripeSubscriptionId: string,
     stripeStatus: string,
+    syncTicket?: number,
   ): Promise<void> {
     const tenant = await this.admin.tenant.findUnique({
       where: { id: tenantId },
@@ -1398,11 +1646,7 @@ export class BillingSaasService {
     // avanzado el periodo al que NO se cobró: lo pagado acaba donde empieza ese
     // periodo (antes se quedaba el fin del periodo impagado y un solo pago a
     // mano extendía desde ahí: un año de servicio por una mensualidad).
-    const paidUntil = current
-      ? current.status === 'past_due'
-        ? subscriptionDueDate(current)
-        : current.currentPeriodEnd
-      : new Date();
+    const paidUntil = current ? paidUntilOf(current) : new Date();
     // Con tiempo pagado por delante (Stripe la terminó sin que el tenant pidiera
     // irse, p. ej. cancelada desde el panel de Stripe, o con crédito de pagos a
     // mano), sigue activa en pago a mano hasta ese día. Si la canceló él (al
@@ -1413,9 +1657,9 @@ export class BillingSaasService {
       : paidUntil.getTime() > Date.now() && !current?.cancelAtPeriodEnd
         ? ('active' as const)
         : ('expired' as const);
-    const [updated] = await this.admin.$transaction([
+    const operations = [
       this.admin.tenantSubscription.update({
-        where: { tenantId },
+        where: { tenantId, ...ticketGuard(syncTicket) },
         data: {
           stripeSubscriptionId: null,
           cancelAtPeriodEnd: false,
@@ -1429,7 +1673,10 @@ export class BillingSaasService {
       }),
       // Los extras que iban en la suscripción terminada pasan a cobro manual.
       ...this.detachStripeAddons(tenantId, paidUntil),
-    ]);
+    ] as const;
+    const [updated] = await this.admin
+      .$transaction([...operations])
+      .catch(rethrowStaleSync(syncTicket));
     await this.audit.write({
       tenantId,
       userId: null,
@@ -2449,6 +2696,8 @@ export class BillingSaasService {
         where: { tenantId },
         data: {
           stripeSubscriptionId: null,
+          // Un aviso de Stripe a medio tratar no la vuelve a enlazar.
+          stripeSyncTicket: { increment: 1 },
           // El cliente de Stripe se conserva: los avisos tardíos de Stripe siguen
           // encontrando al tenant y, si vuelve a suscribirse, no se duplica.
           cancelAtPeriodEnd: false,
@@ -2590,6 +2839,8 @@ export class BillingSaasService {
         where: { tenantId },
         data: {
           stripeSubscriptionId: null,
+          // Un aviso de Stripe a medio tratar no la vuelve a enlazar.
+          stripeSyncTicket: { increment: 1 },
           cancelAtPeriodEnd: false,
           manualExtensionDays: 0,
           // El estado no se toca: las métricas lo cuentan como baja por el

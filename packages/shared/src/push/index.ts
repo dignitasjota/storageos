@@ -214,6 +214,7 @@ export const SUPER_ADMIN_PUSH_TYPES: Record<string, string> = {
   'email.spam_complaint': 'Alguien marcó un correo de TrasterOS como spam',
   'saas_payment.disputed': 'Contracargo de una suscripción',
   'saas_billing.subscription_ended': 'Una suscripción de Stripe ha terminado',
+  'saas_billing.duplicate_subscription': 'Un tenant paga dos suscripciones en Stripe',
   'saas_billing.unresolved_webhook': 'Pago de Stripe sin tenant',
   'saas_cancel.requested': 'Un tenant de pago manual pide darse de baja',
   'saas_billing.self_plan_changed': 'Un tenant ha cambiado de plan o lo ha programado',
