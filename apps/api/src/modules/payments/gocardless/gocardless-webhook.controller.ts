@@ -114,12 +114,7 @@ export class GoCardlessWebhookController {
       try {
         if (ev.action === 'confirmed' || ev.action === 'paid_out') {
           // El cobro se ha hecho efectivo → marca la factura pagada (idempotente).
-          await this.payments.syncFromWebhook({
-            tenantId,
-            gatewayPaymentId: paymentId,
-            newStatus: 'succeeded',
-            paidAt: new Date(),
-          });
+          await this.payments.syncGoCardlessCollected({ tenantId, gatewayPaymentId: paymentId });
         } else if (
           ev.action === 'failed' ||
           ev.action === 'cancelled' ||
@@ -142,7 +137,8 @@ export class GoCardlessWebhookController {
             });
           }
         } else if (ev.action === 'charged_back' || ev.action === 'late_failure_settled') {
-          // Devolución SEPA tras un cobro ya confirmado: revierte el payment
+          // Devolución SEPA de un cobro confirmado (aunque ese aviso aún no haya
+          // llegado): revierte el payment
           // `succeeded` → `failed`, resta el `amountPaid` y devuelve la factura a
           // `overdue`/`issued` (idempotente; reusa el mismo flujo que los disputes
           // de Stripe).

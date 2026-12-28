@@ -13,7 +13,11 @@ import { NON_CASH_PAYMENT_METHODS } from '@storageos/shared';
 
 import { assertFacilityAllowed, invoiceFacilityWhere } from '../../common/facility-scope';
 import { formatEur } from '../../common/format';
-import { insensitiveContains, literalStartsWith } from '../../common/insensitive-match';
+import {
+  insensitiveContains,
+  literalContains,
+  literalStartsWith,
+} from '../../common/insensitive-match';
 import { addAmounts, isAtLeast, isGreaterThan, subtractAmounts, toCents } from '../../common/money';
 import { pageArgs, type PageRequest } from '../../common/pagination';
 import {
@@ -1122,7 +1126,26 @@ export class PaymentsService {
     invoiceId: string;
     title: string;
     body: string;
+    /** No repetir el aviso si ya hay uno igual que hable de esto. */
+    once?: string;
   }): Promise<void> {
+    const { once } = args;
+    if (once) {
+      const already = await this.prisma.withTenant(
+        (tx) =>
+          tx.notification.findFirst({
+            where: {
+              tenantId: args.tenantId,
+              type: 'payment.overpaid',
+              title: args.title,
+              body: literalContains(once),
+            },
+            select: { id: true },
+          }),
+        args.tenantId,
+      );
+      if (already) return;
+    }
     await this.events
       .emitAsync(DOMAIN_EVENTS.staff_notice, {
         tenantId: args.tenantId,
@@ -1140,6 +1163,51 @@ export class PaymentsService {
   }
 
   /**
+   * Aviso de GoCardless de que un cobro se ha hecho efectivo (`confirmed`,
+   * `paid_out`). Sus avisos pueden llegar desordenados: si aquí el cobro ya
+   * consta fallido o devuelto, manda lo que diga GoCardless ahora, no el aviso.
+   * Lanza si no se le puede preguntar (para que lo reenvíe).
+   */
+  async syncGoCardlessCollected(args: {
+    tenantId: string;
+    gatewayPaymentId: string;
+  }): Promise<void> {
+    const { tenantId, gatewayPaymentId } = args;
+    const collected = { tenantId, gatewayPaymentId, newStatus: 'succeeded' as const };
+    await this.syncFromWebhook({ ...collected, paidAt: new Date(), onlyOpen: true });
+    const closed = await this.prisma.withTenant(
+      (tx) =>
+        tx.payment.findMany({
+          where: { tenantId, gateway: 'gocardless', gatewayPaymentId, status: 'failed' },
+          select: { invoiceId: true, returnedAt: true, invoice: { select: { kind: true } } },
+        }),
+      tenantId,
+    );
+    if (closed.length === 0) return;
+    const found = await this.goCardlessCharge.findCharge({ tenantId, gatewayPaymentId });
+    if (found && found.status !== 'succeeded') {
+      this.logger.log(
+        `Aviso de cobro atrasado de ${gatewayPaymentId}: en GoCardless está ${found.status}`,
+      );
+      return;
+    }
+    const review = closed.filter((p) => !found || p.returnedAt);
+    // Un cargo conjunto se avisa por la factura, no por su fianza.
+    const target =
+      review.find((p) => p.invoice?.kind !== 'deposit_receipt')?.invoiceId ?? review[0]?.invoiceId;
+    if (target) {
+      await this.noticeReview({
+        tenantId,
+        invoiceId: target,
+        title: 'Cobro por comprobar en GoCardless',
+        body: `GoCardless avisa de que el cobro ${gatewayPaymentId} se ha hecho efectivo, pero aquí consta como devuelto o fallido. No se ha cambiado nada: compruébalo en GoCardless y, si el dinero ha entrado, regístralo en la factura.`,
+        once: gatewayPaymentId,
+      });
+    }
+    if (found) await this.syncFromWebhook({ ...collected, paidAt: new Date() });
+  }
+
+  /**
    * Sincroniza un payment con el estado real del gateway (llamado desde
    * el webhook handler).
    *
@@ -1148,7 +1216,8 @@ export class PaymentsService {
    * `succeeded` y suma a `invoice.amountPaid` cuando el cargo off-session se
    * confirma en sincrono. Solo la PRIMERA transicion a `succeeded` debe sumar
    * al `amountPaid`; un evento repetido o uno que llegue tras un estado
-   * terminal (succeeded/refunded) es no-op.
+   * terminal (succeeded/refunded) es no-op. Un cobro devuelto (`returnedAt`)
+   * tampoco vuelve a cobrado por un aviso atrasado: solo al ganar la disputa.
    */
   async syncFromWebhook(args: {
     tenantId: string;
@@ -1162,6 +1231,8 @@ export class PaymentsService {
      * Stripe: con ellos se recupera en vez de perder el dinero cobrado.
      */
     paymentIdsHint?: string[];
+    /** Solo si sigue en curso: uno que ya consta fallido no se toca. */
+    onlyOpen?: boolean;
   }): Promise<void> {
     const findGroup = () =>
       this.prisma.withTenant(
@@ -1218,6 +1289,7 @@ export class PaymentsService {
       newStatus: PaymentStatusValue;
       paidAt?: Date;
       failureReason?: string;
+      onlyOpen?: boolean;
     },
     existing: {
       id: string;
@@ -1226,10 +1298,13 @@ export class PaymentsService {
       customerId: string | null;
       amount: Prisma.Decimal;
       createdAt: Date;
+      returnedAt: Date | null;
     },
     silent: boolean,
   ): Promise<void> {
     const terminalStatuses: PaymentStatus[] = ['succeeded', 'refunded', 'partially_refunded'];
+    // Un cobro resuelto no vuelve a estar en curso.
+    if (args.newStatus === 'processing' || args.onlyOpen) terminalStatuses.push('failed');
     let applied: AppliedCharge | null = null;
     let transitioned = false;
     // Cobro confirmado de la primera factura de una reserva online (borrador que
@@ -1237,6 +1312,7 @@ export class PaymentsService {
     if (
       args.newStatus === 'succeeded' &&
       existing.invoiceId &&
+      !existing.returnedAt &&
       !terminalStatuses.includes(existing.status)
     ) {
       await this.issueIfPendingPayment(args.tenantId, existing.invoiceId);
@@ -1249,14 +1325,8 @@ export class PaymentsService {
       const moved = await tx.payment.updateMany({
         where: {
           id: existing.id,
-          status: {
-            notIn: [
-              ...terminalStatuses,
-              args.newStatus as PaymentStatus,
-              // Un cobro resuelto no vuelve a estar en curso.
-              ...(args.newStatus === 'processing' ? (['failed'] as const) : []),
-            ],
-          },
+          status: { notIn: [...terminalStatuses, args.newStatus as PaymentStatus] },
+          returnedAt: null,
         },
         data: {
           status: args.newStatus as PaymentStatus,
@@ -1277,7 +1347,7 @@ export class PaymentsService {
     }, args.tenantId);
     if (!transitioned) {
       this.logger.log(
-        `Webhook ignorado para payment ${existing.id}: status ${existing.status} -> ${args.newStatus} (duplicado o estado terminal)`,
+        `Webhook ignorado para payment ${existing.id}: status ${existing.status} -> ${args.newStatus} (duplicado, devuelto o estado terminal)`,
       );
       return;
     }
@@ -1488,9 +1558,10 @@ export class PaymentsService {
    * post-liquidacion (R-transactions): el banco del cliente revierte un
    * cargo que ya estaba `succeeded`, hasta 8 semanas despues.
    *
-   * Idempotente: solo actua sobre payments en `succeeded`; un dispute
+   * Idempotente: solo resta de la invoice un payment en `succeeded`; un dispute
    * duplicado (el primero ya dejo el payment en `failed`) es no-op, asi
-   * que nunca se resta dos veces de la invoice.
+   * que nunca se resta dos veces. Si llega antes que el aviso de «cobrado», el
+   * payment en curso queda devuelto sin haber contado nunca.
    */
   async syncDisputeFromWebhook(args: {
     tenantId: string;
@@ -1554,15 +1625,25 @@ export class PaymentsService {
     let reverted = false;
     let backToOverdue = false;
     await this.prisma.withTenant(async (tx) => {
+      const data = {
+        status: 'failed',
+        failureReason: `disputed: ${args.reason ?? 'unknown'}`,
+        returnedAt: new Date(),
+      } as const;
+      // La devolución se ha adelantado al aviso de «cobrado»: aún no se había
+      // sumado a la factura, así que no hay nada que restar. Va primero: si el
+      // «cobrado» se está aplicando a la vez, espera a que termine y entonces
+      // el pago ya está `succeeded`.
+      const early = await tx.payment.updateMany({
+        where: { id: existing.id, status: { in: ['pending', 'processing'] } },
+        data,
+      });
+      if (early.count > 0) return;
       // Solo el primero que pasa el pago de `succeeded` a `failed` resta el
       // importe: una disputa y un `charged_back` simultáneos no restan dos veces.
       const moved = await tx.payment.updateMany({
         where: { id: existing.id, status: 'succeeded' },
-        data: {
-          status: 'failed',
-          failureReason: `disputed: ${args.reason ?? 'unknown'}`,
-          returnedAt: new Date(),
-        },
+        data,
       });
       if (moved.count === 0) return;
       reverted = true;
@@ -1594,7 +1675,7 @@ export class PaymentsService {
     }, args.tenantId);
     if (!reverted) {
       this.logger.log(
-        `charge.dispute ignorado para payment ${existing.id}: no estaba cobrado (solo se revierte succeeded)`,
+        `charge.dispute ignorado para payment ${existing.id}: no había nada que restar (en curso o ya revertido)`,
       );
       return;
     }

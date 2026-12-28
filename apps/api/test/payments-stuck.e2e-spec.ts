@@ -191,6 +191,15 @@ describe('Cobros en curso sin resolver (e2e)', () => {
       return { created, spy };
     }
 
+    /** GoCardless da por cobrado lo que se le pregunte. */
+    function nowCollected() {
+      const original = client.getPayment.bind(client);
+      jest.spyOn(client, 'getPayment').mockImplementation(async (...args) => {
+        const found = await original(...args);
+        return found && { ...found, status: 'confirmed' };
+      });
+    }
+
     const later = (minutes: number) => new Date(Date.now() + minutes * 60_000);
 
     it('queda en curso, no se puede volver a cobrar y el aviso lo aplica', async () => {
@@ -261,6 +270,7 @@ describe('Cobros en curso sin resolver (e2e)', () => {
       await stale.run(later(90));
       expect((await t.payments())[0]!.status).toBe('failed');
 
+      nowCollected();
       await t.webhook(created[0]!, 'confirmed');
       expect(await t.payments()).toMatchObject([
         { status: 'succeeded', gatewayPaymentId: created[0] },
@@ -312,6 +322,7 @@ describe('Cobros en curso sin resolver (e2e)', () => {
           orderBy: { createdAt: 'asc' },
         });
 
+      nowCollected();
       await t.webhook(created[0]!, 'confirmed');
       await t.webhook(created[0]!, 'paid_out');
       expect((await t.payments()).map((p) => p.status)).toEqual(['succeeded', 'processing']);
