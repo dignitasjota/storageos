@@ -389,6 +389,7 @@
   "modules/opportunities/opportunities.service.ts": 1,
   "modules/owners/owner-statement-documents.service.ts": 0,
   "modules/owners/owner-statement-download.controller.ts": 0,
+  "modules/owners/owners.service.ts": 0,
   "modules/payments/auto-charge.service.ts": 1,
   "modules/payments/gocardless/gocardless-events.service.ts": 1,
   "modules/payments/gocardless/gocardless-mandates.service.ts": 0,

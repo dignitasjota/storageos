@@ -189,7 +189,12 @@ export interface WithholdingsDto {
   quarter: number;
   /** Las que practicas tú en los gastos (las ingresas con el 111 o el 115). */
   models: WithholdingModelDto[];
-  /** Las que te practican tus inquilinos empresa en sus facturas (a cuenta de tu impuesto). */
+  /**
+   * Las que te practican tus inquilinos empresa en sus facturas (a cuenta de tu
+   * impuesto), netas de sustituciones y abonos. Negativa si en el trimestre se
+   * abona más de lo que se retiene. `count`: facturas con importe, cada una con
+   * sus rectificativas.
+   */
   received: { count: number; base: number; amount: number };
 }
 

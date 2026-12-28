@@ -34,7 +34,7 @@ import { csvCell } from '../../common/csv';
 import { todayInTimezone, zonedDayStart, zonedNextDayStart } from '../../common/format';
 import { isUniqueViolation } from '../../common/prisma-errors';
 import { IdlePdfBrowser } from '../../common/puppeteer';
-import { assertTaxIdFree } from '../../common/tax-id-unique';
+import { assertTaxIdFree, lockTaxId, warnSharedTaxId } from '../../common/tax-id-unique';
 import { DOMAIN_EVENTS, type DomainEventPayload } from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { EmailService } from '../email/email.service';
@@ -311,7 +311,6 @@ export class PlatformInvoicesService implements OnModuleDestroy {
     input: TenantBillingDetailsInput,
     actor?: { userId: string; ipAddress?: string | null; userAgent?: string | null },
   ): Promise<TenantBillingDetailsDto> {
-    await assertTaxIdFree(this.admin, tenantId, input.taxId);
     const before = await this.admin.tenant.findUniqueOrThrow({
       where: { id: tenantId },
       select: {
@@ -324,6 +323,8 @@ export class PlatformInvoicesService implements OnModuleDestroy {
         billingEmail: true,
       },
     });
+    // Un NIF que ya estaba guardado no impide cambiar el domicilio o el email.
+    const taxIdChanges = normalizeTaxId(before.taxId ?? '') !== normalizeTaxId(input.taxId);
     // El NIF identifica al emisor ante la AEAT (su cadena Veri*Factu): con
     // facturas emitidas desde TrasterOS ya no se puede cambiar.
     if (before.taxId && before.taxId !== input.taxId) {
@@ -344,18 +345,27 @@ export class PlatformInvoicesService implements OnModuleDestroy {
         });
       }
     }
-    await this.admin.tenant.update({
-      where: { id: tenantId },
-      data: {
-        billingLegalName: input.legalName,
-        taxId: input.taxId,
-        billingAddress: input.address,
-        billingCity: input.city,
-        billingPostalCode: input.postalCode,
-        country: input.country,
-        ...(input.billingEmail !== undefined ? { billingEmail: input.billingEmail || null } : {}),
-      },
+    await this.admin.$transaction(async (tx) => {
+      if (taxIdChanges) {
+        await lockTaxId(tx, input.taxId);
+        await assertTaxIdFree(this.admin, tenantId, input.taxId);
+      }
+      await tx.tenant.update({
+        where: { id: tenantId },
+        data: {
+          billingLegalName: input.legalName,
+          taxId: input.taxId,
+          billingAddress: input.address,
+          billingCity: input.city,
+          billingPostalCode: input.postalCode,
+          country: input.country,
+          ...(input.billingEmail !== undefined ? { billingEmail: input.billingEmail || null } : {}),
+        },
+      });
     });
+    if (!taxIdChanges) {
+      await warnSharedTaxId(this.admin, { tenantId, kind: 'tax_id', taxId: input.taxId });
+    }
     const after: Record<string, string | null> = {
       billingLegalName: input.legalName,
       taxId: input.taxId,

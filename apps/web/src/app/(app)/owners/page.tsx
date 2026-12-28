@@ -130,6 +130,12 @@ export default function OwnersPage() {
                     : `${o.feeValue} % de lo cobrado`}
                   {o.ibanLast4 && <> · Cuenta …{o.ibanLast4}</>}
                 </p>
+                {o.sameTaxIdAsCompany && o.isActive && (
+                  <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+                    Lleva el NIF de tu empresa. Si es tu empresa, quítale los locales y desactívalo:
+                    los locales sin propietario facturan a tu nombre.
+                  </p>
+                )}
                 {summaryOf.get(o.id) && <OwnerSummaryBlock summary={summaryOf.get(o.id)!} />}
                 <OwnerCertificateRow ownerId={o.id} />
                 {canStatements && (
