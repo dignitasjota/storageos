@@ -194,7 +194,7 @@ export class InvoiceSeriesService {
   /**
    * Reserva el siguiente número en la serie. Atómico: incrementa
    * `next_number` y devuelve el valor que tenía antes. En una serie «por año»
-   * el primer número de un año nuevo vuelve a ser el 1 (`year` = año de la
+   * cada año lleva su cuenta y empieza por el 1 (`year` = año de la
    * fecha de emisión). Llamado desde `InvoicesService.issue` dentro de su
    * transacción.
    */
@@ -212,12 +212,22 @@ export class InvoiceSeriesService {
         message: 'La serie está desactivada',
       });
     }
-    // Una sola sentencia: la fila queda bloqueada y dos emisiones a la vez no
-    // pueden reiniciar el contador las dos.
+    // Con la serie bloqueada, dos emisiones a la vez no cogen el mismo número.
+    await tx.$queryRaw`SELECT "id" FROM "invoice_series" WHERE "id" = ${seriesId}::uuid FOR NO KEY UPDATE`;
+    // En un año distinto del último numerado se sigue por el último número de
+    // ese año: el 1 en un año nuevo, y el que toque si la serie se adelantó por
+    // una factura con fecha equivocada que luego se anuló.
     const [row] = await tx.$queryRaw<{ next_number: number }[]>`
       UPDATE "invoice_series"
       SET "next_number" = CASE
-            WHEN "year_scope" AND "numbering_year" IS DISTINCT FROM ${year}::int THEN 2
+            WHEN "year_scope" AND "numbering_year" IS DISTINCT FROM ${year}::int THEN (
+              SELECT COALESCE(MAX(i."sequence_number"), 0) + 2
+              FROM "invoices" i
+              WHERE i."series_id" = ${seriesId}::uuid
+                AND i."sequence_number" > 0
+                AND i."issue_date" >= make_date(${year}::int, 1, 1)
+                AND i."issue_date" < make_date(${year}::int + 1, 1, 1)
+            )
             ELSE "next_number" + 1
           END,
           "numbering_year" = CASE WHEN "year_scope" THEN ${year}::int ELSE "numbering_year" END,

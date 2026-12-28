@@ -616,6 +616,7 @@ export class InvoicesService {
             message: 'No hay serie por defecto configurada',
           });
         }
+        if (args.input.issueDate) await this.assertNotFuture(tx, new Date(args.input.issueDate));
         await args.guard?.(tx);
         // En draft NO se asigna invoiceNumber; se asigna al issue.
         const placeholderNumber = draftPlaceholderNumber();
@@ -849,7 +850,7 @@ export class InvoicesService {
    */
   /**
    * Antes de cobrar un borrador que se emite al pagarse: si después no se
-   * pudiera emitir (faltan datos fiscales, NIF, certificado…), el dinero
+   * pudiera emitir (faltan datos fiscales, NIF, certificado, fecha…), el dinero
    * quedaría cobrado sin factura. Lanza el mismo error que `issue`.
    */
   async assertCanIssue(tenantId: string, invoiceId: string): Promise<void> {
@@ -865,10 +866,72 @@ export class InvoicesService {
           billingPostalCode: true,
           billingCity: true,
           verifactuEnabled: true,
+          timezone: true,
         },
       });
       await this.assertIssuerReady(tx, existing, tenant);
+      const issueDate = this.issueDateOf(existing, tenant.timezone);
+      await this.assertIssueDateAllowed(tx, issueDate);
+      const mode = existing.ownerId ? 'app' : await this.invoicingMode.current(tx, tenantId);
+      if (mode === 'app') await this.assertAfterLastInSeries(tx, existing.seriesId, issueDate);
     }, tenantId);
+  }
+
+  /**
+   * Fecha con la que se emite: la elegida al crear el borrador o, si no, hoy en
+   * la zona del tenant (en UTC, a las 00:30 del día 1 la factura caía en el mes
+   * —o trimestre— anterior). Lo que se emite al cobrarse lleva siempre la fecha
+   * de hoy, aunque un intento anterior dejara otra; con el documento ya creado
+   * en Holded, la suya.
+   */
+  private issueDateOf(
+    invoice: { issueDate: Date | null; issueOnPayment: boolean; holdedDocumentId: string | null },
+    timezone: string,
+  ): Date {
+    const stored = invoice.issueOnPayment && !invoice.holdedDocumentId ? null : invoice.issueDate;
+    return stored ?? todayInTimezone(timezone);
+  }
+
+  /**
+   * Una factura con fecha futura pasaría la serie a esa fecha y no se podría
+   * emitir ninguna otra hasta que llegara.
+   */
+  private async assertNotFuture(tx: Prisma.TransactionClient, date: Date): Promise<void> {
+    const tenant = await tx.tenant.findFirst({ select: { timezone: true } });
+    const today = todayInTimezone(tenant?.timezone ?? 'Europe/Madrid');
+    if (ymd(date) <= ymd(today)) return;
+    throw new BadRequestException({
+      code: 'issue_date_in_future',
+      message: `La fecha de emisión (${ymd(date)}) no puede ser posterior a hoy`,
+    });
+  }
+
+  /** Ni futura ni dentro de un trimestre cerrado en Fiscalidad. */
+  private async assertIssueDateAllowed(tx: Prisma.TransactionClient, date: Date): Promise<void> {
+    await this.assertNotFuture(tx, date);
+    await assertFiscalPeriodOpen(tx, [date], 'una factura con fecha de ese trimestre', 'emitir');
+  }
+
+  /**
+   * La numeración va en orden de fecha: no se emite con una fecha anterior a la
+   * última factura de la serie. Las anuladas por error no cuentan (si no, una
+   * emitida con la fecha equivocada bloquearía la serie aunque se anulara).
+   */
+  private async assertAfterLastInSeries(
+    tx: Prisma.TransactionClient,
+    seriesId: string,
+    issueDate: Date,
+  ): Promise<void> {
+    const last = await tx.invoice.findFirst({
+      where: { seriesId, sequenceNumber: { gt: 0 }, issueDate: { not: null }, voidedAt: null },
+      orderBy: { issueDate: 'desc' },
+      select: { issueDate: true, invoiceNumber: true },
+    });
+    if (!last?.issueDate || issueDate >= last.issueDate) return;
+    throw new BadRequestException({
+      code: 'issue_date_before_last',
+      message: `La fecha de emisión no puede ser anterior a la de la última factura de la serie (${last.invoiceNumber}, ${ymd(last.issueDate)})`,
+    });
   }
 
   /**
@@ -981,7 +1044,12 @@ export class InvoicesService {
       await lockInvoiceRow(tx, args.invoiceId);
       const fresh = await tx.invoice.findUnique({
         where: { id: args.invoiceId },
-        select: { status: true },
+        select: {
+          status: true,
+          issueDate: true,
+          issueOnPayment: true,
+          holdedDocumentId: true,
+        },
       });
       if (fresh?.status !== 'draft') {
         throw new ConflictException({
@@ -1028,9 +1096,10 @@ export class InvoicesService {
           )?.invoiceDueDays ?? null)
         : null;
       const dueDays = customerDays ?? tenant.invoiceDueDays;
-      // Fecha de emisión = hoy en la zona del tenant (en UTC, a las 00:30 del
-      // día 1 la factura caía en el mes —o trimestre— anterior).
-      const issueDate = existing.issueDate ?? todayInTimezone(tenant.timezone);
+      const issueDate = this.issueDateOf(fresh, tenant.timezone);
+      // Lo que ya numeró Holded se comprobó antes de crearlo allí: ahora solo
+      // queda anotarlo.
+      if (!fromHolded || args.holdedDocument) await this.assertIssueDateAllowed(tx, issueDate);
       const total = Number(existing.total);
       // Rectificativa de abono: no se cobra ni se reclama (queda saldada al
       // emitirse; el dinero, si lo hay, se devuelve aparte).
@@ -1092,17 +1161,7 @@ export class InvoicesService {
       );
       // La numeración va en orden de fecha: no se emite con una fecha anterior
       // a la última factura de la serie (la serie ya está bloqueada).
-      const lastInSeries = await tx.invoice.findFirst({
-        where: { seriesId: existing.seriesId, sequenceNumber: { gt: 0 }, issueDate: { not: null } },
-        orderBy: { issueDate: 'desc' },
-        select: { issueDate: true, invoiceNumber: true },
-      });
-      if (lastInSeries?.issueDate && issueDate < lastInSeries.issueDate) {
-        throw new BadRequestException({
-          code: 'issue_date_before_last',
-          message: `La fecha de emisión no puede ser anterior a la de la última factura de la serie (${lastInSeries.invoiceNumber}, ${lastInSeries.issueDate.toISOString().slice(0, 10)})`,
-        });
-      }
+      await this.assertAfterLastInSeries(tx, existing.seriesId, issueDate);
       const invoiceNumber = this.series.formatInvoiceNumber(series, sequenceNumber, issueDate);
       const dueDate = existing.dueDate ?? this.computeDefaultDueDate(issueDate, dueDays);
 
@@ -1374,6 +1433,11 @@ export class InvoicesService {
           method: 'by_differences',
         });
       }
+      const tenant = await tx.tenant.findUniqueOrThrow({
+        where: { id: tenantId },
+        select: { timezone: true },
+      });
+      await this.assertIssueDateAllowed(tx, this.issueDateOf(existing, tenant.timezone));
       await tx.invoice.updateMany({
         where: { id: existing.id, status: 'draft' },
         data: { holdedSyncState: 'awaiting_holded', issuedBy: 'holded' },
@@ -1453,7 +1517,13 @@ export class InvoicesService {
       await lockInvoiceRow(tx, existing.id);
       const fresh = await tx.invoice.findUniqueOrThrow({
         where: { id: existing.id },
-        select: { status: true, holdedSyncState: true, holdedDocumentId: true, issueDate: true },
+        select: {
+          status: true,
+          holdedSyncState: true,
+          holdedDocumentId: true,
+          issueDate: true,
+          issueOnPayment: true,
+        },
       });
       if (fresh.status !== 'draft') {
         throw new ConflictException({
@@ -1481,7 +1551,8 @@ export class InvoicesService {
           where: { id: tenantId },
           select: { timezone: true, invoiceDueDays: true },
         });
-        const issueDate = fresh.issueDate ?? todayInTimezone(tenant.timezone);
+        const issueDate = this.issueDateOf(fresh, tenant.timezone);
+        await this.assertIssueDateAllowed(tx, issueDate);
         await tx.invoice.update({
           where: { id: existing.id },
           data: {
@@ -1498,6 +1569,25 @@ export class InvoicesService {
     try {
       return await this.holdedSync.issueDocument(tenantId, existing.id, cfg);
     } catch (err) {
+      // Holded no creó nada: la fecha de este intento no se queda en el borrador
+      // (al repetirlo otro día saldría con una fecha pasada).
+      await this.prisma
+        .withTenant(
+          (tx) =>
+            tx.invoice.updateMany({
+              where: {
+                id: existing.id,
+                status: 'draft',
+                holdedDocumentId: null,
+                holdedSyncState: null,
+              },
+              data: { issueDate: existing.issueDate, dueDate: existing.dueDate },
+            }),
+          tenantId,
+        )
+        .catch((e: unknown) =>
+          this.logger.warn(`[invoices] fecha de ${existing.id} sin restaurar: ${String(e)}`),
+        );
       throw new BadGatewayException({
         code: 'holded_issue_failed',
         message: `No se pudo emitir la factura en Holded: ${err instanceof Error ? err.message : 'error desconocido'}`,
@@ -4935,6 +5025,7 @@ export class InvoicesService {
         total,
         method: correctionMethod,
       });
+      if (args.input.issueDate) await this.assertNotFuture(tx, new Date(args.input.issueDate));
       // Serie propia de rectificativas (RD 1619/2012, art. 6).
       // (Del mismo emisor que la original: un propietario rectifica en la suya.)
       const rectSeries = await this.series.rectificationSeries(tx, args.tenantId, original.ownerId);
