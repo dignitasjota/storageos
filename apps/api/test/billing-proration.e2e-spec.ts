@@ -88,8 +88,33 @@ describe('Facturación: prorrateo del 1er mes + sin doble cobro (e2e)', () => {
     expect(first.body.items[0].periodStart.slice(0, 10)).toBe('2026-03-15');
     expect(first.body.items[0].periodEnd.slice(0, 10)).toBe('2026-03-31');
 
-    // Recurrente de MARZO (mes natural) → NO debe crear otra factura (solapa).
+    // Reserva firmada sin pagar: aún no está en vigor y puede caducar, así que
+    // la mensual espera (ni la factura ni la cuenta como pendiente de generar).
     const billing = app.get(BillingJobsService);
+    const april = {
+      tenantId: owner.tenantId,
+      periodStart: '2026-04-01',
+      periodEnd: '2026-04-30',
+    };
+    const missing = async () =>
+      (
+        await request(app.getHttpServer())
+          .get('/invoices/month-close?month=2026-04')
+          .set(auth)
+          .expect(200)
+      ).body.missingContracts as number;
+    expect((await billing.processGenerateRecurring(april)).created).toBe(0);
+    expect(await missing()).toBe(0);
+
+    // Al cobrarse el primer pago entra en vigor y vuelve a facturarse.
+    await request(app.getHttpServer())
+      .post(`/invoices/${firstId}/mark-paid`)
+      .set(auth)
+      .send({ amount: Number(first.body.total), methodType: 'cash' })
+      .expect(200);
+    expect(await missing()).toBe(1);
+
+    // Recurrente de MARZO (mes natural) → NO debe crear otra factura (solapa).
     const marchRun = await billing.processGenerateRecurring({
       tenantId: owner.tenantId,
       periodStart: '2026-03-01',
@@ -101,11 +126,7 @@ describe('Facturación: prorrateo del 1er mes + sin doble cobro (e2e)', () => {
     expect((afterMarch.body.items ?? afterMarch.body).length).toBe(1);
 
     // Recurrente de ABRIL → SÍ crea la factura del mes completo (no solapa).
-    const aprRun = await billing.processGenerateRecurring({
-      tenantId: owner.tenantId,
-      periodStart: '2026-04-01',
-      periodEnd: '2026-04-30',
-    });
+    const aprRun = await billing.processGenerateRecurring(april);
     expect(aprRun.created).toBeGreaterThanOrEqual(1);
     const afterApril = await request(app.getHttpServer())
       .get(`/invoices?contractId=${contractId}`)

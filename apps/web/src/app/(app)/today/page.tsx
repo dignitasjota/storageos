@@ -750,6 +750,12 @@ export default function TodayPage() {
                       href="/arrears"
                     />
                     <AttentionCard
+                      title="Periodos anteriores sin facturar"
+                      icon={FileWarning}
+                      section={extras.unbilledPeriods}
+                      href={extras.unbilledPeriods.items[0]?.href ?? '/invoices/month-close'}
+                    />
+                    <AttentionCard
                       title="Cajas sin cerrar"
                       icon={Wallet}
                       section={extras.cashUnclosed}

@@ -3,6 +3,8 @@
 import {
   MONTH_CLOSE_WARNING_LABELS,
   type BulkInvoiceActionResultDto,
+  type MonthCloseFailureDto,
+  type MonthCloseGenerateResultDto,
   type MonthCloseRowDto,
 } from '@storageos/shared';
 import { AlertTriangle, ArrowLeft, CheckCircle2, Loader2 } from 'lucide-react';
@@ -60,6 +62,29 @@ function ResultNote({ res, done }: { res: BulkInvoiceActionResultDto; done: stri
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+/** Contratos que se han quedado sin factura (o sin emitir) y por qué. */
+function FailureNote({ rows, title }: { rows: MonthCloseFailureDto[]; title: string }) {
+  if (rows.length === 0) return null;
+  return (
+    <div
+      role="alert"
+      className="w-full rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200"
+    >
+      <p className="font-medium">{title}</p>
+      <ul className="mt-1 space-y-0.5">
+        {rows.map((f) => (
+          <li key={f.contractId}>
+            <Link href={`/contracts/${f.contractId}`} className="font-mono hover:underline">
+              {f.contractNumber}
+            </Link>
+            : {f.reason}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -144,6 +169,14 @@ export default function MonthClosePage() {
     null,
   );
 
+  const [generated, setGenerated] = useState<MonthCloseGenerateResultDto | null>(null);
+
+  // Los avisos enlazan al mes que toca (`?month=2026-11`).
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get('month');
+    if (wanted && /^\d{4}-(0[1-9]|1[0-2])$/.test(wanted)) setMonth(wanted);
+  }, []);
+
   const data = close.data;
   const draftIds = (data?.drafts ?? []).map((d) => d.invoiceId).join(',');
   // Al cargar o cambiar los borradores, se marcan todos (se quitan los que no).
@@ -152,6 +185,7 @@ export default function MonthClosePage() {
   }, [draftIds]);
   useEffect(() => {
     setResult(null);
+    setGenerated(null);
   }, [month]);
 
   const chargeable = (data?.pending ?? []).filter((r) => r.chargeable);
@@ -161,7 +195,15 @@ export default function MonthClosePage() {
 
   async function onGenerate(): Promise<void> {
     try {
-      const { created } = await generate.mutateAsync(month);
+      const res = await generate.mutateAsync(month);
+      const { created, failed } = res;
+      setGenerated(res);
+      if (failed.length > 0) {
+        toast.warning(
+          `${created} ${created === 1 ? 'factura creada' : 'facturas creadas'} y ${failed.length} sin crear.`,
+        );
+        return;
+      }
       toast.success(
         created === 0
           ? 'No faltaba ninguna factura.'
@@ -298,6 +340,15 @@ export default function MonthClosePage() {
                       Generar {data.missingContracts}
                     </Button>
                   )}
+                </>
+              )}
+              {generated && (
+                <>
+                  <FailureNote rows={generated.failed} title="Sin factura:" />
+                  <FailureNote
+                    rows={generated.notIssued}
+                    title="Creadas en borrador, pero sin emitir:"
+                  />
                 </>
               )}
             </CardContent>
