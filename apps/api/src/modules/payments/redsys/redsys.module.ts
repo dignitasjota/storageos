@@ -2,7 +2,6 @@ import { Module } from '@nestjs/common';
 
 import { AuthModule } from '../../auth/auth.module';
 import { BillingModule } from '../../billing/billing.module';
-import { NotificationsModule } from '../../notifications/notifications.module';
 import { PaymentsModule } from '../payments.module';
 
 import { RedsysCoreModule } from './redsys-core.module';
@@ -17,7 +16,7 @@ import { RedsysService } from './redsys.service';
  * redirect de pago.
  */
 @Module({
-  imports: [AuthModule, BillingModule, NotificationsModule, PaymentsModule, RedsysCoreModule],
+  imports: [AuthModule, BillingModule, PaymentsModule, RedsysCoreModule],
   controllers: [RedsysController, RedsysWebhookController],
   providers: [RedsysService],
   exports: [RedsysService],

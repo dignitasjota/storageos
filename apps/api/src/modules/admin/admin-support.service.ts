@@ -18,7 +18,7 @@ import {
   optOutPlatformNews,
   platformNewsOptOutOf,
 } from '../../common/marketing/platform-news-opt-out';
-import { assertTaxIdFree } from '../../common/tax-id-unique';
+import { assertTaxIdFree, lockTaxId, warnSharedTaxId } from '../../common/tax-id-unique';
 import { AuditService } from '../auth/audit.service';
 import { AuthService, type EmailDelivery, TENANT_OWNER_VERIFIED } from '../auth/auth.service';
 import { SessionsService } from '../auth/sessions.service';
@@ -145,7 +145,6 @@ export class AdminSupportService {
     if (input.currency !== undefined) data.currency = input.currency;
     if (input.timezone !== undefined) data.timezone = input.timezone;
     if (input.taxId !== undefined) {
-      await assertTaxIdFree(this.admin, tenantId, input.taxId, { revealOwner: true });
       data.taxId = input.taxId ? normalizeTaxId(input.taxId) : null;
     }
     if (input.billingLegalName !== undefined)
@@ -156,7 +155,22 @@ export class AdminSupportService {
       data.billingPostalCode = input.billingPostalCode || null;
     }
 
-    await this.admin.tenant.update({ where: { id: tenantId }, data });
+    const newTaxId = input.taxId ? normalizeTaxId(input.taxId) : null;
+    const before = newTaxId
+      ? await this.admin.tenant.findUnique({ where: { id: tenantId }, select: { taxId: true } })
+      : null;
+    // Un NIF que ya estaba guardado no impide cambiar el resto de los datos.
+    const taxIdChanges = newTaxId !== null && normalizeTaxId(before?.taxId ?? '') !== newTaxId;
+    await this.admin.$transaction(async (tx) => {
+      if (taxIdChanges) {
+        await lockTaxId(tx, newTaxId);
+        await assertTaxIdFree(this.admin, tenantId, newTaxId, { revealOwner: true });
+      }
+      await tx.tenant.update({ where: { id: tenantId }, data });
+    });
+    if (!taxIdChanges) {
+      await warnSharedTaxId(this.admin, { tenantId, kind: 'tax_id', taxId: newTaxId });
+    }
     await this.trace(tenantId, null, 'admin.tenant.updated', meta, { fields: Object.keys(data) });
   }
 

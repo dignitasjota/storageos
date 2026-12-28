@@ -15,6 +15,7 @@ import {
   bundledPaymentSiblings,
   paymentIdsFromMetadata,
 } from './payments.service';
+import { REDSYS_APPLY_RETRY_AFTER_MS, RedsysOrdersService } from './redsys/redsys-orders.service';
 
 const MINUTE_MS = 60_000;
 /** Margen antes de consultar un cobro sin respuesta (el webhook suele llegar antes). */
@@ -43,6 +44,7 @@ export interface StaleChargesResult {
   resolved: number;
   failed: number;
   expiredRedsysOrders: number;
+  appliedRedsysOrders: number;
 }
 
 /**
@@ -56,6 +58,8 @@ export interface StaleChargesResult {
  * - Redsys con tarjeta guardada sin respuesta del banco: si en 24 h no llega la
  *   notificación, la orden se da por no cobrada (si la notificación llega
  *   después, se aplica igualmente y se avisa si sobra dinero).
+ * - Redsys aprobado que se quedó a medio aplicar (corte del proceso): se termina
+ *   de aplicar, una sola vez.
  * Hasta que se cierran, la factura no se puede volver a cobrar (evita cobrar
  * dos veces lo que quizá ya se cobró).
  */
@@ -71,12 +75,20 @@ export class StaleChargesService {
     private readonly paymentMethods: PaymentMethodsService,
     private readonly prisma: PrismaService,
     private readonly events: EventEmitter2,
+    private readonly redsysOrders: RedsysOrdersService,
   ) {}
 
   async run(now = new Date()): Promise<StaleChargesResult> {
-    const result: StaleChargesResult = { resolved: 0, failed: 0, expiredRedsysOrders: 0 };
+    const result: StaleChargesResult = {
+      resolved: 0,
+      failed: 0,
+      expiredRedsysOrders: 0,
+      appliedRedsysOrders: 0,
+    };
     await this.resolveStripe(now, result);
     await this.resolveGoCardless(now, result);
+    await this.applyRedsys(now, result);
+    await this.settleRedsysPayments(now, result);
     await this.expireRedsys(now, result);
     return result;
   }
@@ -382,6 +394,78 @@ export class StaleChargesService {
       data: { status: 'failed', failureReason: reason },
     });
     this.logger.warn(`[stale-charges] pago ${row.id} sin cargo en la pasarela: ${reason}`);
+  }
+
+  /**
+   * Órdenes de Redsys aprobadas por el banco que no terminaron de aplicarse, y
+   * avisos al equipo que no llegaron a crearse.
+   */
+  private async applyRedsys(now: Date, result: StaleChargesResult): Promise<void> {
+    const before = new Date(now.getTime() - REDSYS_APPLY_RETRY_AFTER_MS);
+    const orders = await this.admin.redsysOrder.findMany({
+      where: { status: 'applying', applyingAt: { lt: before } },
+      orderBy: { applyingAt: 'asc' },
+      take: 100,
+      select: { order: true, tenantId: true },
+    });
+    for (const o of orders) {
+      try {
+        if (await this.redsysOrders.resume(o.tenantId, o.order, now)) {
+          result.appliedRedsysOrders += 1;
+        }
+      } catch (err) {
+        this.logger.warn(
+          `[stale-charges] orden de Redsys ${o.order} sin retomar: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+    const unnoticed = await this.admin.redsysOrder.findMany({
+      where: { reviewReason: { not: null }, reviewNotifiedAt: null, paidAt: { lt: before } },
+      take: 100,
+      select: { order: true, tenantId: true },
+    });
+    for (const o of unnoticed) await this.redsysOrders.notifyReview(o.tenantId, o.order);
+  }
+
+  /**
+   * Pagos con tarjeta guardada en Redsys que siguen en curso aunque su orden ya
+   * tiene respuesta del banco: el proceso se cortó antes de anotarla en el pago.
+   */
+  private async settleRedsysPayments(now: Date, result: StaleChargesResult): Promise<void> {
+    const rows = await this.admin.payment.findMany({
+      where: {
+        gateway: 'redsys',
+        status: 'processing',
+        gatewayPaymentId: { not: null },
+        createdAt: { lt: new Date(now.getTime() - STALE_LOOKUP_AFTER_MS) },
+      },
+      select: { gatewayPaymentId: true },
+    });
+    const ids = [...new Set(rows.flatMap((r) => r.gatewayPaymentId ?? []))];
+    if (ids.length === 0) return;
+    const orders = await this.admin.redsysOrder.findMany({
+      where: { order: { in: ids }, status: { in: ['paid', 'failed'] } },
+      select: { order: true, tenantId: true, status: true, dsResponse: true, paidAt: true },
+    });
+    for (const o of orders) {
+      const paid = o.status === 'paid';
+      try {
+        await this.payments.syncFromWebhook({
+          tenantId: o.tenantId,
+          gatewayPaymentId: o.order,
+          newStatus: paid ? 'succeeded' : 'failed',
+          ...(paid
+            ? { paidAt: o.paidAt ?? now }
+            : { failureReason: `Redsys ${o.dsResponse ?? 'sin código'}` }),
+        });
+        if (paid) result.resolved += 1;
+        else result.failed += 1;
+      } catch (err) {
+        this.logger.warn(
+          `[stale-charges] pago de la orden ${o.order} sin resolver: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
   }
 
   private async expireRedsys(now: Date, result: StaleChargesResult): Promise<void> {

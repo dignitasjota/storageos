@@ -155,7 +155,7 @@ export const ADMIN_CRON_INFO: Record<string, AdminCronInfo> = {
   'platform-invoices.repair': cron(
     'platform',
     'Facturas de suscripción pendientes',
-    'Vuelve a intentar las facturas de suscripción que no se pudieron emitir.',
+    'Vuelve a intentar las facturas de suscripción que no se pudieron emitir y termina las correcciones que quedaron a medias.',
   ),
   'platform-renewal-notices.daily': cron(
     'platform',

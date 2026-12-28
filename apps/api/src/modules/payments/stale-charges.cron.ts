@@ -28,9 +28,9 @@ export class StaleChargesCron {
   @Cron('*/15 * * * *', { name: 'payments.stale-charges' })
   async run(): Promise<void> {
     const r = await this.stale.run();
-    if (r.resolved || r.failed || r.expiredRedsysOrders) {
+    if (r.resolved || r.failed || r.expiredRedsysOrders || r.appliedRedsysOrders) {
       this.logger.log(
-        `[stale-charges] ${r.resolved} resueltos, ${r.failed} sin cargo, ${r.expiredRedsysOrders} órdenes de Redsys caducadas`,
+        `[stale-charges] ${r.resolved} resueltos, ${r.failed} sin cargo, ${r.expiredRedsysOrders} órdenes de Redsys caducadas, ${r.appliedRedsysOrders} terminadas de aplicar`,
       );
     }
   }

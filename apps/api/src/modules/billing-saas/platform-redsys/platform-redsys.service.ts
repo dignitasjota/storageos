@@ -28,6 +28,7 @@ import {
   encodeMerchantParameters,
   generateRedsysOrder,
   isApprovedDsResponse,
+  notificationMismatch,
   REDSYS_ENDPOINTS,
   REDSYS_REST_ENDPOINTS,
   REDSYS_SIGNATURE_VERSION,
@@ -1862,7 +1863,17 @@ export class PlatformRedsysService {
     const dsResponse = response.Ds_Response ?? response.DS_RESPONSE ?? '';
     // Sin un código de 4 cifras no se sabe qué pasó: sin respuesta fiable.
     if (!/^\d{4}$/.test(dsResponse)) return { approved: null, dsResponse };
-    return { approved: isApprovedDsResponse(dsResponse), dsResponse };
+    const approved = isApprovedDsResponse(dsResponse);
+    // Cobrado algo distinto de lo pedido: no se da por bueno (lo revisa el super
+    // admin, con el aviso del banco o al quedarse sin resolver).
+    const mismatch = approved
+      ? notificationMismatch(response, Number(params.DS_MERCHANT_AMOUNT), cfg)
+      : null;
+    if (mismatch) {
+      this.logger.error(`[redsys-platform] cobro ${order}: la respuesta no cuadra (${mismatch})`);
+      return { approved: null, dsResponse };
+    }
+    return { approved, dsResponse };
   }
 
   /**
@@ -1891,28 +1902,4 @@ function cardExpiryOf(
 ): { expiresOn: string | null; expiry: 'ok' | 'soon' | 'expired' | null } {
   const exp = redsysCardExpiry(expMonth, expYear, madridDayKey(new Date()));
   return { expiresOn: exp?.expiresOn ?? null, expiry: exp?.state ?? null };
-}
-
-/**
- * Lo que no cuadra entre un aviso aprobado y su orden (importe, comercio,
- * terminal, moneda); null si todo cuadra. Solo se comparan los campos que
- * vienen.
- */
-export function notificationMismatch(
-  params: Record<string, string>,
-  amountCents: number,
-  cfg: { merchantCode: string; terminal: string },
-): string | null {
-  const get = (k: string) => params[k] ?? params[k.toUpperCase()];
-  const amount = get('Ds_Amount');
-  if (amount !== undefined && amount !== '' && Number(amount) !== amountCents) {
-    return `importe ${amount} céntimos frente a ${amountCents}`;
-  }
-  const merchant = get('Ds_MerchantCode');
-  if (merchant && merchant.trim() !== cfg.merchantCode.trim()) return 'otro código de comercio';
-  const terminal = get('Ds_Terminal');
-  if (terminal && Number(terminal) !== Number(cfg.terminal)) return 'otro terminal';
-  const currency = get('Ds_Currency');
-  if (currency && currency !== '978') return `moneda ${currency}`;
-  return null;
 }

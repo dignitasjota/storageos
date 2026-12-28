@@ -10,6 +10,8 @@ import {
 
 import { zonedDayStart } from '../../common/format';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
+import { addAmounts } from '../../common/money';
+import { netWithholding } from '../../common/net-withholding';
 import { rectifiedStatusLabel } from '../billing/rectified-status';
 import { PrismaService } from '../database/prisma.service';
 
@@ -770,7 +772,8 @@ export class FiscalService {
   /**
    * Retenciones de un trimestre: las que practicas en los gastos (111
    * profesionales, 115 alquiler del local) y las que te practican tus
-   * inquilinos empresa en sus facturas.
+   * inquilinos empresa en sus facturas, netas como el IVA: lo sustituido no se
+   * suma dos veces y lo anulado o abonado resta en el trimestre de su abono.
    */
   async withholdings(
     tenantId: string,
@@ -807,9 +810,25 @@ export class FiscalService {
               kind: 'invoice',
               status: { in: [...FISCAL_STATUSES] },
               issueDate: { gte: from, lte: to },
-              withholdingAmount: { gt: 0 },
+              OR: [
+                { withholdingAmount: { gt: 0 } },
+                { rectifiesInvoice: { withholdingAmount: { gt: 0 } } },
+              ],
             },
-            select: { withholdingAmount: true, withholdingPct: true },
+            select: {
+              id: true,
+              rectifiesInvoiceId: true,
+              correctionMethod: true,
+              withholdingAmount: true,
+              items: { select: { taxCategory: true, taxAmount: true, total: true } },
+              rectifiesInvoice: {
+                select: {
+                  withholdingAmount: true,
+                  withholdingPct: true,
+                  items: { select: { taxCategory: true, taxAmount: true, total: true } },
+                },
+              },
+            },
           }),
         ]),
       tenantId,
@@ -839,19 +858,28 @@ export class FiscalService {
           .sort((a, b) => b.amount - a.amount),
       };
     });
-    const receivedAmount = invoices.reduce((s, i) => s + Number(i.withholdingAmount ?? 0), 0);
-    const receivedBase = invoices.reduce((s, i) => {
-      const pct = Number(i.withholdingPct ?? 0);
-      return s + (pct > 0 ? (Number(i.withholdingAmount ?? 0) * 100) / pct : 0);
-    }, 0);
+    // Una factura y sus rectificativas del trimestre cuentan como una.
+    const parentOf = new Map(invoices.map((inv) => [inv.id, inv.rectifiesInvoiceId]));
+    const received = new Map<string, { base: number; amount: number }>();
+    for (const inv of invoices) {
+      let key = inv.id;
+      for (let parent = parentOf.get(key); parent; parent = parentOf.get(key)) key = parent;
+      const net = netWithholding(inv);
+      const prev = received.get(key) ?? { base: 0, amount: 0 };
+      received.set(key, {
+        base: addAmounts(prev.base, net.base),
+        amount: addAmounts(prev.amount, net.amount),
+      });
+    }
+    const operations = [...received.values()].filter((r) => r.amount !== 0);
     return {
       year,
       quarter,
       models,
       received: {
-        count: invoices.length,
-        base: round2(receivedBase),
-        amount: round2(receivedAmount),
+        count: operations.length,
+        base: round2(operations.reduce((sum, r) => sum + r.base, 0)),
+        amount: round2(operations.reduce((sum, r) => sum + r.amount, 0)),
       },
     };
   }

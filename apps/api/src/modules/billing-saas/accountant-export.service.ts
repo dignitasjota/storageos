@@ -23,6 +23,7 @@ import {
 import ExcelJS from 'exceljs';
 
 import { zonedDayStart, zonedNextDayStart } from '../../common/format';
+import { netWithholding } from '../../common/net-withholding';
 import { rectifiedStatusLabel } from '../billing/rectified-status';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { ownerExpenseWhere } from '../fiscal/fiscal.service';
@@ -431,6 +432,8 @@ export class AccountantExportService {
           select: {
             invoiceNumber: true,
             total: true,
+            withholdingAmount: true,
+            withholdingPct: true,
             items: { select: { taxRate: true, taxCategory: true, taxAmount: true, total: true } },
           },
         },
@@ -516,12 +519,14 @@ export class AccountantExportService {
           byRate.set(key, prev);
         }
       }
+      // Neta como la base: lo sustituido o abonado no cuenta dos veces.
+      const netWithheld = netWithholding(inv).amount;
       let first = true;
       for (const v of [...byRate.values()].sort(
         (a, b) => b.rate - a.rate || a.taxCategory.localeCompare(b.taxCategory),
       )) {
         const rate = v.rate;
-        const withholding = first ? round2(Number(inv.withholdingAmount)) : 0;
+        const withholding = first ? netWithheld : 0;
         first = false;
         out.push({
           source: 'own_business',

@@ -61,11 +61,24 @@ const RECHECK_DAYS = 400;
 /** Cobros que cuentan: también los devueltos (cuenta lo que queda). */
 const PAID_STATUSES = ['paid', 'partially_refunded', 'refunded'];
 
+type Db = Prisma.TransactionClient;
+
 const money = (n: number) =>
   n.toLocaleString('es-ES', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2 });
 
 function isUniqueViolation(err: unknown): boolean {
   return err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
+}
+
+/** Partida de un fijo (venta, extra o recuperación) que se puede retirar o devolver. */
+interface FixedItem {
+  id: string;
+  repId: string;
+  tenantId: string | null;
+  description: string;
+  amount: Prisma.Decimal;
+  status: string;
+  settlementId: string | null;
 }
 
 interface AssignmentWindow {
@@ -102,6 +115,21 @@ export class SalesCommissionsService {
     private readonly notify: SalesNotifyService,
     private readonly audit: SuperAdminAuditService,
   ) {}
+
+  /**
+   * Una sola operación a la vez sobre las comisiones de un cliente: la tarea
+   * horaria, «Recalcular», anular un pago y decidir un extra leen las partidas
+   * y anotan la diferencia, y a la vez la anotarían dos veces.
+   */
+  private async withTenantLock<T>(tenantId: string, fn: (tx: Db) => Promise<T>): Promise<T> {
+    return this.admin.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`sales-commissions:${tenantId}`}, 0))`;
+        return fn(tx);
+      },
+      { maxWait: 15_000, timeout: 60_000 },
+    );
+  }
 
   // ----------------------------------------------------------------- plan
 
@@ -468,16 +496,25 @@ export class SalesCommissionsService {
       return same!;
     }
     const now = new Date();
-    await this.admin.salesAddonClaim.update({
-      where: { id: claimId },
-      data: {
-        status: wanted,
-        decidedById: byId,
-        decidedAt: now,
-        decisionNote: note?.trim() || null,
-      },
+    const changed = await this.withTenantLock(claim.tenantId, async (tx) => {
+      const { count } = await tx.salesAddonClaim.updateMany({
+        where: { id: claimId, status: { not: wanted } },
+        data: {
+          status: wanted,
+          decidedById: byId,
+          decidedAt: now,
+          decisionNote: note?.trim() || null,
+        },
+      });
+      if (count === 0) return false;
+      await this.syncClaimFixed(tx, claim, approve, byId, now);
+      return true;
     });
-    await this.syncClaimFixed(claim, approve, byId, now);
+    if (!changed) {
+      // Otra petición igual ha llegado antes.
+      const [same] = (await this.claims({ repId: claim.repId })).filter((c) => c.id === claimId);
+      return same!;
+    }
     await this.audit.record({
       superAdminId: byId,
       action: approve ? 'admin.sales.addon_claim_approved' : 'admin.sales.addon_claim_rejected',
@@ -508,50 +545,53 @@ export class SalesCommissionsService {
    * diferencia va en un ajuste (descuento o reintegro).
    */
   private async syncClaimFixed(
+    db: Db,
     claim: { id: string; repId: string; tenantId: string; addonId: string; partOfSale: boolean },
     approve: boolean,
     byId: string | null,
     now: Date,
+    rejectedReason = 'Extra no aprobado',
   ): Promise<void> {
     if (claim.partOfSale) return;
     const addonName =
       (
-        await this.admin.subscriptionAddon.findUnique({
+        await db.subscriptionAddon.findUnique({
           where: { id: claim.addonId },
           select: { name: true },
         })
       )?.name ?? 'extra';
-    const original = await this.admin.salesCommissionItem.findFirst({
+    const original = await db.salesCommissionItem.findFirst({
       where: { claimId: claim.id, kind: 'addon_sale' },
     });
     if (!original) {
       if (!approve) return;
       // Decisión 18: el fijo de un extra se gana con su primer cobro, no al
       // asignarlo. Sin cobro todavía, lo crea `computeTenant` cuando llegue.
-      if (!(await this.addonFirstChargedAt(claim.tenantId, claim.addonId))) return;
-      await this.createAddonFixed(claim, addonName, byId, now);
+      if (!(await this.addonFirstChargedAt(db, claim.tenantId, claim.addonId))) return;
+      await this.createAddonFixed(db, claim, addonName, byId, now);
       return;
     }
     if (!original.settlementId) {
-      await this.admin.salesCommissionItem.update({
-        where: { id: original.id },
+      const { count } = await db.salesCommissionItem.updateMany({
+        where: { id: original.id, settlementId: null },
         data: {
           status: approve ? 'approved' : 'rejected',
           decidedById: byId,
           decidedAt: now,
-          decisionNote: approve ? null : 'Extra no aprobado',
+          decisionNote: approve ? null : rejectedReason,
         },
       });
-      return;
+      // Si se acaba de liquidar, la diferencia va en un ajuste.
+      if (count > 0) return;
     }
-    const paid = await this.admin.salesCommissionItem.aggregate({
+    const paid = await db.salesCommissionItem.aggregate({
       where: { claimId: claim.id, status: 'approved' },
       _sum: { amount: true },
     });
     const target = approve ? Number(original.amount) : 0;
     const delta = round2(target - Number(paid._sum.amount ?? 0));
     if (Math.abs(delta) < 0.01) return;
-    await this.admin.salesCommissionItem.create({
+    await db.salesCommissionItem.create({
       data: {
         repId: original.repId,
         tenantId: original.tenantId,
@@ -563,43 +603,41 @@ export class SalesCommissionsService {
         status: 'approved',
         decidedById: byId,
         decidedAt: now,
+        decisionNote: delta < 0 ? rejectedReason : null,
       },
     });
   }
 
   /** Partida del fijo por un extra aprobado (una por reclamación). */
   private async createAddonFixed(
+    db: Db,
     claim: { id: string; repId: string; tenantId: string; addonId: string },
     addonName: string,
     byId: string | null,
     now: Date,
   ): Promise<boolean> {
-    const plan = await this.admin.salesCommissionPlan.findUnique({
+    const plan = await db.salesCommissionPlan.findUnique({
       where: { repId: claim.repId },
     });
     const fixed = Number(plan?.perAddonAmount ?? 0);
     if (!(fixed > 0)) return false;
-    try {
-      await this.admin.salesCommissionItem.create({
-        data: {
-          repId: claim.repId,
-          tenantId: claim.tenantId,
-          kind: 'addon_sale',
-          claimId: claim.id,
-          addonId: claim.addonId,
-          description: `Extra vendido: ${addonName}`,
-          month: salesMonth(now),
-          amount: fixed,
-          status: 'approved',
-          decidedById: byId,
-          decidedAt: now,
-        },
-      });
-      return true;
-    } catch (err) {
-      if (!isUniqueViolation(err)) throw err;
-      return false;
-    }
+    const { count } = await db.salesCommissionItem.createMany({
+      data: {
+        repId: claim.repId,
+        tenantId: claim.tenantId,
+        kind: 'addon_sale',
+        claimId: claim.id,
+        addonId: claim.addonId,
+        description: `Extra vendido: ${addonName}`,
+        month: salesMonth(now),
+        amount: fixed,
+        status: 'approved',
+        decidedById: byId,
+        decidedAt: now,
+      },
+      skipDuplicates: true,
+    });
+    return count > 0;
   }
 
   /**
@@ -607,9 +645,14 @@ export class SalesCommissionsService {
    * que entra ese extra según el mismo reparto que usan las comisiones (cobro
    * del extra a solas, su línea en la factura o su parte de la cuota).
    */
-  private async addonFirstChargedAt(tenantId: string, addonId: string): Promise<Date | null> {
+  private async addonFirstChargedAt(
+    db: Db,
+    tenantId: string,
+    addonId: string,
+    statuses: string[] = PAID_STATUSES,
+  ): Promise<Date | null> {
     const [ta, payments, settings] = await Promise.all([
-      this.admin.tenantSubscriptionAddon.findMany({
+      db.tenantSubscriptionAddon.findMany({
         where: { tenantId },
         select: {
           addonId: true,
@@ -620,16 +663,16 @@ export class SalesCommissionsService {
           addon: { select: { name: true, isSystem: true } },
         },
       }),
-      this.admin.tenantSubscriptionPayment.findMany({
-        where: { tenantId, status: { in: PAID_STATUSES }, amount: { gt: 0 } },
+      db.tenantSubscriptionPayment.findMany({
+        where: { tenantId, status: { in: statuses }, amount: { gt: 0 } },
         orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }],
         include: { invoice: { select: { taxRate: true, lines: true } } },
       }),
-      this.admin.platformBillingSettings.findFirst({ select: { taxRate: true } }),
+      db.platformBillingSettings.findFirst({ select: { taxRate: true } }),
     ]);
     const own = ta.find((a) => a.addonId === addonId);
     if (!own) return null;
-    const sub = await this.admin.tenantSubscription.findUnique({
+    const sub = await db.tenantSubscription.findUnique({
       where: { tenantId },
       select: { plan: { select: { priceMonthly: true } } },
     });
@@ -665,36 +708,33 @@ export class SalesCommissionsService {
   }
 
   /**
-   * Deja el fijo de la venta de un cliente en lo que toca: si aún no se ha
-   * liquidado, la partida se aprueba o se rechaza; si ya se pagó, la diferencia
-   * va en un ajuste (descuento o reintegro) que apunta a ella.
+   * Deja un fijo (la venta o la recuperación de un cliente) en lo que toca: si
+   * aún no se ha liquidado, la partida se aprueba o se rechaza; si ya se pagó,
+   * la diferencia va en un ajuste (descuento o reintegro) que apunta a ella.
    */
-  private async syncSaleFixed(
-    tenantId: string,
+  private async syncFixedItem(
+    db: Db,
+    item: FixedItem,
     wanted: boolean,
     reason: string,
-    byId: string | null,
+    now: Date,
   ): Promise<void> {
-    const item = await this.admin.salesCommissionItem.findFirst({
-      where: { tenantId, kind: 'sale' },
-    });
-    if (!item) return;
-    const now = new Date();
     if (!item.settlementId) {
       const status = wanted ? 'approved' : 'rejected';
       if (item.status === status) return;
-      await this.admin.salesCommissionItem.update({
-        where: { id: item.id },
+      const { count } = await db.salesCommissionItem.updateMany({
+        where: { id: item.id, settlementId: null },
         data: {
           status,
-          decidedById: byId,
+          decidedById: null,
           decidedAt: now,
           decisionNote: wanted ? null : reason,
         },
       });
-      return;
+      // Si se acaba de liquidar, la diferencia va en un ajuste.
+      if (count > 0) return;
     }
-    const paid = await this.admin.salesCommissionItem.aggregate({
+    const paid = await db.salesCommissionItem.aggregate({
       where: {
         status: 'approved',
         OR: [{ id: item.id }, { relatedItemId: item.id }],
@@ -704,7 +744,7 @@ export class SalesCommissionsService {
     const target = wanted ? Number(item.amount) : 0;
     const delta = round2(target - Number(paid._sum.amount ?? 0));
     if (Math.abs(delta) < 0.01) return;
-    await this.admin.salesCommissionItem.create({
+    await db.salesCommissionItem.create({
       data: {
         repId: item.repId,
         tenantId: item.tenantId,
@@ -714,7 +754,7 @@ export class SalesCommissionsService {
         month: salesMonth(now),
         amount: delta,
         status: 'approved',
-        decidedById: byId,
+        decidedById: null,
         decidedAt: now,
         decisionNote: delta < 0 ? reason : null,
       },
@@ -758,15 +798,32 @@ export class SalesCommissionsService {
    * Comisiones de un cliente: el % de cada cobro (y sus ajustes si se devuelve o
    * cambia lo que cuenta) y el fijo por la venta. Idempotente.
    *
-   * - Un cobro devuelto (total o en parte) sigue contando con lo que queda.
+   * - Un cobro devuelto (total o en parte) sigue contando con lo que queda, y
+   *   uno anulado (o que ha dejado de estar cobrado) no cuenta: se descuenta
+   *   entero, también del fijo, los objetivos y la recuperación.
    * - El reparto entre plan y extras se guarda al cobrarse: contratar o quitar
    *   un extra después no cambia la comisión de cobros anteriores.
    * - Un comercial desactivado no genera comisiones nuevas; las devoluciones de
    *   lo que ya cobró se le siguen descontando.
    */
   async computeTenant(tenantId: string, now = new Date()): Promise<number> {
+    // Los avisos salen después de confirmar los cambios.
+    const notices: (() => Promise<unknown>)[] = [];
+    const created = await this.withTenantLock(tenantId, (tx) =>
+      this.computeInTx(tx, tenantId, now, notices),
+    );
+    for (const send of notices) await send();
+    return created;
+  }
+
+  private async computeInTx(
+    db: Db,
+    tenantId: string,
+    now: Date,
+    notices: (() => Promise<unknown>)[],
+  ): Promise<number> {
     const assignments: AssignmentWindow[] = (
-      await this.admin.salesAssignment.findMany({
+      await db.salesAssignment.findMany({
         where: { tenantId },
         orderBy: { startedAt: 'asc' },
         select: { repId: true, startedAt: true, endedAt: true },
@@ -777,63 +834,83 @@ export class SalesCommissionsService {
     const assignedRepIds = assignments.map((a) => a.repId);
     const since = new Date(now.getTime() - RECHECK_DAYS * DAY);
     // Vuelve a pagar tras darse de baja: desde ese cobro, la mitad (decisión de la dirección).
-    const recoveries = await this.admin.salesRecovery.findMany({
+    const recoveries = await db.salesRecovery.findMany({
       where: { tenantId, kind: 'client', wonAt: { not: null } },
       orderBy: { wonAt: 'asc' },
-      select: { id: true, repId: true, wonAt: true },
+      select: { id: true, repId: true, wonAt: true, archivedAt: true },
     });
-    const recoveryAt = (at: Date) =>
-      [...recoveries].reverse().find((r) => r.wonAt!.getTime() <= at.getTime()) ?? null;
     const repIds = [...new Set([...assignedRepIds, ...recoveries.map((r) => r.repId)])];
-    const [tenant, payments, allPaid, items, claims, plans, reps, settings] = await Promise.all([
-      this.admin.tenant.findUnique({
-        where: { id: tenantId },
-        select: {
-          name: true,
-          status: true,
-          canceledAt: true,
-          updatedAt: true,
-          deletedAt: true,
-          subscription: { select: { plan: { select: { priceMonthly: true } } } },
-          subscriptionAddons: {
-            select: {
-              addonId: true,
-              priceMonthly: true,
-              quantity: true,
-              billingMode: true,
-              createdAt: true,
-              addon: { select: { name: true, isSystem: true } },
+    const [tenant, payments, allPaid, voided, items, claims, plans, reps, settings] =
+      await Promise.all([
+        db.tenant.findUnique({
+          where: { id: tenantId },
+          select: {
+            name: true,
+            status: true,
+            canceledAt: true,
+            updatedAt: true,
+            deletedAt: true,
+            subscription: { select: { plan: { select: { priceMonthly: true } } } },
+            subscriptionAddons: {
+              select: {
+                addonId: true,
+                priceMonthly: true,
+                quantity: true,
+                billingMode: true,
+                createdAt: true,
+                addon: { select: { name: true, isSystem: true } },
+              },
             },
           },
-        },
-      }),
-      this.admin.tenantSubscriptionPayment.findMany({
-        where: {
-          tenantId,
-          status: { in: PAID_STATUSES },
-          amount: { gt: 0 },
-          paidAt: { gte: since },
-        },
-        orderBy: { paidAt: 'asc' },
-        include: { invoice: { select: { taxRate: true, lines: true } } },
-      }),
-      this.admin.tenantSubscriptionPayment.findMany({
-        where: { tenantId, status: { in: PAID_STATUSES }, amount: { gt: 0 } },
-        orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }],
-        select: { paidAt: true, createdAt: true, amount: true, refundedAmount: true },
-      }),
-      this.admin.salesCommissionItem.findMany({ where: { tenantId } }),
-      this.admin.salesAddonClaim.findMany({
-        where: { tenantId, status: 'approved' },
-        select: { addonId: true },
-      }),
-      this.admin.salesCommissionPlan.findMany({ where: { repId: { in: repIds } } }),
-      this.admin.superAdmin.findMany({
-        where: { id: { in: repIds } },
-        select: { id: true, isActive: true, role: true },
-      }),
-      this.admin.platformBillingSettings.findFirst({ select: { taxRate: true } }),
-    ]);
+        }),
+        db.tenantSubscriptionPayment.findMany({
+          where: {
+            tenantId,
+            amount: { gt: 0 },
+            OR: [
+              { status: { in: PAID_STATUSES }, paidAt: { gte: since } },
+              // Los que ya comisionaron y se han devuelto hace poco o han dejado
+              // de estar cobrados, por antiguos que sean.
+              {
+                salesCommissionItems: { some: { kind: 'revenue' } },
+                OR: [{ status: { notIn: PAID_STATUSES } }, { refundedAt: { gte: since } }],
+              },
+            ],
+          },
+          orderBy: { paidAt: 'asc' },
+          include: { invoice: { select: { taxRate: true, lines: true } } },
+        }),
+        db.tenantSubscriptionPayment.findMany({
+          where: { tenantId, status: { in: PAID_STATUSES }, amount: { gt: 0 } },
+          orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }],
+          select: { paidAt: true, createdAt: true, amount: true, refundedAmount: true },
+        }),
+        db.tenantSubscriptionPayment.findMany({
+          where: { tenantId, status: 'voided', amount: { gt: 0 } },
+          select: { paidAt: true, createdAt: true },
+        }),
+        db.salesCommissionItem.findMany({ where: { tenantId } }),
+        db.salesAddonClaim.findMany({
+          where: { tenantId, status: 'approved' },
+          select: {
+            id: true,
+            repId: true,
+            tenantId: true,
+            addonId: true,
+            partOfSale: true,
+            items: {
+              where: { kind: 'addon_sale' },
+              select: { status: true, settlementId: true },
+            },
+          },
+        }),
+        db.salesCommissionPlan.findMany({ where: { repId: { in: repIds } } }),
+        db.superAdmin.findMany({
+          where: { id: { in: repIds } },
+          select: { id: true, isActive: true, role: true },
+        }),
+        db.platformBillingSettings.findFirst({ select: { taxRate: true } }),
+      ]);
     if (!tenant) return 0;
     const planOf = new Map(plans.map((p) => [p.repId, p]));
     const activeRep = new Set(
@@ -850,7 +927,21 @@ export class SalesCommissionsService {
     const firstPaidAt = first ? (first.paidAt ?? first.createdAt) : null;
     let created = 0;
 
+    // Con pagos anulados después de volver, la vuelta es la del primer cobro que
+    // sigue contando (o ninguna, si no queda ninguno).
+    const at = (x: { paidAt: Date | null; createdAt: Date }) => x.paidAt ?? x.createdAt;
+    const wonRecoveries = recoveries.map((r) => {
+      const after = (x: { paidAt: Date | null; createdAt: Date }) =>
+        at(x).getTime() > r.archivedAt.getTime();
+      if (!voided.some(after)) return { ...r, wonAt: r.wonAt!, voided: false, valid: true };
+      const kept = allPaid.find(after);
+      return { ...r, wonAt: kept ? at(kept) : r.wonAt!, voided: true, valid: !!kept };
+    });
+    const recoveryAt = (when: Date) =>
+      [...wonRecoveries].reverse().find((r) => r.wonAt.getTime() <= when.getTime()) ?? null;
+
     for (const p of payments) {
+      const counts = PAID_STATUSES.includes(p.status);
       const paidAt = p.paidAt ?? p.createdAt;
       const existing = items.filter(
         (i) => i.paymentId === p.id && i.kind === 'revenue' && i.status !== 'rejected',
@@ -866,9 +957,10 @@ export class SalesCommissionsService {
           : round2(
               Number(plan?.revenuePct ?? 0) * (recovery ? SALES_RECOVERY_COMMISSION_FACTOR : 1),
             );
-      const windowStart = recovery ? recovery.wonAt! : firstPaidAt;
+      const windowStart = recovery ? recovery.wonAt : firstPaidAt;
       const isNew = existing.length === 0;
       if (isNew) {
+        if (!counts) continue;
         if (!(rate > 0) || !activeRep.has(repId)) continue;
         if (paidAt.getTime() < now.getTime() - NEW_ITEM_WINDOW_DAYS * DAY) continue;
         if (
@@ -881,7 +973,7 @@ export class SalesCommissionsService {
       }
       const recoveryId = existing[0]?.recoveryId ?? recovery?.id ?? null;
       const gross = Number(p.amount);
-      const kept = Math.max(0, gross - Number(p.refundedAmount ?? 0)) / gross;
+      const kept = counts ? Math.max(0, gross - Number(p.refundedAmount ?? 0)) / gross : 0;
       const stored = existing.map((i) => parseSplit(i.split)).find((x) => x !== null) ?? null;
       // Reparto del cobro con los extras que tenía el cliente al pagar.
       const snapshot =
@@ -916,7 +1008,10 @@ export class SalesCommissionsService {
       const current = round2(existing.reduce((s, i) => s + Number(i.amount), 0));
       const delta = round2(target - current);
       if (Math.abs(delta) < 0.01) continue;
-      await this.admin.salesCommissionItem.create({
+      // Un pago que no existió se compensa en su mismo mes si aún no se había
+      // liquidado: así no se paga ahora para descontarlo después.
+      const sameMonth = !counts && existing.every((i) => !i.settlementId);
+      await db.salesCommissionItem.create({
         data: {
           repId,
           tenantId,
@@ -924,9 +1019,15 @@ export class SalesCommissionsService {
           paymentId: p.id,
           description: isNew
             ? `${recoveryId ? 'Recuperación: ' : ''}${rate} % de ${money(base)} cobrados a ${tenant.name}`
-            : `Ajuste del cobro de ${tenant.name} (${delta < 0 ? 'devolución o extra no aprobado' : 'extra aprobado'})`,
+            : `Ajuste del cobro de ${tenant.name} (${
+                !counts
+                  ? 'pago anulado'
+                  : delta < 0
+                    ? 'devolución o extra no aprobado'
+                    : 'extra aprobado o pago recuperado'
+              })`,
           recoveryId,
-          month: isNew ? monthOf(paidAt) : salesMonth(now),
+          month: isNew ? monthOf(paidAt) : sameMonth ? existing[0]!.month : salesMonth(now),
           baseAmount: base,
           rate,
           amount: delta,
@@ -938,7 +1039,7 @@ export class SalesCommissionsService {
     }
 
     // Decisión 18: el fijo de los extras aprobados se crea con su primer cobro.
-    const pendingFixed = await this.admin.salesAddonClaim.findMany({
+    const pendingFixed = await db.salesAddonClaim.findMany({
       where: {
         tenantId,
         status: 'approved',
@@ -955,11 +1056,37 @@ export class SalesCommissionsService {
       },
     });
     for (const claim of pendingFixed) {
-      if (!(await this.addonFirstChargedAt(tenantId, claim.addonId))) continue;
-      if (await this.createAddonFixed(claim, claim.addon.name, null, now)) created += 1;
+      if (!(await this.addonFirstChargedAt(db, tenantId, claim.addonId))) continue;
+      if (await this.createAddonFixed(db, claim, claim.addon.name, null, now)) created += 1;
+    }
+
+    // Y se retira si el pago con el que se ganó se ha anulado (vuelve al cobrarlo).
+    if (voided.length > 0) {
+      for (const claim of claims) {
+        const fixed = claim.items[0];
+        if (claim.partOfSale || !fixed) continue;
+        const charged = await this.addonFirstChargedAt(db, tenantId, claim.addonId);
+        const wasCharged =
+          charged ??
+          (await this.addonFirstChargedAt(db, tenantId, claim.addonId, [
+            ...PAID_STATUSES,
+            'voided',
+          ]));
+        if (!wasCharged) continue;
+        if (!fixed.settlementId && (fixed.status === 'approved') === !!charged) continue;
+        await this.syncClaimFixed(db, claim, !!charged, null, now, 'Se ha anulado su cobro');
+      }
     }
 
     // Fijo por la venta: el primer cobro del cliente con el comercial.
+    if (!firstPaidAt) {
+      // Ya no queda ningún cobro: ni venta, ni fijo.
+      await db.salesWin.deleteMany({ where: { tenantId } });
+      const sale = items.find((i) => i.kind === 'sale');
+      if (sale) {
+        await this.syncFixedItem(db, sale, false, 'Se han anulado sus pagos', now);
+      }
+    }
     if (firstPaidAt) {
       const saleRep = repAt(assignments, firstPaidAt);
       const sale = items.find((i) => i.kind === 'sale');
@@ -967,40 +1094,39 @@ export class SalesCommissionsService {
         (s, x) => s + Number(x.amount) - Number(x.refundedAmount ?? 0),
         0,
       );
-      if (saleRep && netPaid > 0.005) await this.ensureWin(tenantId, saleRep, firstPaidAt);
+      if (saleRep && netPaid > 0.005) await this.ensureWin(db, tenantId, saleRep, firstPaidAt);
       if (saleRep && !sale && netPaid > 0.005 && activeRep.has(saleRep)) {
         const fixed = Number(planOf.get(saleRep)?.perSaleAmount ?? 0);
         const recent = firstPaidAt.getTime() >= now.getTime() - NEW_ITEM_WINDOW_DAYS * DAY;
         if (fixed > 0 && recent) {
-          try {
-            await this.admin.salesCommissionItem.create({
-              data: {
-                repId: saleRep,
-                tenantId,
-                kind: 'sale',
-                description: `Venta: ${tenant.name}`,
-                month: monthOf(firstPaidAt),
-                amount: fixed,
-                status: 'approved',
-              },
-            });
-            created += 1;
-          } catch (err) {
-            if (!isUniqueViolation(err)) throw err;
-          }
+          const { count } = await db.salesCommissionItem.createMany({
+            data: {
+              repId: saleRep,
+              tenantId,
+              kind: 'sale',
+              description: `Venta: ${tenant.name}`,
+              month: monthOf(firstPaidAt),
+              amount: fixed,
+              status: 'approved',
+            },
+            skipDuplicates: true,
+          });
+          created += count;
         }
         if (recent) {
-          await this.notify.repOnce(saleRep, `sale:${tenantId}`, 60 * 24 * 365 * 5, {
-            type: 'sales.sale',
-            title: `¡Venta! ${tenant.name} ha hecho su primer pago`,
-            body: 'Ya es cliente de pago.',
-            link: '/admin/sales/clients',
-          });
+          notices.push(() =>
+            this.notify.repOnce(saleRep, `sale:${tenantId}`, 60 * 24 * 365 * 5, {
+              type: 'sales.sale',
+              title: `¡Venta! ${tenant.name} ha hecho su primer pago`,
+              body: 'Ya es cliente de pago.',
+              link: '/admin/sales/clients',
+            }),
+          );
         }
       }
       if (netPaid <= 0.005) {
         // Todo devuelto: la venta no cuenta.
-        await this.admin.salesWin.deleteMany({ where: { tenantId } });
+        await db.salesWin.deleteMany({ where: { tenantId } });
       }
       if (sale) {
         // Garantía: si se da de baja antes de los meses del plan, el fijo no
@@ -1013,42 +1139,57 @@ export class SalesCommissionsService {
           guarantee != null &&
           gone &&
           goneAt.getTime() < addMonths(firstPaidAt, guarantee).getTime();
-        await this.syncSaleFixed(
-          tenantId,
+        await this.syncFixedItem(
+          db,
+          sale,
           netPaid > 0.005 && !earlyChurn,
           netPaid <= 0.005 ? 'Se ha devuelto todo lo cobrado' : `Baja antes de ${guarantee} meses`,
-          null,
+          now,
         );
       }
     }
     created += await this.syncRecoveryFixed(
+      db,
       tenantId,
       tenant.name,
-      recoveries,
+      wonRecoveries,
       planOf,
       activeRep,
       now,
+      notices,
     );
     return created;
   }
 
   /**
    * Fijo por recuperar un cliente que se dio de baja: la mitad del fijo por
-   * venta de su plan, una vez por recuperación, con su aviso.
+   * venta de su plan, una vez por recuperación, con su aviso. Si los pagos con
+   * los que volvió se han anulado, se retira (y vuelve si paga de verdad).
    */
   private async syncRecoveryFixed(
+    db: Db,
     tenantId: string,
     tenantName: string,
-    recoveries: { id: string; repId: string; wonAt: Date | null }[],
+    recoveries: { id: string; repId: string; wonAt: Date; voided: boolean; valid: boolean }[],
     planOf: Map<string, { perSaleAmount: Prisma.Decimal }>,
     activeRep: Set<string>,
     now: Date,
+    notices: (() => Promise<unknown>)[],
   ): Promise<number> {
     let created = 0;
     for (const r of recoveries) {
-      if (!r.wonAt || r.wonAt.getTime() < now.getTime() - NEW_ITEM_WINDOW_DAYS * DAY) continue;
+      if (r.voided) {
+        const item = await db.salesCommissionItem.findFirst({
+          where: { recoveryId: r.id, kind: 'recovery' },
+        });
+        if (item) {
+          await this.syncFixedItem(db, item, r.valid, 'Se han anulado los pagos de su vuelta', now);
+        }
+        if (item || !r.valid) continue;
+      }
+      if (r.wonAt.getTime() < now.getTime() - NEW_ITEM_WINDOW_DAYS * DAY) continue;
       if (!activeRep.has(r.repId)) continue;
-      const exists = await this.admin.salesCommissionItem.findFirst({
+      const exists = await db.salesCommissionItem.findFirst({
         where: { recoveryId: r.id, kind: 'recovery' },
         select: { id: true },
       });
@@ -1057,31 +1198,29 @@ export class SalesCommissionsService {
         Number(planOf.get(r.repId)?.perSaleAmount ?? 0) * SALES_RECOVERY_COMMISSION_FACTOR,
       );
       if (fixed > 0) {
-        try {
-          await this.admin.salesCommissionItem.create({
-            data: {
-              repId: r.repId,
-              tenantId,
-              kind: 'recovery',
-              recoveryId: r.id,
-              description: `Recuperación: ${tenantName} vuelve a contratar (la mitad de la venta)`,
-              month: monthOf(r.wonAt),
-              amount: fixed,
-              status: 'approved',
-            },
-          });
-          created += 1;
-        } catch (err) {
-          if (!isUniqueViolation(err)) throw err;
-          continue;
-        }
+        const { count } = await db.salesCommissionItem.createMany({
+          data: {
+            repId: r.repId,
+            tenantId,
+            kind: 'recovery',
+            recoveryId: r.id,
+            description: `Recuperación: ${tenantName} vuelve a contratar (la mitad de la venta)`,
+            month: monthOf(r.wonAt),
+            amount: fixed,
+            status: 'approved',
+          },
+          skipDuplicates: true,
+        });
+        created += count;
       }
-      await this.notify.repOnce(r.repId, `recovery:${r.id}`, 60 * 24 * 365 * 5, {
-        type: 'sales.recovered',
-        title: `¡Recuperado! ${tenantName} vuelve a contratar`,
-        body: 'Por esta recuperación cobras la mitad de la comisión de venta y de cuota.',
-        link: '/admin/sales/results',
-      });
+      notices.push(() =>
+        this.notify.repOnce(r.repId, `recovery:${r.id}`, 60 * 24 * 365 * 5, {
+          type: 'sales.recovered',
+          title: `¡Recuperado! ${tenantName} vuelve a contratar`,
+          body: 'Por esta recuperación cobras la mitad de la comisión de venta y de cuota.',
+          link: '/admin/sales/results',
+        }),
+      );
     }
     return created;
   }
@@ -1090,18 +1229,17 @@ export class SalesCommissionsService {
    * La venta de un cliente (su primer pago) queda anotada con lo que aportaba
    * al mes entonces: los objetivos no cambian si después sube o baja de plan.
    */
-  private async ensureWin(tenantId: string, repId: string, paidAt: Date): Promise<void> {
-    const exists = await this.admin.salesWin.findUnique({
+  private async ensureWin(db: Db, tenantId: string, repId: string, paidAt: Date): Promise<void> {
+    const exists = await db.salesWin.findUnique({
       where: { tenantId },
       select: { tenantId: true },
     });
     if (exists) return;
-    const monthly = (await this.monthlyByTenant([tenantId])).get(tenantId) ?? 0;
-    await this.admin.salesWin
-      .create({ data: { tenantId, repId, month: monthOf(paidAt), paidAt, monthly } })
-      .catch((err: unknown) => {
-        if (!isUniqueViolation(err)) throw err;
-      });
+    const monthly = (await this.monthlyByTenant([tenantId], db)).get(tenantId) ?? 0;
+    await db.salesWin.createMany({
+      data: { tenantId, repId, month: monthOf(paidAt), paidAt, monthly },
+      skipDuplicates: true,
+    });
   }
 
   // ------------------------------------------------------------------ partidas
@@ -1437,20 +1575,29 @@ export class SalesCommissionsService {
 
   /**
    * Cierra el mes: todo lo aprobado sin liquidar hasta ese mes, ya pagado (se
-   * paga en efectivo). No se avisa al comercial: lo ve en «Mis comisiones».
+   * paga en efectivo). No se avisa al comercial: lo ve en «Mis comisiones». Con
+   * saldo negativo o a cero no hay liquidación: se arrastra a la siguiente.
    */
   async createSettlement(
     input: CreateSalesSettlementInput,
     byId: string,
   ): Promise<SalesSettlementDto> {
     await this.assertRep(input.repId);
+    const toSettle = {
+      repId: input.repId,
+      status: 'approved',
+      settlementId: null,
+      month: { lte: input.month },
+    };
+    // Al día antes de pagar: una anulación o devolución de la última hora cuenta.
+    const clients = await this.admin.salesCommissionItem.findMany({
+      where: { ...toSettle, tenantId: { not: null } },
+      distinct: ['tenantId'],
+      select: { tenantId: true },
+    });
+    for (const c of clients) await this.computeTenant(c.tenantId!);
     const items = await this.admin.salesCommissionItem.findMany({
-      where: {
-        repId: input.repId,
-        status: 'approved',
-        settlementId: null,
-        month: { lte: input.month },
-      },
+      where: toSettle,
       select: { id: true, amount: true },
     });
     if (items.length === 0) {
@@ -1460,6 +1607,13 @@ export class SalesCommissionsService {
       });
     }
     const total = round2(items.reduce((s, i) => s + Number(i.amount), 0));
+    if (!(total > 0)) {
+      // Los descuentos superan a lo ganado: queda pendiente y se resta de la siguiente.
+      throw new BadRequestException({
+        code: 'settlement_not_positive',
+        message: `No hay nada que pagar: lo pendiente hasta ese mes suma ${money(total)}. Se tendrá en cuenta en la próxima liquidación.`,
+      });
+    }
     let settlementId: string;
     try {
       settlementId = await this.admin.$transaction(async (tx) => {
@@ -1477,7 +1631,7 @@ export class SalesCommissionsService {
           },
         });
         const { count } = await tx.salesCommissionItem.updateMany({
-          where: { id: { in: items.map((i) => i.id) }, settlementId: null },
+          where: { id: { in: items.map((i) => i.id) }, settlementId: null, status: 'approved' },
           data: { settlementId: settlement.id },
         });
         if (count !== items.length) {
@@ -1648,9 +1802,17 @@ export class SalesCommissionsService {
       const repId = plan.repId;
       const saleTiers = parseTiers(plan.saleTiers);
       if (saleTiers.length > 0) {
-        const sales = await this.admin.salesCommissionItem.count({
+        // Una venta ya liquidada y después descontada entera no cuenta.
+        const sold = await this.admin.salesCommissionItem.findMany({
           where: { repId, kind: 'sale', status: 'approved', month },
+          select: {
+            amount: true,
+            corrections: { where: { status: 'approved' }, select: { amount: true } },
+          },
         });
+        const sales = sold.filter(
+          (i) => i.corrections.reduce((sum, c) => sum + Number(c.amount), Number(i.amount)) > 0.005,
+        ).length;
         const extra = saleTierExtra(saleTiers, Number(plan.perSaleAmount), sales);
         if (extra > 0) {
           const ok = await this.createMonthItem(repId, month, 'tier', extra, {
@@ -1711,14 +1873,14 @@ export class SalesCommissionsService {
   // ------------------------------------------------------------- resultados
 
   /** Lo que aporta al mes cada tenant (plan + extras activos). */
-  async monthlyByTenant(tenantIds: string[]): Promise<Map<string, number>> {
+  async monthlyByTenant(tenantIds: string[], db: Db = this.admin): Promise<Map<string, number>> {
     if (tenantIds.length === 0) return new Map();
     const [subs, addons] = await Promise.all([
-      this.admin.tenantSubscription.findMany({
+      db.tenantSubscription.findMany({
         where: { tenantId: { in: tenantIds } },
         select: { tenantId: true, plan: { select: { priceMonthly: true } } },
       }),
-      this.admin.tenantSubscriptionAddon.findMany({
+      db.tenantSubscriptionAddon.findMany({
         where: { tenantId: { in: tenantIds }, suspendedAt: null },
         select: { tenantId: true, priceMonthly: true, quantity: true },
       }),
@@ -1777,7 +1939,7 @@ export class SalesCommissionsService {
         .filter((a) => a.tenantId === r.tenant_id)
         .map((a) => ({ repId: a.repId, startedAt: a.startedAt, endedAt: a.endedAt }));
       const repId = repAt(own, r.first_paid);
-      if (repId) await this.ensureWin(r.tenant_id, repId, r.first_paid);
+      if (repId) await this.ensureWin(this.admin, r.tenant_id, repId, r.first_paid);
     }
   }
 

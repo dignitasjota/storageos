@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import {
   API_KEY_EXPIRY_NOTICE_DAYS,
   faqQuestionLooksEnglish,
+  normalizeTaxId,
   similarAreaPages,
   VERIFACTU_MANDATORY_FROM,
 } from '@storageos/shared';
@@ -25,6 +26,7 @@ const HREF_PERMISSION: Record<string, Permission> = {
   '/settings/domain': 'settings:manage',
   '/settings/email': 'settings:manage',
   '/facilities': 'facilities:manage',
+  '/owners': 'facilities:manage',
   '/settings/faq': 'settings:manage',
   '/settings/area-pages': 'settings:manage',
   '/settings/integrations': 'integrations:manage',
@@ -63,6 +65,7 @@ export class ConfigHealthService {
         faqs,
         areaPages,
         apiKeys,
+        owners,
       ] = await Promise.all([
         tx.tenant.findUniqueOrThrow({
           where: { id: tenantId },
@@ -121,6 +124,10 @@ export class ConfigHealthService {
           },
           select: { name: true, expiresAt: true, createdBy: { select: { isActive: true } } },
         }),
+        tx.owner.findMany({
+          where: { isActive: true },
+          select: { legalName: true, taxId: true },
+        }),
       ]);
       return {
         tenant,
@@ -132,6 +139,7 @@ export class ConfigHealthService {
         faqs,
         areaPages,
         apiKeys,
+        owners,
       };
     }, tenantId);
 
@@ -154,6 +162,18 @@ export class ConfigHealthService {
         title: 'Faltan los datos fiscales de tu empresa',
         detail: 'Razón social, NIF y domicilio salen en cada factura que emites.',
         href: '/settings/company',
+      });
+    }
+    const ownNif = t.taxId ? normalizeTaxId(t.taxId) : null;
+    const sameNif = d.owners.find((o) => ownNif !== null && normalizeTaxId(o.taxId) === ownNif);
+    if (sameNif) {
+      out.push({
+        key: 'owner_with_company_tax_id',
+        level: 'warning',
+        title: `${sameNif.legalName} está como propietario con el NIF de tu empresa`,
+        detail:
+          'Sus facturas y las tuyas llevan el mismo NIF en numeraciones distintas. Si es tu empresa, quítale los locales y desactívalo: los locales sin propietario facturan a tu nombre.',
+        href: '/owners',
       });
     }
     if (t.invoicingMode === 'app') {

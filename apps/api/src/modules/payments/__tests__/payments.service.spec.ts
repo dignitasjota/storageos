@@ -33,6 +33,7 @@ interface TxMock {
   };
   paymentMethod: { findFirst: jest.Mock; findUniqueOrThrow: jest.Mock };
   sepaRemittanceItem: { findFirst: jest.Mock };
+  redsysOrder: { count: jest.Mock };
   invoiceRefund: { create: jest.Mock };
   $executeRaw: jest.Mock;
   $queryRaw: jest.Mock;
@@ -84,6 +85,8 @@ function buildTx(): TxMock {
     invoiceRefund: { create: jest.fn().mockResolvedValue(undefined) },
     // Guard de remesa SEPA sin confirmar: por defecto la factura no está en ninguna.
     sepaRemittanceItem: { findFirst: jest.fn().mockResolvedValue(null) },
+    // Órdenes de Redsys a medio registrar: ninguna.
+    redsysOrder: { count: jest.fn().mockResolvedValue(0) },
     // Advisory lock (`pg_advisory_xact_lock`) del guard anti-doble-cobro.
     $executeRaw: jest.fn().mockResolvedValue(1),
     // `SELECT … FOR UPDATE` de las filas bloqueadas.
@@ -99,7 +102,7 @@ function buildService(
     paymentMethods?: { decryptToken: jest.Mock; cardContext?: jest.Mock };
     goCardlessCharge?: { charge: jest.Mock };
     events?: { emit: jest.Mock };
-    redsysCharge?: { charge: jest.Mock };
+    redsysCharge?: { charge: jest.Mock; markApplied?: jest.Mock };
   } = {},
 ) {
   const prisma = {
