@@ -113,6 +113,10 @@ export class StripeGateway extends PaymentGateway {
         },
         requestOptions(args.stripeAccount, args.idempotencyKey),
       );
+      // Una respuesta sin el cobro (la de un intermediario) no dice nada.
+      if (!intent?.id) {
+        return { gatewayPaymentId: '', status: 'unknown', failureReason: 'stripe_unreachable' };
+      }
       return {
         gatewayPaymentId: intent.id,
         status: this.mapIntentStatus(intent.status),
@@ -264,10 +268,11 @@ export class StripeGateway extends PaymentGateway {
       intent = found.data[0];
     }
     if (!intent) return null;
+    if (!intent.id) throw new Error('Stripe no devolvió el cobro consultado');
     const status = this.mapIntentStatus(intent.status as PaymentIntentStatus);
     return {
       gatewayPaymentId: intent.id,
-      status: status === 'unknown' ? 'failed' : status,
+      status: status === 'unknown' ? 'processing' : status,
       ...(intent.last_payment_error?.message
         ? { failureReason: intent.last_payment_error.message }
         : {}),
@@ -317,8 +322,11 @@ export class StripeGateway extends PaymentGateway {
       case 'requires_confirmation':
       case 'requires_payment_method':
         return 'requires_action';
-      default:
+      case 'canceled':
         return 'failed';
+      // Un estado que no conocemos no es un rechazo.
+      default:
+        return 'unknown';
     }
   }
 }

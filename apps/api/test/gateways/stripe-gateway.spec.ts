@@ -158,11 +158,10 @@ describe('Stripe contra un servidor simulado', () => {
       expect([...created]).toEqual(['charge-p1']);
     });
 
-    // Fallos conocidos: respuestas de las que no se puede deducir un rechazo y
-    // que hoy cuentan como «fallido». Al corregirlos, `it.failing` avisa.
-    it.failing.each<[string, GatewayReply]>([
+    it.each<[string, GatewayReply]>([
       ['5xx con un JSON sin `error`', { status: 503, json: { message: 'upstream' } }],
       ['200 sin el cobro', { status: 200, json: {} }],
+      ['estado que no conocemos', intent('requires_capture')],
     ])('%s: no cuenta como rechazo', async (_name, reply) => {
       gateway.reply(reply);
       expect((await stripe().charge(CHARGE)).status).toBe('unknown');
@@ -178,6 +177,22 @@ describe('Stripe contra un servidor simulado', () => {
   });
 
   describe('consulta de un cobro perdido', () => {
+    it.each<[GatewayReply, string]>([
+      [intent('canceled'), 'failed'],
+      [intent('estado_nuevo'), 'processing'],
+    ])('%j → %s', async (reply, status) => {
+      gateway.reply(reply);
+      const found = await stripe().findCharge({ paymentId: 'p1', gatewayPaymentId: 'pi_1' });
+      expect(found!.status).toBe(status);
+    });
+
+    it('una respuesta sin el cobro lanza', async () => {
+      gateway.reply({ status: 200, json: {} });
+      await expect(
+        stripe().findCharge({ paymentId: 'p1', gatewayPaymentId: 'pi_1' }),
+      ).rejects.toThrow();
+    });
+
     const find = () => stripe().findCharge({ paymentId: 'p1', gatewayPaymentId: null });
 
     it('lo busca por nuestro pago; sin resultados, null', async () => {
