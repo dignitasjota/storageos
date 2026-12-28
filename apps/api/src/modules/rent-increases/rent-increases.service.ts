@@ -33,6 +33,7 @@ import {
 import { assertAllFacilities } from '../../common/facility-scope';
 import { formatDateLong, todayInTimezone } from '../../common/format';
 import { STARTED_CONTRACT_WHERE } from '../../common/pre-opening';
+import { afterId, sweep } from '../../common/sweep';
 import { AuditService } from '../auth/audit.service';
 import {
   CustomerEmailsService,
@@ -764,37 +765,46 @@ export class RentIncreasesService {
    */
   async applyDue(reference: Date = new Date()): Promise<{ applied: number }> {
     const today = todayInTimezone('Europe/Madrid', reference);
-    const due = await this.admin.rentIncrease.findMany({
-      where: {
-        status: 'scheduled',
-        tenant: { deletedAt: null, status: { in: ['trial', 'active'] } },
-        items: { some: { status: 'pending', effectiveDate: { lte: today } } },
-      },
-      select: { id: true, tenantId: true, name: true },
-      take: 200,
-    });
     let applied = 0;
-    for (const ri of due) {
-      try {
-        const res = await this.applyDueItems(ri.tenantId, ri.id, today, null);
-        applied += res.applied;
-      } catch (err) {
-        this.logger.error(
-          `[rent-increase] aplicar ${ri.id} falló: ${err instanceof Error ? err.message : err}`,
-        );
-        await this.admin.notification
-          .create({
-            data: {
-              tenantId: ri.tenantId,
-              type: 'rent_increase.apply_failed',
-              title: 'Una subida de precio no se ha podido aplicar',
-              body: `La tanda «${ri.name}» no se ha aplicado. Ábrela en Subidas de precio y pulsa «Aplicar ahora».`,
-              link: '/rent-increases',
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'subidas de precio',
+        page: (after, take) =>
+          this.admin.rentIncrease.findMany({
+            where: {
+              ...afterId(after),
+              status: 'scheduled',
+              tenant: { deletedAt: null, status: { in: ['trial', 'active'] } },
+              items: { some: { status: 'pending', effectiveDate: { lte: today } } },
             },
-          })
-          .catch(() => undefined);
-      }
-    }
+            select: { id: true, tenantId: true, name: true },
+            orderBy: { id: 'asc' },
+            take,
+          }),
+      },
+      async (ri) => {
+        try {
+          const res = await this.applyDueItems(ri.tenantId, ri.id, today, null);
+          applied += res.applied;
+        } catch (err) {
+          this.logger.error(
+            `[rent-increase] aplicar ${ri.id} falló: ${err instanceof Error ? err.message : err}`,
+          );
+          await this.admin.notification
+            .create({
+              data: {
+                tenantId: ri.tenantId,
+                type: 'rent_increase.apply_failed',
+                title: 'Una subida de precio no se ha podido aplicar',
+                body: `La tanda «${ri.name}» no se ha aplicado. Ábrela en Subidas de precio y pulsa «Aplicar ahora».`,
+                link: '/rent-increases',
+              },
+            })
+            .catch(() => undefined);
+        }
+      },
+    );
     return { applied };
   }
 

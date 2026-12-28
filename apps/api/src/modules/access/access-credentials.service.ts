@@ -5,6 +5,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
@@ -24,6 +25,7 @@ import { gatewayCutPendingSince } from '../../common/gateway-cut';
 import { insensitiveContains, insensitiveEquals } from '../../common/insensitive-match';
 import { pageArgs, type PageRequest } from '../../common/pagination';
 import { STARTED_CONTRACT_WHERE } from '../../common/pre-opening';
+import { afterId, sweep, sweepPages } from '../../common/sweep';
 import { AuditService } from '../auth/audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
@@ -222,8 +224,13 @@ interface VisitorPassArgs {
   to?: string | undefined;
 }
 
+/** Corre cada 15 minutos: lo que puede durar cada parte del repaso. */
+const SWEEP_MAX_MS = 3 * 60_000;
+
 @Injectable()
 export class AccessCredentialsService {
+  private readonly logger = new Logger(AccessCredentialsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
@@ -1437,61 +1444,97 @@ export class AccessCredentialsService {
    * y revoca lo que le quede a quien ya no tiene ningún contrato.
    */
   async sweep(now = new Date()): Promise<{ expired: number; revoked: number }> {
-    const due = await this.admin.accessCredential.findMany({
-      where: {
-        status: 'active' as AccessCredentialStatus,
-        expiresAt: { lte: now },
+    let expired = 0;
+
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'accesos caducados',
+        maxMs: SWEEP_MAX_MS,
+        page: (after, take) =>
+          this.admin.accessCredential.findMany({
+            where: {
+              ...afterId(after),
+              status: 'active' as AccessCredentialStatus,
+              expiresAt: { lte: now },
+            },
+            select: { id: true, tenantId: true },
+            orderBy: { id: 'asc' },
+            take,
+          }),
       },
-      select: { id: true, tenantId: true },
-      take: 2000,
-    });
-    for (const c of due) {
-      await this.admin.accessCredential.updateMany({
-        where: { id: c.id, status: 'active' as AccessCredentialStatus },
-        data: { status: 'expired' as AccessCredentialStatus },
-      });
-      this.gateways.wake(c.tenantId);
-    }
+      async (c) => {
+        expired += 1;
+        await this.admin.accessCredential.updateMany({
+          where: { id: c.id, status: 'active' as AccessCredentialStatus },
+          data: { status: 'expired' as AccessCredentialStatus },
+        });
+        this.gateways.wake(c.tenantId);
+      },
+    );
 
     // Pases de usos limitados cuya última visita ya acabó.
-    const visited = await this.admin.accessCredential.findMany({
-      where: {
-        status: 'active' as AccessCredentialStatus,
-        maxUses: { not: null },
-        firstUsedAt: { lte: passVisitStart(now) },
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'pases gastados',
+        maxMs: SWEEP_MAX_MS,
+        page: (after, take) =>
+          this.admin.accessCredential.findMany({
+            where: {
+              ...afterId(after),
+              status: 'active' as AccessCredentialStatus,
+              maxUses: { not: null },
+              firstUsedAt: { lte: passVisitStart(now) },
+            },
+            select: { id: true, tenantId: true, maxUses: true, usesCount: true, firstUsedAt: true },
+            orderBy: { id: 'asc' },
+            take,
+          }),
       },
-      select: { id: true, tenantId: true, maxUses: true, usesCount: true, firstUsedAt: true },
-      take: 2000,
-    });
-    for (const pass of visited.filter((c) => isPassSpent(c, now))) {
-      await this.admin.accessCredential.updateMany({
-        where: { id: pass.id, status: 'active' as AccessCredentialStatus },
-        data: { status: 'expired' as AccessCredentialStatus },
-      });
-      this.gateways.wake(pass.tenantId);
-    }
+      async (pass) => {
+        if (!isPassSpent(pass, now)) return;
+        await this.admin.accessCredential.updateMany({
+          where: { id: pass.id, status: 'active' as AccessCredentialStatus },
+          data: { status: 'expired' as AccessCredentialStatus },
+        });
+        this.gateways.wake(pass.tenantId);
+      },
+    );
 
     // Quien tuvo contrato y ya no tiene ninguno. Sin contrato nunca (equipo,
     // proveedores) no se toca: no se ha ido de ningún sitio.
-    const gone = await this.admin.customer.findMany({
-      where: {
-        credentials: {
-          some: {
-            status: { in: ['active', 'suspended', 'pending'] as AccessCredentialStatus[] },
-          },
-        },
-        contracts: {
-          some: { status: { in: ['ended', 'cancelled'] } },
-          none: { status: { in: ['draft', 'active', 'ending'] }, deletedAt: null },
-        },
-      },
-      select: { id: true, tenantId: true },
-      take: 500,
-    });
     let revoked = 0;
-    for (const c of gone) revoked += await this.revokeAllForCustomer(c.tenantId, c.id);
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'accesos de ex-inquilinos',
+        maxMs: SWEEP_MAX_MS,
+        page: (after, take) =>
+          this.admin.customer.findMany({
+            where: {
+              ...afterId(after),
+              credentials: {
+                some: {
+                  status: { in: ['active', 'suspended', 'pending'] as AccessCredentialStatus[] },
+                },
+              },
+              contracts: {
+                some: { status: { in: ['ended', 'cancelled'] } },
+                none: { status: { in: ['draft', 'active', 'ending'] }, deletedAt: null },
+              },
+            },
+            select: { id: true, tenantId: true },
+            orderBy: { id: 'asc' },
+            take,
+          }),
+      },
+      async (c) => {
+        revoked += await this.revokeAllForCustomer(c.tenantId, c.id);
+      },
+    );
     revoked += await this.revokeOrphanCessionCredentials(now);
-    return { expired: due.length, revoked };
+    return { expired, revoked };
   }
 
   /**
@@ -1500,43 +1543,55 @@ export class AccessCredentialsService {
    * viva, aunque haya vencido, no se tocan.
    */
   private async revokeOrphanCessionCredentials(now: Date): Promise<number> {
-    const rows = await this.admin.accessCredential.findMany({
-      where: {
-        status: { in: ['active', 'suspended', 'pending'] as AccessCredentialStatus[] },
-        metadata: { path: ['source'], equals: UNIT_CESSION_SOURCE },
-      },
-      select: { id: true, tenantId: true, metadata: true },
-      take: 1000,
-    });
-    if (rows.length === 0) return 0;
     const cessionIdOf = (m: unknown): string | null => {
       const id = (m as { cessionId?: unknown } | null)?.cessionId;
       return typeof id === 'string' ? id : null;
     };
-    const ids = rows.map((r) => cessionIdOf(r.metadata)).filter((id): id is string => !!id);
-    const live = new Set(
-      (
-        await this.admin.unitCession.findMany({
-          where: { id: { in: ids }, endedAt: null },
-          select: { id: true },
-        })
-      ).map((c) => c.id),
-    );
     let revoked = 0;
-    for (const r of rows) {
-      const cessionId = cessionIdOf(r.metadata);
-      if (cessionId && live.has(cessionId)) continue;
-      const claimed = await this.admin.accessCredential.updateMany({
-        where: {
-          id: r.id,
-          status: { in: ['active', 'suspended', 'pending'] as AccessCredentialStatus[] },
-        },
-        data: { status: 'revoked' as AccessCredentialStatus, revokedAt: now },
-      });
-      if (claimed.count === 0) continue;
-      this.gateways.wake(r.tenantId);
-      revoked += 1;
-    }
+    await sweepPages(
+      {
+        logger: this.logger,
+        task: 'accesos de cesiones terminadas',
+        maxMs: SWEEP_MAX_MS,
+        page: (after, take) =>
+          this.admin.accessCredential.findMany({
+            where: {
+              ...afterId(after),
+              status: { in: ['active', 'suspended', 'pending'] as AccessCredentialStatus[] },
+              metadata: { path: ['source'], equals: UNIT_CESSION_SOURCE },
+            },
+            select: { id: true, tenantId: true, metadata: true },
+            orderBy: { id: 'asc' },
+            take,
+          }),
+      },
+      async (rows) => {
+        const ids = rows.map((r) => cessionIdOf(r.metadata)).filter((id): id is string => !!id);
+        const live = new Set(
+          (
+            await this.admin.unitCession.findMany({
+              where: { id: { in: ids }, endedAt: null },
+              select: { id: true },
+            })
+          ).map((c) => c.id),
+        );
+
+        for (const r of rows) {
+          const cessionId = cessionIdOf(r.metadata);
+          if (cessionId && live.has(cessionId)) continue;
+          const claimed = await this.admin.accessCredential.updateMany({
+            where: {
+              id: r.id,
+              status: { in: ['active', 'suspended', 'pending'] as AccessCredentialStatus[] },
+            },
+            data: { status: 'revoked' as AccessCredentialStatus, revokedAt: now },
+          });
+          if (claimed.count === 0) continue;
+          this.gateways.wake(r.tenantId);
+          revoked += 1;
+        }
+      },
+    );
     return revoked;
   }
 

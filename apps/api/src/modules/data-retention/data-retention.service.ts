@@ -7,6 +7,7 @@ import {
 } from '@storageos/shared';
 
 import { attachmentKeysOf } from '../../common/message-attachments';
+import { afterId, sweep, sweepPages } from '../../common/sweep';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
 import { DIGEST_DONE_PREFIX } from '../product-updates/digest-done-prefix';
@@ -178,21 +179,31 @@ export class DataRetentionService {
 
   async cleanupExpiredFiles(): Promise<{ reports: number; exports: number; accountant: number }> {
     const now = new Date();
-    const expired = await this.admin.reportRun.findMany({
-      where: { expiresAt: { lt: now }, downloadUrl: { not: null } },
-      select: { id: true, downloadUrl: true },
-      take: 1000,
-    });
-    const keys = expired
-      .map((r) => this.files.keyFromPublicUrl('reports', r.downloadUrl!))
-      .filter((k): k is string => !!k);
-    await this.files.deleteObjects('reports', keys);
-    if (expired.length > 0) {
-      await this.admin.reportRun.updateMany({
-        where: { id: { in: expired.map((r) => r.id) } },
-        data: { status: 'expired', downloadUrl: null },
-      });
-    }
+    let reports = 0;
+    await sweepPages(
+      {
+        logger: this.logger,
+        task: 'informes caducados',
+        page: (after, take) =>
+          this.admin.reportRun.findMany({
+            where: { ...afterId(after), expiresAt: { lt: now }, downloadUrl: { not: null } },
+            select: { id: true, downloadUrl: true },
+            orderBy: { id: 'asc' },
+            take,
+          }),
+      },
+      async (expired) => {
+        const keys = expired
+          .map((r) => this.files.keyFromPublicUrl('reports', r.downloadUrl!))
+          .filter((k): k is string => !!k);
+        await this.files.deleteObjects('reports', keys);
+        await this.admin.reportRun.updateMany({
+          where: { id: { in: expired.map((r) => r.id) } },
+          data: { status: 'expired', downloadUrl: null },
+        });
+        reports += expired.length;
+      },
+    );
     // `<tenant>/exports/…`: se conservan 2 días por si hay que repetir la descarga.
     const exports = await this.files.deleteOlderThan(
       'reports',
@@ -204,12 +215,12 @@ export class DataRetentionService {
       new Date(now.getTime() - ACCOUNTANT_REPORT_RETENTION_MS),
       (key) => key.split('/')[1] === 'accountant',
     );
-    if (expired.length + exports + accountant > 0) {
+    if (reports + exports + accountant > 0) {
       this.logger.log(
-        `data-retention: ficheros caducados borrados (informes=${expired.length}, exportaciones=${exports}, asesoría=${accountant})`,
+        `data-retention: ficheros caducados borrados (informes=${reports}, exportaciones=${exports}, asesoría=${accountant})`,
       );
     }
-    return { reports: expired.length, exports, accountant };
+    return { reports, exports, accountant };
   }
 
   /**
@@ -217,22 +228,34 @@ export class DataRetentionService {
    * puede restaurar y no hay por qué seguir sirviéndolas.
    */
   async cleanupDeletedFacilityImages(): Promise<number> {
-    const rows = await this.admin.facility.findMany({
-      where: {
-        deletedAt: { lt: new Date(Date.now() - FACILITY_RESTORE_DAYS * 24 * 60 * 60 * 1000) },
-        NOT: { images: { isEmpty: true } },
+    let cleaned = 0;
+
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'fotos de locales borrados',
+        page: (after, take) =>
+          this.admin.facility.findMany({
+            where: {
+              ...afterId(after),
+              deletedAt: { lt: new Date(Date.now() - FACILITY_RESTORE_DAYS * 24 * 60 * 60 * 1000) },
+              NOT: { images: { isEmpty: true } },
+            },
+            select: { id: true, images: true },
+            orderBy: { id: 'asc' },
+            take,
+          }),
       },
-      select: { id: true, images: true },
-      take: 200,
-    });
-    for (const facility of rows) {
-      await this.files.deleteObjects('public', facility.images);
-      await this.admin.facility.update({
-        where: { id: facility.id },
-        data: { images: [], imageAlts: {} },
-      });
-    }
-    return rows.length;
+      async (facility) => {
+        await this.files.deleteObjects('public', facility.images);
+        await this.admin.facility.update({
+          where: { id: facility.id },
+          data: { images: [], imageAlts: {} },
+        });
+        cleaned += 1;
+      },
+    );
+    return cleaned;
   }
 
   /**
@@ -305,74 +328,83 @@ export class DataRetentionService {
    */
   async anonymizeAbandonedBookings(now = new Date()): Promise<number> {
     const cutoff = new Date(now.getTime() - ABANDONED_BOOKING_DAYS * 24 * 60 * 60 * 1000);
-    const candidates = await this.admin.customer.findMany({
-      where: {
-        deletedAt: null,
-        isTest: false,
-        createdAt: { lt: cutoff },
-        contracts: {
-          some: {},
-          every: {
-            signedAt: null,
-            status: 'cancelled',
-            firstPaymentDeadline: { not: null },
-            updatedAt: { lt: cutoff },
-          },
-        },
-        invoices: { none: {} },
-        payments: { none: {} },
-      },
-      select: { id: true, tenantId: true, companyName: true },
-      take: 500,
-    });
     let done = 0;
-    for (const c of candidates) {
-      try {
-        await this.admin.$transaction([
-          this.admin.customer.update({
-            where: { id: c.id },
-            data: {
-              firstName: ANONYMIZED,
-              lastName: '',
-              companyName: c.companyName ? ANONYMIZED : null,
-              email: null,
-              phone: null,
-              address: null,
-              city: null,
-              postalCode: null,
-              documentNumber: null,
-              billToName: null,
-              billToTaxId: null,
-              billToAddress: null,
-              billToPostalCode: null,
-              billToCity: null,
-              billToCountry: null,
-              emergencyContactName: null,
-              emergencyContactPhone: null,
-              billingEmail: null,
-              notes: null,
-              tags: [],
-              portalAccessEnabled: false,
-              portalPasswordHash: null,
-              portalSessionVersion: { increment: 1 },
-              referralCode: null,
-              deletedAt: now,
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'reservas sin firmar',
+        page: (after, take) =>
+          this.admin.customer.findMany({
+            where: {
+              ...afterId(after),
+              deletedAt: null,
+              isTest: false,
+              createdAt: { lt: cutoff },
+              contracts: {
+                some: {},
+                every: {
+                  signedAt: null,
+                  status: 'cancelled',
+                  firstPaymentDeadline: { not: null },
+                  updatedAt: { lt: cutoff },
+                },
+              },
+              invoices: { none: {} },
+              payments: { none: {} },
             },
+            select: { id: true, tenantId: true, companyName: true },
+            orderBy: { id: 'asc' },
+            take,
           }),
-          this.admin.contract.updateMany({
-            where: { tenantId: c.tenantId, customerId: c.id, signedAt: null },
-            data: { deletedAt: now, signingTokenHash: null, signingTokenEncrypted: null },
-          }),
-        ]);
-        done += 1;
-      } catch (err) {
-        this.logger.warn(
-          `[retention] no se pudo anonimizar la reserva abandonada del inquilino ${c.id}: ${
-            err instanceof Error ? err.message : String(err)
-          }`,
-        );
-      }
-    }
+      },
+      async (c) => {
+        try {
+          await this.admin.$transaction([
+            this.admin.customer.update({
+              where: { id: c.id },
+              data: {
+                firstName: ANONYMIZED,
+                lastName: '',
+                companyName: c.companyName ? ANONYMIZED : null,
+                email: null,
+                phone: null,
+                address: null,
+                city: null,
+                postalCode: null,
+                documentNumber: null,
+                billToName: null,
+                billToTaxId: null,
+                billToAddress: null,
+                billToPostalCode: null,
+                billToCity: null,
+                billToCountry: null,
+                emergencyContactName: null,
+                emergencyContactPhone: null,
+                billingEmail: null,
+                notes: null,
+                tags: [],
+                portalAccessEnabled: false,
+                portalPasswordHash: null,
+                portalSessionVersion: { increment: 1 },
+                referralCode: null,
+                deletedAt: now,
+              },
+            }),
+            this.admin.contract.updateMany({
+              where: { tenantId: c.tenantId, customerId: c.id, signedAt: null },
+              data: { deletedAt: now, signingTokenHash: null, signingTokenEncrypted: null },
+            }),
+          ]);
+          done += 1;
+        } catch (err) {
+          this.logger.warn(
+            `[retention] no se pudo anonimizar la reserva abandonada del inquilino ${c.id}: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+        }
+      },
+    );
     if (done > 0) this.logger.log(`[retention] ${done} reservas sin firmar anonimizadas`);
     return done;
   }

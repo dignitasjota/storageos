@@ -36,6 +36,7 @@ import { pageArgs, type PageRequest } from '../../common/pagination';
 import { assertNoPendingAccessRevocation } from '../../common/pending-access-revocation';
 import { isPendingPreOpening, preOpeningDto } from '../../common/pre-opening';
 import { nextPriceChange, pendingPriceChanges } from '../../common/price-changes';
+import { afterId, sweep } from '../../common/sweep';
 import { termMonths } from '../../common/term-months';
 import { releaseReservedUnit, unitHeldByOther } from '../../common/unit-holds';
 import { AuditService } from '../auth/audit.service';
@@ -2937,82 +2938,91 @@ export class ContractsService {
   async applyScheduledChanges(now = new Date()): Promise<{ prices: number; moves: number }> {
     const today = todayInTimezone('Europe/Madrid', now);
     const live = { status: { in: ['active', 'ending'] as ContractStatus[] }, deletedAt: null };
-    const [prices, moves] = await Promise.all([
-      this.admin.contract.findMany({
-        where: { ...live, scheduledPriceDate: { lte: today } },
-        select: {
-          id: true,
-          tenantId: true,
-          scheduledPrice: true,
-          scheduledPriceReason: true,
-        },
-        take: 500,
-      }),
-      this.admin.contract.findMany({
-        where: { ...live, scheduledUnitDate: { lte: today } },
-        select: {
-          id: true,
-          tenantId: true,
-          scheduledUnitId: true,
-          scheduledUnitPrice: true,
-          scheduledUnitProrate: true,
-        },
-        take: 500,
-      }),
-    ]);
     // Seguros que el inquilino dio de baja y ya han dejado de cubrir.
     await this.admin.contract.updateMany({
       where: { insuranceEndsOn: { lt: today } },
       data: { insurancePlanId: null, insurancePrice: null, insuranceEndsOn: null },
     });
     let appliedPrices = 0;
-    for (const c of prices) {
-      try {
-        await this.changePrice({
-          tenantId: c.tenantId,
-          userId: null,
-          contractId: c.id,
-          input: {
-            priceMonthly: Number(c.scheduledPrice),
-            reason: c.scheduledPriceReason ?? 'Cambio de cuota programado',
-          },
-          meta: {},
-        });
-        appliedPrices += 1;
-      } catch (err) {
-        this.logger.warn(`[scheduled-price] contrato ${c.id}: ${String(err)}`);
-      }
-    }
-    let appliedMoves = 0;
-    for (const c of moves) {
-      if (!c.scheduledUnitId) continue;
-      try {
-        await this.changeUnit({
-          tenantId: c.tenantId,
-          userId: null,
-          contractId: c.id,
-          newUnitId: c.scheduledUnitId,
-          ...(c.scheduledUnitPrice != null ? { newPrice: Number(c.scheduledUnitPrice) } : {}),
-          prorate: c.scheduledUnitProrate,
-          meta: {},
-        });
-        appliedMoves += 1;
-      } catch (err) {
-        // Sin aplicar, alguien tiene que mirarlo: el trastero sigue reservado.
-        this.logger.warn(`[scheduled-move] contrato ${c.id}: ${String(err)}`);
-        await this.admin.notification
-          .create({
-            data: {
-              tenantId: c.tenantId,
-              type: 'contract.scheduled_move_failed',
-              title: 'Un traslado programado no se ha podido hacer',
-              body: 'Revísalo en la ficha del contrato: puedes anularlo o hacerlo a mano.',
-              link: `/contracts/${c.id}`,
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'cambios de cuota programados',
+        page: (after, take) =>
+          this.admin.contract.findMany({
+            where: { ...live, ...afterId(after), scheduledPriceDate: { lte: today } },
+            select: { id: true, tenantId: true, scheduledPrice: true, scheduledPriceReason: true },
+            orderBy: { id: 'asc' },
+            take,
+          }),
+      },
+      async (c) => {
+        try {
+          await this.changePrice({
+            tenantId: c.tenantId,
+            userId: null,
+            contractId: c.id,
+            input: {
+              priceMonthly: Number(c.scheduledPrice),
+              reason: c.scheduledPriceReason ?? 'Cambio de cuota programado',
             },
-          })
-          .catch(() => undefined);
-      }
-    }
+            meta: {},
+          });
+          appliedPrices += 1;
+        } catch (err) {
+          this.logger.warn(`[scheduled-price] contrato ${c.id}: ${String(err)}`);
+        }
+      },
+    );
+    let appliedMoves = 0;
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'traslados programados',
+        page: (after, take) =>
+          this.admin.contract.findMany({
+            where: { ...live, ...afterId(after), scheduledUnitDate: { lte: today } },
+            select: {
+              id: true,
+              tenantId: true,
+              scheduledUnitId: true,
+              scheduledUnitPrice: true,
+              scheduledUnitProrate: true,
+            },
+            orderBy: { id: 'asc' },
+            take,
+          }),
+      },
+      async (c) => {
+        if (!c.scheduledUnitId) return;
+        try {
+          await this.changeUnit({
+            tenantId: c.tenantId,
+            userId: null,
+            contractId: c.id,
+            newUnitId: c.scheduledUnitId,
+            ...(c.scheduledUnitPrice != null ? { newPrice: Number(c.scheduledUnitPrice) } : {}),
+            prorate: c.scheduledUnitProrate,
+            meta: {},
+          });
+          appliedMoves += 1;
+        } catch (err) {
+          // Sin aplicar, alguien tiene que mirarlo: el trastero sigue reservado.
+          this.logger.warn(`[scheduled-move] contrato ${c.id}: ${String(err)}`);
+          await this.admin.notification
+            .create({
+              data: {
+                tenantId: c.tenantId,
+                type: 'contract.scheduled_move_failed',
+                title: 'Un traslado programado no se ha podido hacer',
+                body: 'Revísalo en la ficha del contrato: puedes anularlo o hacerlo a mano.',
+                link: `/contracts/${c.id}`,
+              },
+            })
+            .catch(() => undefined);
+        }
+      },
+    );
     return { prices: appliedPrices, moves: appliedMoves };
   }
 
@@ -3117,131 +3127,148 @@ export class ContractsService {
    */
   async autoRenewDue(now = new Date()): Promise<{ renewed: number; ending: number }> {
     const today = todayInTimezone('Europe/Madrid', now);
-    const due = await this.admin.contract.findMany({
-      where: { status: 'active', deletedAt: null, endDate: { lt: today } },
-      select: {
-        id: true,
-        tenantId: true,
-        startDate: true,
-        endDate: true,
-        termMonths: true,
-        autoRenew: true,
-        contractNumber: true,
-        unit: { select: { facilityId: true } },
-      },
-      take: 500,
-    });
     let renewed = 0;
     let ending = 0;
-    for (const c of due) {
-      if (!c.endDate) continue;
-      try {
-        if (c.autoRenew) {
-          // Siempre el plazo original: el de la primera prórroga queda guardado.
-          const months = c.termMonths ?? termMonths(c.startDate, c.endDate);
-          let newEnd = this.addMonths(c.endDate, months);
-          let guard = 0;
-          while (newEnd < today && guard < 120) {
-            newEnd = this.addMonths(newEnd, months);
-            guard += 1;
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'contratos vencidos',
+        page: (after, take) =>
+          this.admin.contract.findMany({
+            where: { ...afterId(after), status: 'active', deletedAt: null, endDate: { lt: today } },
+            select: {
+              id: true,
+              tenantId: true,
+              startDate: true,
+              endDate: true,
+              termMonths: true,
+              autoRenew: true,
+              contractNumber: true,
+              unit: { select: { facilityId: true } },
+            },
+            orderBy: { id: 'asc' },
+            take,
+          }),
+      },
+      async (c) => {
+        if (!c.endDate) return;
+        try {
+          if (c.autoRenew) {
+            // Siempre el plazo original: el de la primera prórroga queda guardado.
+            const months = c.termMonths ?? termMonths(c.startDate, c.endDate);
+            let newEnd = this.addMonths(c.endDate, months);
+            let guard = 0;
+            while (newEnd < today && guard < 120) {
+              newEnd = this.addMonths(newEnd, months);
+              guard += 1;
+            }
+            await this.prisma.withTenant(async (tx) => {
+              const moved = await tx.contract.updateMany({
+                where: { id: c.id, status: 'active', endDate: c.endDate },
+                data: { endDate: newEnd, termMonths: months, endingSoonNotifiedAt: null },
+              });
+              if (moved.count === 0) return;
+              await tx.contractEvent.create({
+                data: {
+                  tenantId: c.tenantId,
+                  contractId: c.id,
+                  eventType: 'note_added',
+                  payload: {
+                    event: 'auto_renewed',
+                    months,
+                    newEndDate: newEnd.toISOString().slice(0, 10),
+                  },
+                  createdByUserId: null,
+                },
+              });
+            }, c.tenantId);
+            this.eventBus.emit(DOMAIN_EVENTS.contract_renewed, {
+              tenantId: c.tenantId,
+              contractId: c.id,
+              newEndDate: newEnd,
+            } satisfies ContractRenewedPayload);
+            renewed += 1;
+          } else {
+            await this.prisma.withTenant(async (tx) => {
+              const moved = await tx.contract.updateMany({
+                where: { id: c.id, status: 'active', endDate: c.endDate },
+                data: { status: 'ending', endingRequestedAt: new Date() },
+              });
+              if (moved.count === 0) return;
+              await tx.contractEvent.create({
+                data: {
+                  tenantId: c.tenantId,
+                  contractId: c.id,
+                  eventType: 'ending_requested',
+                  payload: {
+                    reason: 'term_reached',
+                    endDate: c.endDate!.toISOString().slice(0, 10),
+                  },
+                  createdByUserId: null,
+                },
+              });
+            }, c.tenantId);
+            ending += 1;
           }
-          await this.prisma.withTenant(async (tx) => {
-            const moved = await tx.contract.updateMany({
-              where: { id: c.id, status: 'active', endDate: c.endDate },
-              data: { endDate: newEnd, termMonths: months, endingSoonNotifiedAt: null },
-            });
-            if (moved.count === 0) return;
-            await tx.contractEvent.create({
-              data: {
-                tenantId: c.tenantId,
-                contractId: c.id,
-                eventType: 'note_added',
-                payload: {
-                  event: 'auto_renewed',
-                  months,
-                  newEndDate: newEnd.toISOString().slice(0, 10),
-                },
-                createdByUserId: null,
-              },
-            });
-          }, c.tenantId);
-          this.eventBus.emit(DOMAIN_EVENTS.contract_renewed, {
-            tenantId: c.tenantId,
-            contractId: c.id,
-            newEndDate: newEnd,
-          } satisfies ContractRenewedPayload);
-          renewed += 1;
-        } else {
-          await this.prisma.withTenant(async (tx) => {
-            const moved = await tx.contract.updateMany({
-              where: { id: c.id, status: 'active', endDate: c.endDate },
-              data: { status: 'ending', endingRequestedAt: new Date() },
-            });
-            if (moved.count === 0) return;
-            await tx.contractEvent.create({
-              data: {
-                tenantId: c.tenantId,
-                contractId: c.id,
-                eventType: 'ending_requested',
-                payload: {
-                  reason: 'term_reached',
-                  endDate: c.endDate!.toISOString().slice(0, 10),
-                },
-                createdByUserId: null,
-              },
-            });
-          }, c.tenantId);
-          ending += 1;
+        } catch (err) {
+          this.logger.warn(
+            `[auto-renew] contrato ${c.id}: ${err instanceof Error ? err.message : String(err)}`,
+          );
         }
-      } catch (err) {
-        this.logger.warn(
-          `[auto-renew] contrato ${c.id}: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-    }
+      },
+    );
     return { renewed, ending };
   }
 
   async autoEndDue(now = new Date()): Promise<{ ended: number }> {
     const today = todayInTimezone('Europe/Madrid', now);
-    const due = await this.admin.contract.findMany({
-      where: {
-        status: 'ending',
-        deletedAt: null,
-        endDate: { lt: today },
-        tenant: { autoEndContracts: true, deletedAt: null },
-      },
-      select: {
-        id: true,
-        tenantId: true,
-        contractNumber: true,
-        unit: { select: { facilityId: true } },
-      },
-      take: 500,
-    });
     let ended = 0;
-    for (const c of due) {
-      try {
-        await this.end({ tenantId: c.tenantId, userId: null, contractId: c.id, meta: {} });
-        ended += 1;
-        await this.admin.notification
-          .create({
-            data: {
-              tenantId: c.tenantId,
-              type: 'contract.auto_ended',
-              title: `Contrato ${c.contractNumber} finalizado`,
-              body: 'Ha llegado la fecha de la baja: el trastero ya está libre y el acceso del inquilino, revocado. Haz el check-out y liquida la fianza.',
-              link: `/contracts/${c.id}`,
-              facilityId: c.unit.facilityId,
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'bajas en su fecha',
+        page: (after, take) =>
+          this.admin.contract.findMany({
+            where: {
+              ...afterId(after),
+              status: 'ending',
+              deletedAt: null,
+              endDate: { lt: today },
+              tenant: { autoEndContracts: true, deletedAt: null },
             },
-          })
-          .catch(() => undefined);
-      } catch (err) {
-        this.logger.warn(
-          `[auto-end] contrato ${c.id}: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-    }
+            select: {
+              id: true,
+              tenantId: true,
+              contractNumber: true,
+              unit: { select: { facilityId: true } },
+            },
+            orderBy: { id: 'asc' },
+            take,
+          }),
+      },
+      async (c) => {
+        try {
+          await this.end({ tenantId: c.tenantId, userId: null, contractId: c.id, meta: {} });
+          ended += 1;
+          await this.admin.notification
+            .create({
+              data: {
+                tenantId: c.tenantId,
+                type: 'contract.auto_ended',
+                title: `Contrato ${c.contractNumber} finalizado`,
+                body: 'Ha llegado la fecha de la baja: el trastero ya está libre y el acceso del inquilino, revocado. Haz el check-out y liquida la fianza.',
+                link: `/contracts/${c.id}`,
+                facilityId: c.unit.facilityId,
+              },
+            })
+            .catch(() => undefined);
+        } catch (err) {
+          this.logger.warn(
+            `[auto-end] contrato ${c.id}: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      },
+    );
     return { ended };
   }
 

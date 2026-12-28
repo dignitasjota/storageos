@@ -18,6 +18,7 @@ import { invoiceInActivePlan } from '../../common/payment-plan-guard';
 import { tenantPortalLoginUrl } from '../../common/portal-url';
 import { isUniqueViolation } from '../../common/prisma-errors';
 import { hasPaymentInFlight, NO_PAYMENT_IN_FLIGHT } from '../../common/sepa-remittance-guard';
+import { sweepPages } from '../../common/sweep';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { AccessIntegrationsService } from '../access/access-integrations.service';
 import { AuditService } from '../auth/audit.service';
@@ -45,9 +46,8 @@ import { dunningCalendar } from './dunning-calendar';
 import type { Env } from '../../config/env.schema';
 
 const DAY = 86_400_000;
-/** Acciones por lote al despachar, y lotes como mucho por repaso. */
+/** Acciones por lote al despachar. */
 const DISPATCH_BATCH = 200;
-const DISPATCH_MAX_BATCHES = 25;
 
 /** `code` de una excepción del API (o null). */
 function errorCode(err: unknown): string | null {
@@ -340,23 +340,39 @@ export class DunningService {
     }
   }
 
-  /** Acciones que tocan hoy, por lotes y de la más antigua a la más nueva. */
+  /** Todas las acciones que tocan hoy, por lotes y de la más antigua a la más nueva. */
   private async dispatchDueActions(): Promise<void> {
     const now = new Date();
-    let cursor: string | null = null;
-    for (let batch = 0; batch < DISPATCH_MAX_BATCHES; batch += 1) {
-      const due: { id: string; tenantId: string }[] = await this.admin.dunningAction.findMany({
-        where: {
-          status: 'scheduled',
-          scheduledFor: { lte: now },
-          tenant: { status: { not: 'suspended' } },
+    await sweepPages(
+      {
+        logger: this.logger,
+        task: 'acciones de impago',
+        batch: DISPATCH_BATCH,
+        page: (after, take) => {
+          const [at, id] = after?.split('|') ?? [];
+          return this.admin.dunningAction.findMany({
+            where: {
+              status: 'scheduled',
+              scheduledFor: { lte: now },
+              tenant: { status: { not: 'suspended' } },
+              // Por valores: las ya despachadas pueden haberse ejecutado entretanto.
+              ...(at && id
+                ? {
+                    OR: [
+                      { scheduledFor: { gt: new Date(at) } },
+                      { scheduledFor: new Date(at), id: { gt: id } },
+                    ],
+                  }
+                : {}),
+            },
+            select: { id: true, tenantId: true, scheduledFor: true },
+            orderBy: [{ scheduledFor: 'asc' }, { id: 'asc' }],
+            take,
+          });
         },
-        select: { id: true, tenantId: true },
-        orderBy: [{ scheduledFor: 'asc' }, { id: 'asc' }],
-        take: DISPATCH_BATCH,
-        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-      });
-      if (due.length > 0) {
+        key: (a) => `${a.scheduledFor.toISOString()}|${a.id}`,
+      },
+      async (due) => {
         await this.queue.addBulk(
           due.map((action) => ({
             name: JOB_DUNNING_EXECUTE_ACTION,
@@ -366,11 +382,8 @@ export class DunningService {
             } satisfies ExecuteActionJobData,
           })),
         );
-      }
-      if (due.length < DISPATCH_BATCH) return;
-      cursor = due[due.length - 1]!.id;
-    }
-    this.logger.warn('dunning: más acciones pendientes de las que caben en un repaso');
+      },
+    );
   }
 
   /** La acción no toca hoy (se está cobrando o hay un plan): mañana se vuelve a mirar. */
