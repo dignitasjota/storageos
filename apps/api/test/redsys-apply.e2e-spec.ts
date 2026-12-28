@@ -24,7 +24,8 @@ const MINUTE = 60_000;
 
 /**
  * Redsys: un pago aprobado por el banco se aplica exactamente una vez aunque el
- * proceso se corte a medias.
+ * proceso se corte a medias, y uno que no coincide con lo pedido no se aplica
+ * solo, pero el equipo se entera.
  */
 describe('Redsys: aplicar lo que cobra el banco (e2e)', () => {
   let app: INestApplication;
@@ -274,5 +275,47 @@ describe('Redsys: aplicar lo que cobra el banco (e2e)', () => {
       expect(Number(invoice.amountPaid)).toBe(expected.invoice === 'paid' ? 121 : 0);
       expect((await orderOf(order)).status).toBe(expected.status === 'failed' ? 'failed' : 'paid');
     }
+  });
+
+  it.each([
+    ['otro importe', { Ds_Amount: '100' }],
+    ['otra moneda', { Ds_Currency: '840' }],
+  ])('aviso firmado con %s: no se aplica y el equipo se entera una vez', async (_, extra) => {
+    const invoiceId = await issuedInvoice();
+    const order = await redirect(invoiceId);
+    await notify(order, extra);
+    await notify(order, extra);
+    const row = await orderOf(order);
+    expect(row.status).toBe('review');
+    expect(row.reviewNotifiedAt).not.toBeNull();
+    const invoice = await invoiceOf(invoiceId);
+    expect(invoice.status).toBe('issued');
+    expect(Number(invoice.amountPaid)).toBe(0);
+    expect(await admin.payment.count({ where: { invoiceId } })).toBe(0);
+    const found = await notices(order);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({
+      type: 'redsys.notice_mismatch',
+      link: `/invoices/${invoiceId}`,
+    });
+
+    // Un aviso posterior que sí cuadra se aplica.
+    await notify(order);
+    expect((await orderOf(order)).status).toBe('paid');
+    expect((await invoiceOf(invoiceId)).status).toBe('paid');
+  });
+
+  it('un aviso que no cuadra y no se pudo avisar lo recupera el repaso', async () => {
+    const invoiceId = await issuedInvoice();
+    const order = await redirect(invoiceId);
+    await notify(order, { Ds_Amount: '100' });
+    await admin.notification.deleteMany({ where: { tenantId, body: { contains: order } } });
+    await admin.redsysOrder.update({
+      where: { order },
+      data: { reviewNotifiedAt: null, paidAt: new Date(Date.now() - 10 * MINUTE) },
+    });
+    await sweep();
+    await sweep();
+    expect(await notices(order)).toHaveLength(1);
   });
 });

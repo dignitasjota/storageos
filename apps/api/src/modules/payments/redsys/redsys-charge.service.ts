@@ -3,11 +3,13 @@ import { ConfigService } from '@nestjs/config';
 
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 
+import { mismatchReason } from './redsys-review';
 import { RedsysSettingsService } from './redsys-settings.service';
 import {
   encodeMerchantParameters,
   generateRedsysOrder,
   isApprovedDsResponse,
+  notificationMismatch,
   REDSYS_REST_ENDPOINTS,
   REDSYS_SIGNATURE_VERSION,
   signRequest,
@@ -41,6 +43,7 @@ export const REDSYS_UNCERTAIN_REASONS = [
   'redsys_invalid_response',
   'redsys_invalid_signature',
   'redsys_applied_by_notification',
+  'redsys_mismatch',
 ] as const;
 
 /**
@@ -330,6 +333,22 @@ export class RedsysChargeService {
     }
     const dsResponse = response.Ds_Response ?? response.DS_RESPONSE ?? '';
     const approved = isApprovedDsResponse(dsResponse);
+    // El banco ha cobrado algo distinto de lo pedido: el pago sigue en curso (no
+    // se vuelve a cobrar) y el repaso de cobros avisa al equipo.
+    const mismatch = approved ? notificationMismatch(response, args.amountCents, cfg) : null;
+    if (mismatch) {
+      this.logger.error(`[redsys] cobro ${order}: la respuesta no cuadra (${mismatch})`);
+      await this.admin.redsysOrder.updateMany({
+        where: { order, tenantId: args.tenantId, status: 'charging' },
+        data: {
+          status: 'review',
+          paidAt: new Date(),
+          dsResponse,
+          reviewReason: mismatchReason(order, mismatch),
+        },
+      });
+      return { gatewayPaymentId: order, status: 'unknown', failureReason: 'redsys_mismatch' };
+    }
     return this.resolve(
       order,
       approved,

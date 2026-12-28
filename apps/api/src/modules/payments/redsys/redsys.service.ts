@@ -32,6 +32,7 @@ import {
   encodeMerchantParameters,
   generateRedsysOrder,
   isApprovedDsResponse,
+  notificationMismatch,
   REDSYS_ENDPOINTS,
   REDSYS_SIGNATURE_VERSION,
   signRequest,
@@ -466,6 +467,14 @@ export class RedsysService {
     const approved = isApprovedDsResponse(dsResponse);
 
     if (approved) {
+      // Lo cobrado tiene que ser lo que se pidió. Si no, no se aplica solo: lo
+      // revisa el equipo (hay dinero cobrado).
+      const mismatch = notificationMismatch(params, orderRow.amountCents, cfg);
+      if (mismatch) {
+        this.logger.error(`[redsys] order ${order}: el aviso no cuadra (${mismatch})`);
+        await this.orders.holdForReview(orderRow.tenantId, order, dsResponse, mismatch);
+        return;
+      }
       // Solo una notificación aplica la orden (Redsys puede reenviarla); una que
       // se quedó a medias la retoma el reenvío o el repaso de cobros.
       if (!(await this.orders.claim(orderRow.tenantId, order, dsResponse))) {

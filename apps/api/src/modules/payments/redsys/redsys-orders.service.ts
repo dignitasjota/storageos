@@ -8,6 +8,8 @@ import { PrismaService } from '../../database/prisma.service';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { PaymentsService } from '../payments.service';
 
+import { mismatchReason } from './redsys-review';
+
 /** Una orden que lleva este tiempo aplicándose se quedó a medias: se retoma. */
 export const REDSYS_APPLY_RETRY_AFTER_MS = 5 * 60_000;
 /** Sin poder aplicarla en este tiempo, se avisa al equipo (y se sigue intentando). */
@@ -88,6 +90,36 @@ export class RedsysOrdersService {
       tenantId,
     );
     return count > 0 || this.claimStale(tenantId, order, now);
+  }
+
+  /**
+   * El banco dice que ha cobrado algo distinto de lo que se pidió: no se aplica
+   * a ninguna factura, queda anotado y se avisa al equipo.
+   */
+  async holdForReview(
+    tenantId: string,
+    order: string,
+    dsResponse: string,
+    mismatch: string,
+  ): Promise<void> {
+    await this.prisma.withTenant(
+      (tx) =>
+        tx.redsysOrder.updateMany({
+          where: {
+            order,
+            status: { in: ['pending', 'charging', 'expired', 'replaced', 'failed'] },
+          },
+          data: {
+            status: 'review',
+            paidAt: new Date(),
+            dsResponse,
+            reviewReason: mismatchReason(order, mismatch),
+            reviewNotifiedAt: null,
+          },
+        }),
+      tenantId,
+    );
+    await this.notifyReview(tenantId, order);
   }
 
   /** Retoma una orden que se quedó a medias (repaso de cobros). */
@@ -342,9 +374,12 @@ export class RedsysOrdersService {
         tenantId,
       );
       if (!row?.reviewReason) return;
+      const mismatch = row.status === 'review';
       await this.notifications().create(tenantId, {
-        type: 'redsys.overpayment_needs_review',
-        title: 'Cobro de Redsys sin aplicar — requiere revisión',
+        type: mismatch ? 'redsys.notice_mismatch' : 'redsys.overpayment_needs_review',
+        title: mismatch
+          ? 'Un cobro de Redsys no coincide con lo que se pidió'
+          : 'Cobro de Redsys sin aplicar — requiere revisión',
         body: row.reviewReason,
         link: `/invoices/${row.invoiceId}`,
         invoiceId: row.invoiceId,

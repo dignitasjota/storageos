@@ -53,4 +53,11 @@ describe('Redsys: respuesta a un cobro con tarjeta guardada', () => {
     expect(result.status).toBe('succeeded');
     expect(data.status).toBe('applying');
   });
+
+  it('aprobada por otro importe: ni cobrada ni fallida, y queda para revisar', async () => {
+    const { result, data } = await charge({ Ds_Response: '0000', Ds_Amount: '100' });
+    expect(result).toMatchObject({ status: 'unknown', failureReason: 'redsys_mismatch' });
+    expect(data.status).toBe('review');
+    expect(data.reviewReason).toContain('importe');
+  });
 });
