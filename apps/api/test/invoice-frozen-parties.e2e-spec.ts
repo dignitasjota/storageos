@@ -178,7 +178,7 @@ describe('Datos congelados en el PDF de las facturas emitidas (e2e)', () => {
     const owner = await http()
       .post('/owners')
       .set(auth)
-      .send({ legalName: 'Propietaria Antigua SL', taxId: 'B12345674', address: 'Plaza Vieja 4' })
+      .send({ legalName: 'Propietaria Antigua SL', taxId: 'A58818501', address: 'Plaza Vieja 4' })
       .expect(201);
     await http()
       .patch(`/facilities/${facilityId}`)

@@ -51,6 +51,8 @@ export interface OwnerDto {
   notes: string | null;
   isActive: boolean;
   facilitiesCount: number;
+  /** Lleva el NIF de la propia empresa (dado de alta antes de comprobarlo). */
+  sameTaxIdAsCompany: boolean;
   createdAt: string;
 }
 

@@ -1,9 +1,12 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { normalizeTaxId } from '@storageos/shared';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { isUniqueViolation } from '../../common/prisma-errors';
+import { assertOwnerTaxIdFree, lockTaxId, warnSharedTaxId } from '../../common/tax-id-unique';
 import { AuditService } from '../auth/audit.service';
+import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 
 import type { Owner, Prisma } from '@storageos/database';
@@ -21,20 +24,25 @@ const emptyToNull = (v: string) => v.trim() || null;
 export class OwnersService {
   constructor(
     private readonly prisma: PrismaService,
+    // Solo para ver si otra cuenta ya factura con ese NIF.
+    private readonly admin: PrismaAdminService,
     private readonly crypto: CryptoService,
     private readonly audit: AuditService,
   ) {}
 
   async list(tenantId: string): Promise<OwnerDto[]> {
-    const rows = await this.prisma.withTenant(
-      (tx) =>
-        tx.owner.findMany({
-          orderBy: [{ isActive: 'desc' }, { legalName: 'asc' }],
-          include: { _count: { select: { facilities: { where: { deletedAt: null } } } } },
-        }),
+    const [rows, companyTaxId] = await this.prisma.withTenant(
+      async (tx) =>
+        [
+          await tx.owner.findMany({
+            orderBy: [{ isActive: 'desc' }, { legalName: 'asc' }],
+            include: { _count: { select: { facilities: { where: { deletedAt: null } } } } },
+          }),
+          await this.companyTaxId(tx, tenantId),
+        ] as const,
       tenantId,
     );
-    return rows.map((r) => this.toDto(r, r._count.facilities));
+    return rows.map((r) => this.toDto(r, r._count.facilities, companyTaxId));
   }
 
   async create(args: {
@@ -57,7 +65,11 @@ export class OwnersService {
       ...this.ibanData(args.tenantId, args.input.iban),
     };
     const row = await this.prisma
-      .withTenant((tx) => tx.owner.create({ data }), args.tenantId)
+      .withTenant(async (tx) => {
+        await lockTaxId(tx, data.taxId);
+        await assertOwnerTaxIdFree(this.admin, args.tenantId, data.taxId);
+        return tx.owner.create({ data });
+      }, args.tenantId)
       .catch((err: unknown) => {
         throw this.mapUnique(err);
       });
@@ -69,7 +81,8 @@ export class OwnersService {
       entityId: row.id,
       changes: { legalName: row.legalName, taxId: row.taxId },
     });
-    return this.toDto(row, 0);
+    // El NIF de la empresa no se admite al crear.
+    return this.toDto(row, 0, null);
   }
 
   async update(args: {
@@ -82,7 +95,8 @@ export class OwnersService {
     const i = args.input;
     // El NIF identifica al emisor ante la AEAT (su cadena Veri*Factu): con
     // facturas emitidas no se cambia; para otro NIF se da de alta otro propietario.
-    if (i.taxId !== undefined && i.taxId !== current.taxId) {
+    const taxIdChanges = i.taxId !== undefined && i.taxId !== current.taxId;
+    if (taxIdChanges) {
       const issued = await this.prisma.withTenant(
         (tx) => tx.invoice.count({ where: { ownerId: args.ownerId, status: { not: 'draft' } } }),
         args.tenantId,
@@ -123,7 +137,13 @@ export class OwnersService {
       ...(i.iban !== undefined ? this.ibanData(args.tenantId, i.iban) : {}),
     };
     const row = await this.prisma
-      .withTenant((tx) => tx.owner.update({ where: { id: args.ownerId }, data }), args.tenantId)
+      .withTenant(async (tx) => {
+        if (taxIdChanges) {
+          await lockTaxId(tx, i.taxId!);
+          await assertOwnerTaxIdFree(this.admin, args.tenantId, i.taxId!);
+        }
+        return tx.owner.update({ where: { id: args.ownerId }, data });
+      }, args.tenantId)
       .catch((err: unknown) => {
         throw this.mapUnique(err);
       });
@@ -135,11 +155,22 @@ export class OwnersService {
       entityId: row.id,
       changes: { ...i, iban: i.iban !== undefined ? '(cambiado)' : undefined },
     });
-    const count = await this.prisma.withTenant(
-      (tx) => tx.facility.count({ where: { ownerId: row.id, deletedAt: null } }),
+    if (!taxIdChanges && row.isActive) {
+      await warnSharedTaxId(this.admin, {
+        tenantId: args.tenantId,
+        kind: 'owner_tax_id',
+        taxId: row.taxId,
+      });
+    }
+    const [count, companyTaxId] = await this.prisma.withTenant(
+      async (tx) =>
+        [
+          await tx.facility.count({ where: { ownerId: row.id, deletedAt: null } }),
+          await this.companyTaxId(tx, args.tenantId),
+        ] as const,
       args.tenantId,
     );
-    return this.toDto(row, count);
+    return this.toDto(row, count, companyTaxId);
   }
 
   /**
@@ -230,6 +261,14 @@ export class OwnersService {
     return row;
   }
 
+  private async companyTaxId(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+  ): Promise<string | null> {
+    const t = await tx.tenant.findUnique({ where: { id: tenantId }, select: { taxId: true } });
+    return t?.taxId ? normalizeTaxId(t.taxId) : null;
+  }
+
   private ibanData(tenantId: string, iban: string | undefined) {
     if (iban === undefined) return {};
     if (!iban) return { ibanEncrypted: null, ibanLast4: null };
@@ -246,7 +285,7 @@ export class OwnersService {
     return err;
   }
 
-  private toDto(r: Owner, facilitiesCount: number): OwnerDto {
+  private toDto(r: Owner, facilitiesCount: number, companyTaxId: string | null): OwnerDto {
     return {
       id: r.id,
       legalName: r.legalName,
@@ -262,6 +301,7 @@ export class OwnersService {
       notes: r.notes,
       isActive: r.isActive,
       facilitiesCount,
+      sameTaxIdAsCompany: companyTaxId !== null && normalizeTaxId(r.taxId) === companyTaxId,
       createdAt: r.createdAt.toISOString(),
     };
   }

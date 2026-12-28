@@ -127,6 +127,12 @@ export function WithholdingsTab() {
                 ) : (
                   <span className="text-muted-foreground">Ninguna en este trimestre.</span>
                 )}
+                {d.received.amount < 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    Sale en negativo porque se han anulado o abonado facturas de trimestres
+                    anteriores.
+                  </p>
+                )}
               </div>
             </div>
           </>

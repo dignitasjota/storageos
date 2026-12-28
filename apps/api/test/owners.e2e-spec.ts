@@ -4,6 +4,7 @@ import { registerVerifiedUser } from './helpers/auth-flow';
 import { ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { uniqueCompanyTaxId } from './helpers/tax-id';
 import { cleanupTestTenants, setTenantFeatureOverride } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -124,7 +125,7 @@ describe('Propietarios (e2e)', () => {
     const created = await http()
       .post('/owners')
       .set(auth)
-      .send({ legalName: 'Inversiones Pérez SL', taxId: 'B12345674' })
+      .send({ legalName: 'Inversiones Pérez SL', taxId: uniqueCompanyTaxId() })
       .expect(201);
     await http()
       .patch(`/facilities/${facilityId}`)
@@ -164,7 +165,7 @@ describe('Propietarios (e2e)', () => {
     const ownerA = await http()
       .post('/owners')
       .set(auth)
-      .send({ legalName: 'Propietaria A SL', taxId: 'B12345674' })
+      .send({ legalName: 'Propietaria A SL', taxId: uniqueCompanyTaxId() })
       .expect(201);
     const ownerB = await http()
       .post('/owners')
