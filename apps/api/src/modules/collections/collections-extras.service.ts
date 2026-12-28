@@ -33,6 +33,7 @@ import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { toCents } from '../../common/money';
 import { tenantPortalLoginUrl } from '../../common/portal-url';
 import { UNAPPLIED_DEBIT_ITEM } from '../../common/sepa-remittance-guard';
+import { afterId, sweep } from '../../common/sweep';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { AccessCredentialsService } from '../access/access-credentials.service';
 import { AuditService } from '../auth/audit.service';
@@ -902,89 +903,97 @@ export class CollectionsExtrasService {
    * expediente lleva 14 días parado (se repite cada 14 días).
    */
   async sendAlerts(now = new Date()): Promise<{ sent: number }> {
-    const rows = await this.admin.delinquencyCase.findMany({
-      where: { status: { notIn: CLOSED_CASE_STATUSES } },
-      include: {
-        ...caseInclude,
-        events: { orderBy: { occurredAt: 'desc' }, take: 1, select: { occurredAt: true } },
-      },
-      take: 2000,
-    });
     let sent = 0;
     const t = now.getTime();
-    for (const row of rows) {
-      const already = (row.alertsSent ?? {}) as Record<string, string>;
-      const due: { key: string; mark: string; type: string; title: string; body: string }[] = [];
-      const name = customerName(row.customer);
-      if (
-        row.status === 'final_notice' &&
-        row.finalNoticeDeadline &&
-        row.finalNoticeDeadline.getTime() > t &&
-        row.finalNoticeDeadline.getTime() <= t + DEADLINE_SOON_DAYS * DAY
-      ) {
-        const mark = row.finalNoticeDeadline.toISOString().slice(0, 10);
-        if (already.deadline_soon !== mark) {
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'expedientes de impago',
+        page: (after, take) =>
+          this.admin.delinquencyCase.findMany({
+            where: { ...afterId(after), status: { notIn: CLOSED_CASE_STATUSES } },
+            include: {
+              ...caseInclude,
+              events: { orderBy: { occurredAt: 'desc' }, take: 1, select: { occurredAt: true } },
+            },
+            orderBy: { id: 'asc' },
+            take,
+          }),
+      },
+      async (row) => {
+        const already = (row.alertsSent ?? {}) as Record<string, string>;
+        const due: { key: string; mark: string; type: string; title: string; body: string }[] = [];
+        const name = customerName(row.customer);
+        if (
+          row.status === 'final_notice' &&
+          row.finalNoticeDeadline &&
+          row.finalNoticeDeadline.getTime() > t &&
+          row.finalNoticeDeadline.getTime() <= t + DEADLINE_SOON_DAYS * DAY
+        ) {
+          const mark = row.finalNoticeDeadline.toISOString().slice(0, 10);
+          if (already.deadline_soon !== mark) {
+            due.push({
+              key: 'deadline_soon',
+              mark,
+              type: 'collections.deadline_soon',
+              title: `Vence el plazo del requerimiento — ${name}`,
+              body: `El ${formatDateLong(row.finalNoticeDeadline)}. Si no paga, el contrato queda resuelto.`,
+            });
+          }
+        }
+        if (
+          row.status === 'goods_moved' &&
+          row.goodsMovedAt &&
+          row.goodsMovedAt.getTime() + CUSTODY_WEEKS_BEFORE_ABANDONMENT * 7 * DAY <= t &&
+          !already.abandonment
+        ) {
           due.push({
-            key: 'deadline_soon',
-            mark,
-            type: 'collections.deadline_soon',
-            title: `Vence el plazo del requerimiento — ${name}`,
-            body: `El ${formatDateLong(row.finalNoticeDeadline)}. Si no paga, el contrato queda resuelto.`,
+            key: 'abandonment',
+            mark: now.toISOString().slice(0, 10),
+            type: 'collections.abandonment_possible',
+            title: `Ya se pueden dar por abandonados los bienes — ${name}`,
+            body: 'Han pasado 8 semanas de custodia. Con el acta del abandono, se puede empezar la disposición.',
           });
         }
-      }
-      if (
-        row.status === 'goods_moved' &&
-        row.goodsMovedAt &&
-        row.goodsMovedAt.getTime() + CUSTODY_WEEKS_BEFORE_ABANDONMENT * 7 * DAY <= t &&
-        !already.abandonment
-      ) {
-        due.push({
-          key: 'abandonment',
-          mark: now.toISOString().slice(0, 10),
-          type: 'collections.abandonment_possible',
-          title: `Ya se pueden dar por abandonados los bienes — ${name}`,
-          body: 'Han pasado 8 semanas de custodia. Con el acta del abandono, se puede empezar la disposición.',
+        const last = row.events[0]?.occurredAt ?? row.updatedAt;
+        const lastStalled = already.stalled ? new Date(already.stalled).getTime() : 0;
+        if (
+          !row.pausedAt &&
+          last.getTime() < t - STALLED_DAYS * DAY &&
+          lastStalled < t - STALLED_DAYS * DAY
+        ) {
+          due.push({
+            key: 'stalled',
+            mark: now.toISOString().slice(0, 10),
+            type: 'collections.stalled',
+            title: `Expediente de impago parado — ${name}`,
+            body: `Sin movimiento desde el ${formatDateLong(last)}.`,
+          });
+        }
+        if (due.length === 0) return;
+        // Se reserva el aviso antes de enviarlo: dos réplicas no lo mandan dos veces.
+        const next = { ...already, ...Object.fromEntries(due.map((d) => [d.key, d.mark])) };
+        const claimed = await this.admin.delinquencyCase.updateMany({
+          where: { id: row.id, alertsSent: { equals: already as Prisma.InputJsonValue } },
+          data: { alertsSent: next as Prisma.InputJsonValue },
         });
-      }
-      const last = row.events[0]?.occurredAt ?? row.updatedAt;
-      const lastStalled = already.stalled ? new Date(already.stalled).getTime() : 0;
-      if (
-        !row.pausedAt &&
-        last.getTime() < t - STALLED_DAYS * DAY &&
-        lastStalled < t - STALLED_DAYS * DAY
-      ) {
-        due.push({
-          key: 'stalled',
-          mark: now.toISOString().slice(0, 10),
-          type: 'collections.stalled',
-          title: `Expediente de impago parado — ${name}`,
-          body: `Sin movimiento desde el ${formatDateLong(last)}.`,
-        });
-      }
-      if (due.length === 0) continue;
-      // Se reserva el aviso antes de enviarlo: dos réplicas no lo mandan dos veces.
-      const next = { ...already, ...Object.fromEntries(due.map((d) => [d.key, d.mark])) };
-      const claimed = await this.admin.delinquencyCase.updateMany({
-        where: { id: row.id, alertsSent: { equals: already as Prisma.InputJsonValue } },
-        data: { alertsSent: next as Prisma.InputJsonValue },
-      });
-      if (claimed.count === 0) continue;
-      for (const d of due) {
-        await this.notifications
-          .create(row.tenantId, {
-            type: d.type,
-            title: d.title,
-            body: d.body,
-            link: `/collections/${row.id}`,
-            facilityId: row.facilityId,
-          })
-          .then(() => {
-            sent++;
-          })
-          .catch((err: unknown) => this.logger.warn(`${d.type}: ${(err as Error).message}`));
-      }
-    }
+        if (claimed.count === 0) return;
+        for (const d of due) {
+          await this.notifications
+            .create(row.tenantId, {
+              type: d.type,
+              title: d.title,
+              body: d.body,
+              link: `/collections/${row.id}`,
+              facilityId: row.facilityId,
+            })
+            .then(() => {
+              sent++;
+            })
+            .catch((err: unknown) => this.logger.warn(`${d.type}: ${(err as Error).message}`));
+        }
+      },
+    );
     return { sent };
   }
 }

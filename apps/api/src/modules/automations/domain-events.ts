@@ -141,6 +141,8 @@ export interface PaymentOverpaidPayload {
   /** Importe cobrado de más (a devolver), en euros. */
   excess: number;
   gatewayPaymentId: string;
+  /** La factura estaba anulada o rectificada: sobra todo el cobro. */
+  invoiceVoided?: boolean;
 }
 
 export interface InvoiceRefundedPayload {

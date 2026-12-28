@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 
 import { claimDailyCronRun } from '../../common/cron-claim';
+import { afterId, sweep } from '../../common/sweep';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { PlatformInvoicesService } from './platform-invoices.service';
@@ -46,22 +47,33 @@ export class PlatformInvoicesRepairCron {
     const copies = await this.invoices.repairOwnTenantRectifications();
     const pdfs = (await this.invoices.generateMissingPdfs(20)).generated;
     let credits = 0;
-    const pending = await this.admin.platformInvoice.findMany({
-      where: {
-        creditPendingAmount: { gt: 0 },
-        creditFailedAt: { lt: new Date(Date.now() - 60 * 60_000) },
+
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'abonos de suscripciones',
+        maxMs: 20 * 60_000,
+        page: (after, take) =>
+          this.admin.platformInvoice.findMany({
+            where: {
+              ...afterId(after),
+              creditPendingAmount: { gt: 0 },
+              creditFailedAt: { lt: new Date(Date.now() - 60 * 60_000) },
+            },
+            select: { id: true },
+            orderBy: { id: 'asc' },
+            take,
+          }),
       },
-      select: { id: true },
-      take: 20,
-    });
-    for (const p of pending) {
-      try {
-        await this.invoices.retryPendingCredit(p.id);
-        credits += 1;
-      } catch {
-        // El motivo queda en la factura; se vuelve a intentar dentro de una hora.
-      }
-    }
+      async (p) => {
+        try {
+          await this.invoices.retryPendingCredit(p.id);
+          credits += 1;
+        } catch {
+          // El motivo queda en la factura; se vuelve a intentar dentro de una hora.
+        }
+      },
+    );
     if (issued + copies + pdfs + credits > 0) {
       this.logger.log(
         `Facturas de suscripción reparadas: ${issued} emitidas, ${copies} copiadas, ${pdfs} PDF, ${credits} abonos`,

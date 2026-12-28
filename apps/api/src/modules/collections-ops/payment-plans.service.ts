@@ -21,6 +21,7 @@ import { type FacilityScope, invoiceFacilityWhere } from '../../common/facility-
 import { formatDateLong, formatEur, todayInTimezone } from '../../common/format';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { toCents } from '../../common/money';
+import { afterId, sweep } from '../../common/sweep';
 import { AuditService } from '../auth/audit.service';
 import {
   DOMAIN_EVENTS,
@@ -333,86 +334,94 @@ export class PaymentPlansService {
 
   /** Cierra los planes pagados y rompe los que tienen una cuota fuera de plazo. */
   async evaluateAll(now = new Date()): Promise<{ completed: number; broken: number }> {
-    const plans = await this.admin.paymentPlan.findMany({
-      where: { status: 'active' },
-      include: { ...this.include, tenant: { select: { timezone: true } } },
-      take: 2000,
-    });
     let completed = 0;
     let broken = 0;
-    for (const plan of plans) {
-      const today = todayInTimezone(plan.tenant.timezone ?? 'Europe/Madrid', now)
-        .toISOString()
-        .slice(0, 10);
-      const invoices = await this.admin.invoice.findMany({
-        where: { id: { in: plan.invoiceIds } },
-        select: { status: true, amountPaid: true },
-      });
-      const paidCents =
-        invoices.reduce((s, i) => s + toCents(i.amountPaid), 0) - toCents(plan.paidAtStart);
-      const stillOpen = invoices.some((i) =>
-        (OPEN_STATUSES as readonly string[]).includes(i.status),
-      );
-      const allPaid = invoices.every((i) => i.status === 'paid');
-      if (allPaid || paidCents >= toCents(plan.totalAmount)) {
-        const done = await this.admin.paymentPlan.updateMany({
-          where: { id: plan.id, status: 'active' },
-          data: { status: 'completed', completedAt: now },
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'planes de pago',
+        page: (after, take) =>
+          this.admin.paymentPlan.findMany({
+            where: { ...afterId(after), status: 'active' },
+            include: { ...this.include, tenant: { select: { timezone: true } } },
+            orderBy: { id: 'asc' },
+            take,
+          }),
+      },
+      async (plan) => {
+        const today = todayInTimezone(plan.tenant.timezone ?? 'Europe/Madrid', now)
+          .toISOString()
+          .slice(0, 10);
+        const invoices = await this.admin.invoice.findMany({
+          where: { id: { in: plan.invoiceIds } },
+          select: { status: true, amountPaid: true },
         });
-        if (done.count > 0) this.emitStatus(plan.tenantId, plan, 'completed');
-        completed++;
-        continue;
-      }
-      // Alguna factura se anuló o sustituyó (y no se cobró): el plan ya no cuadra.
-      if (!stillOpen || invoices.length < plan.invoiceIds.length) {
-        await this.cancelForVoided(plan);
-        continue;
-      }
-      const alloc = allocateInstallments(
-        plan.installments as Installment[],
-        Math.max(0, paidCents) / 100,
-        today,
-        plan.graceDays,
-      );
-      if (alloc.some((a) => a.status === 'late')) {
-        const res = await this.admin.paymentPlan.updateMany({
-          where: { id: plan.id, status: 'active' },
-          data: { status: 'broken', brokenAt: now },
-        });
-        if (res.count === 0) continue;
-        broken++;
-        // Con un expediente en pausa por este plan, avisa el expediente.
-        const cases = await this.admin.delinquencyCase.count({
-          where: { tenantId: plan.tenantId, paymentPlanId: plan.id, pausedAt: { not: null } },
-        });
-        this.emitStatus(plan.tenantId, plan, 'broken');
-        if (cases > 0) continue;
-        const debt = await this.admin.invoice.findMany({
-          where: { tenantId: plan.tenantId, id: { in: plan.invoiceIds } },
-          select: {
-            facilityId: true,
-            contract: { select: { unit: { select: { facilityId: true } } } },
-          },
-        });
-        const facilityIds = [
-          ...new Set(
-            debt
-              .map((i) => i.contract?.unit.facilityId ?? i.facilityId)
-              .filter((id): id is string => !!id),
-          ),
-        ];
-        await this.notifications
-          .createForFacilities(plan.tenantId, facilityIds, {
-            type: 'payment_plan.broken',
-            title: `Plan de pago incumplido — ${customerName(plan.customer)}`,
-            body: 'Una cuota lleva más días sin pagarse de los acordados. El escalado de impagos sigue su curso.',
-            link: `/customers/${plan.customerId}`,
-          })
-          .catch((err: unknown) =>
-            this.logger.warn(`payment_plan.broken notify: ${(err as Error).message}`),
-          );
-      }
-    }
+        const paidCents =
+          invoices.reduce((s, i) => s + toCents(i.amountPaid), 0) - toCents(plan.paidAtStart);
+        const stillOpen = invoices.some((i) =>
+          (OPEN_STATUSES as readonly string[]).includes(i.status),
+        );
+        const allPaid = invoices.every((i) => i.status === 'paid');
+        if (allPaid || paidCents >= toCents(plan.totalAmount)) {
+          const done = await this.admin.paymentPlan.updateMany({
+            where: { id: plan.id, status: 'active' },
+            data: { status: 'completed', completedAt: now },
+          });
+          if (done.count > 0) this.emitStatus(plan.tenantId, plan, 'completed');
+          completed++;
+          return;
+        }
+        // Alguna factura se anuló o sustituyó (y no se cobró): el plan ya no cuadra.
+        if (!stillOpen || invoices.length < plan.invoiceIds.length) {
+          await this.cancelForVoided(plan);
+          return;
+        }
+        const alloc = allocateInstallments(
+          plan.installments as Installment[],
+          Math.max(0, paidCents) / 100,
+          today,
+          plan.graceDays,
+        );
+        if (alloc.some((a) => a.status === 'late')) {
+          const res = await this.admin.paymentPlan.updateMany({
+            where: { id: plan.id, status: 'active' },
+            data: { status: 'broken', brokenAt: now },
+          });
+          if (res.count === 0) return;
+          broken++;
+          // Con un expediente en pausa por este plan, avisa el expediente.
+          const cases = await this.admin.delinquencyCase.count({
+            where: { tenantId: plan.tenantId, paymentPlanId: plan.id, pausedAt: { not: null } },
+          });
+          this.emitStatus(plan.tenantId, plan, 'broken');
+          if (cases > 0) return;
+          const debt = await this.admin.invoice.findMany({
+            where: { tenantId: plan.tenantId, id: { in: plan.invoiceIds } },
+            select: {
+              facilityId: true,
+              contract: { select: { unit: { select: { facilityId: true } } } },
+            },
+          });
+          const facilityIds = [
+            ...new Set(
+              debt
+                .map((i) => i.contract?.unit.facilityId ?? i.facilityId)
+                .filter((id): id is string => !!id),
+            ),
+          ];
+          await this.notifications
+            .createForFacilities(plan.tenantId, facilityIds, {
+              type: 'payment_plan.broken',
+              title: `Plan de pago incumplido — ${customerName(plan.customer)}`,
+              body: 'Una cuota lleva más días sin pagarse de los acordados. El escalado de impagos sigue su curso.',
+              link: `/customers/${plan.customerId}`,
+            })
+            .catch((err: unknown) =>
+              this.logger.warn(`payment_plan.broken notify: ${(err as Error).message}`),
+            );
+        }
+      },
+    );
     return { completed, broken };
   }
 

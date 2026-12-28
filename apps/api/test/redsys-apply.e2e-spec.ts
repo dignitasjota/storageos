@@ -277,6 +277,43 @@ describe('Redsys: aplicar lo que cobra el banco (e2e)', () => {
     }
   });
 
+  it('tarjeta guardada, cobro parcial: el corte antes de cerrar la orden no lo registra dos veces', async () => {
+    const invoiceId = await issuedInvoice();
+    const order = `65${Date.now().toString().slice(-10)}`;
+    const old = new Date(Date.now() - 30 * MINUTE);
+    await admin.redsysOrder.create({
+      data: {
+        order,
+        tenantId,
+        invoiceId,
+        amountCents: 6050,
+        status: 'applying',
+        dsResponse: '0000',
+        paidAt: old,
+        applyingAt: old,
+      },
+    });
+    await admin.payment.create({
+      data: {
+        tenantId,
+        invoiceId,
+        customerId,
+        amount: 60.5,
+        status: 'succeeded',
+        paidAt: old,
+        methodType: 'card',
+        gateway: 'redsys',
+        gatewayPaymentId: order,
+      },
+    });
+    await admin.invoice.update({ where: { id: invoiceId }, data: { amountPaid: 60.5 } });
+    await Promise.all([sweep(), sweep()]);
+    expect((await orderOf(order)).status).toBe('paid');
+    expect(await admin.payment.count({ where: { invoiceId } })).toBe(1);
+    expect(Number((await invoiceOf(invoiceId)).amountPaid)).toBe(60.5);
+    expect(await notices(order)).toHaveLength(0);
+  });
+
   it.each([
     ['otro importe', { Ds_Amount: '100' }],
     ['otra moneda', { Ds_Currency: '840' }],

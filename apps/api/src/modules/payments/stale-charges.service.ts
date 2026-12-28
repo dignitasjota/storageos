@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 
 import { formatEur } from '../../common/format';
+import { afterId, sweep } from '../../common/sweep';
 import { claimAlert } from '../admin/alert-state';
 import { DOMAIN_EVENTS, type StaffNoticePayload } from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -39,6 +40,9 @@ export interface ReviewInProgressResult {
   failed: number;
   noticed: number;
 }
+
+/** Corre cada 15 minutos: lo que puede durar cada parte del repaso. */
+const SWEEP_MAX_MS = 3 * 60_000;
 
 export interface StaleChargesResult {
   resolved: number;
@@ -217,73 +221,82 @@ export class StaleChargesService {
   }
 
   private async resolveStripe(now: Date, result: StaleChargesResult): Promise<void> {
-    const rows = await this.admin.payment.findMany({
-      where: {
-        gateway: 'stripe',
-        createdAt: { lt: new Date(now.getTime() - STALE_LOOKUP_AFTER_MS) },
-        OR: [{ status: 'processing', gatewayPaymentId: null }, { status: 'pending' }],
-        // Los justificantes de fianza cobrados junto a su factura se resuelven
-        // con el pago de la factura (van en el mismo cargo).
-        invoice: { kind: { not: 'deposit_receipt' } },
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'cobros de Stripe en curso',
+        maxMs: SWEEP_MAX_MS,
+        page: (after, take) =>
+          this.admin.payment.findMany({
+            where: {
+              ...afterId(after),
+              gateway: 'stripe',
+              createdAt: { lt: new Date(now.getTime() - STALE_LOOKUP_AFTER_MS) },
+              OR: [{ status: 'processing', gatewayPaymentId: null }, { status: 'pending' }],
+              // Los justificantes de fianza cobrados junto a su factura se resuelven
+              // con el pago de la factura (van en el mismo cargo).
+              invoice: { kind: { not: 'deposit_receipt' } },
+            },
+            orderBy: { id: 'asc' },
+            take,
+            select: {
+              id: true,
+              tenantId: true,
+              invoiceId: true,
+              status: true,
+              gatewayPaymentId: true,
+              stripeAccountId: true,
+              createdAt: true,
+            },
+          }),
       },
-      orderBy: { createdAt: 'asc' },
-      take: 100,
-      select: {
-        id: true,
-        tenantId: true,
-        invoiceId: true,
-        status: true,
-        gatewayPaymentId: true,
-        stripeAccountId: true,
-        createdAt: true,
+      async (row) => {
+        try {
+          const found = await this.gateway.findCharge({
+            paymentId: row.id,
+            gatewayPaymentId: row.gatewayPaymentId,
+            ...(row.stripeAccountId ? { stripeAccount: row.stripeAccountId } : {}),
+          });
+          if (!found) {
+            if (now.getTime() - row.createdAt.getTime() < STRIPE_NOT_FOUND_AFTER_MS) return;
+            await this.markFailed(row, 'stripe', 'stripe_no_charge');
+            result.failed += 1;
+            return;
+          }
+          const hint = [...new Set([row.id, ...paymentIdsFromMetadata(found.metadata)])];
+          if (found.status === 'requires_action') {
+            await this.gateway
+              .cancelCharge({
+                gatewayPaymentId: found.gatewayPaymentId,
+                ...(row.stripeAccountId ? { stripeAccount: row.stripeAccountId } : {}),
+              })
+              .catch(() => undefined);
+          }
+          const newStatus =
+            found.status === 'requires_action'
+              ? 'failed'
+              : found.status === 'processing'
+                ? 'processing'
+                : found.status;
+          await this.payments.syncFromWebhook({
+            tenantId: row.tenantId,
+            gatewayPaymentId: found.gatewayPaymentId,
+            newStatus,
+            ...(newStatus === 'succeeded' ? { paidAt: new Date() } : {}),
+            ...(newStatus === 'failed'
+              ? { failureReason: found.failureReason ?? 'authentication_required' }
+              : {}),
+            paymentIdsHint: hint,
+          });
+          if (newStatus === 'failed') result.failed += 1;
+          else result.resolved += 1;
+        } catch (err) {
+          this.logger.warn(
+            `[stale-charges] pago ${row.id} sin resolver: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
       },
-    });
-    for (const row of rows) {
-      try {
-        const found = await this.gateway.findCharge({
-          paymentId: row.id,
-          gatewayPaymentId: row.gatewayPaymentId,
-          ...(row.stripeAccountId ? { stripeAccount: row.stripeAccountId } : {}),
-        });
-        if (!found) {
-          if (now.getTime() - row.createdAt.getTime() < STRIPE_NOT_FOUND_AFTER_MS) continue;
-          await this.markFailed(row, 'stripe', 'stripe_no_charge');
-          result.failed += 1;
-          continue;
-        }
-        const hint = [...new Set([row.id, ...paymentIdsFromMetadata(found.metadata)])];
-        if (found.status === 'requires_action') {
-          await this.gateway
-            .cancelCharge({
-              gatewayPaymentId: found.gatewayPaymentId,
-              ...(row.stripeAccountId ? { stripeAccount: row.stripeAccountId } : {}),
-            })
-            .catch(() => undefined);
-        }
-        const newStatus =
-          found.status === 'requires_action'
-            ? 'failed'
-            : found.status === 'processing'
-              ? 'processing'
-              : found.status;
-        await this.payments.syncFromWebhook({
-          tenantId: row.tenantId,
-          gatewayPaymentId: found.gatewayPaymentId,
-          newStatus,
-          ...(newStatus === 'succeeded' ? { paidAt: new Date() } : {}),
-          ...(newStatus === 'failed'
-            ? { failureReason: found.failureReason ?? 'authentication_required' }
-            : {}),
-          paymentIdsHint: hint,
-        });
-        if (newStatus === 'failed') result.failed += 1;
-        else result.resolved += 1;
-      } catch (err) {
-        this.logger.warn(
-          `[stale-charges] pago ${row.id} sin resolver: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-    }
+    );
   }
 
   /** Cobros de GoCardless de los que no se llegó a conocer el identificador. */
@@ -362,7 +375,7 @@ export class StaleChargesService {
       paymentId: row.id,
       gatewayPaymentId: found.gatewayPaymentId,
     });
-    if (adopted !== 'adopted') return;
+    if (!adopted) return;
     if (found.status !== 'processing') {
       await this.payments.syncFromWebhook({
         tenantId: row.tenantId,
@@ -402,29 +415,61 @@ export class StaleChargesService {
    */
   private async applyRedsys(now: Date, result: StaleChargesResult): Promise<void> {
     const before = new Date(now.getTime() - REDSYS_APPLY_RETRY_AFTER_MS);
-    const orders = await this.admin.redsysOrder.findMany({
-      where: { status: 'applying', applyingAt: { lt: before } },
-      orderBy: { applyingAt: 'asc' },
-      take: 100,
-      select: { order: true, tenantId: true },
-    });
-    for (const o of orders) {
-      try {
-        if (await this.redsysOrders.resume(o.tenantId, o.order, now)) {
-          result.appliedRedsysOrders += 1;
+
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'órdenes de Redsys por aplicar',
+        maxMs: SWEEP_MAX_MS,
+        page: (after, take) =>
+          this.admin.redsysOrder.findMany({
+            where: {
+              ...(after ? { order: { gt: after } } : {}),
+              status: 'applying',
+              applyingAt: { lt: before },
+            },
+            orderBy: { order: 'asc' },
+            take,
+            select: { order: true, tenantId: true },
+          }),
+        key: (o) => o.order,
+      },
+      async (o) => {
+        try {
+          if (await this.redsysOrders.resume(o.tenantId, o.order, now)) {
+            result.appliedRedsysOrders += 1;
+          }
+        } catch (err) {
+          this.logger.warn(
+            `[stale-charges] orden de Redsys ${o.order} sin retomar: ${err instanceof Error ? err.message : String(err)}`,
+          );
         }
-      } catch (err) {
-        this.logger.warn(
-          `[stale-charges] orden de Redsys ${o.order} sin retomar: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-    }
-    const unnoticed = await this.admin.redsysOrder.findMany({
-      where: { reviewReason: { not: null }, reviewNotifiedAt: null, paidAt: { lt: before } },
-      take: 100,
-      select: { order: true, tenantId: true },
-    });
-    for (const o of unnoticed) await this.redsysOrders.notifyReview(o.tenantId, o.order);
+      },
+    );
+
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'avisos de Redsys sin crear',
+        maxMs: SWEEP_MAX_MS,
+        page: (after, take) =>
+          this.admin.redsysOrder.findMany({
+            where: {
+              ...(after ? { order: { gt: after } } : {}),
+              reviewReason: { not: null },
+              reviewNotifiedAt: null,
+              paidAt: { lt: before },
+            },
+            orderBy: { order: 'asc' },
+            take,
+            select: { order: true, tenantId: true },
+          }),
+        key: (o) => o.order,
+      },
+      async (o) => {
+        await this.redsysOrders.notifyReview(o.tenantId, o.order);
+      },
+    );
   }
 
   /**
@@ -469,31 +514,42 @@ export class StaleChargesService {
   }
 
   private async expireRedsys(now: Date, result: StaleChargesResult): Promise<void> {
-    const orders = await this.admin.redsysOrder.findMany({
-      where: {
-        status: 'charging',
-        createdAt: { lt: new Date(now.getTime() - REDSYS_EXPIRE_AFTER_MS) },
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'órdenes de Redsys sin respuesta',
+        maxMs: SWEEP_MAX_MS,
+        page: (after, take) =>
+          this.admin.redsysOrder.findMany({
+            where: {
+              ...(after ? { order: { gt: after } } : {}),
+              status: 'charging',
+              createdAt: { lt: new Date(now.getTime() - REDSYS_EXPIRE_AFTER_MS) },
+            },
+            select: { order: true, tenantId: true },
+            orderBy: { order: 'asc' },
+            take,
+          }),
+        key: (o) => o.order,
       },
-      select: { order: true, tenantId: true },
-      take: 200,
-    });
-    for (const o of orders) {
-      const { count } = await this.admin.redsysOrder.updateMany({
-        where: { order: o.order, status: 'charging' },
-        data: { status: 'expired' },
-      });
-      if (count === 0) continue;
-      await this.admin.payment.updateMany({
-        where: {
-          tenantId: o.tenantId,
-          gateway: 'redsys',
-          gatewayPaymentId: o.order,
-          status: { in: ['processing', 'pending'] },
-        },
-        data: { status: 'failed', failureReason: 'redsys_no_response' },
-      });
-      result.expiredRedsysOrders += 1;
-    }
+      async (o) => {
+        const { count } = await this.admin.redsysOrder.updateMany({
+          where: { order: o.order, status: 'charging' },
+          data: { status: 'expired' },
+        });
+        if (count === 0) return;
+        await this.admin.payment.updateMany({
+          where: {
+            tenantId: o.tenantId,
+            gateway: 'redsys',
+            gatewayPaymentId: o.order,
+            status: { in: ['processing', 'pending'] },
+          },
+          data: { status: 'failed', failureReason: 'redsys_no_response' },
+        });
+        result.expiredRedsysOrders += 1;
+      },
+    );
   }
 }
 

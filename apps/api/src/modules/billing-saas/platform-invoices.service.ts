@@ -34,6 +34,7 @@ import { csvCell } from '../../common/csv';
 import { todayInTimezone, zonedDayStart, zonedNextDayStart } from '../../common/format';
 import { isUniqueViolation } from '../../common/prisma-errors';
 import { IdlePdfBrowser } from '../../common/puppeteer';
+import { afterId, sweep } from '../../common/sweep';
 import { assertTaxIdFree, lockTaxId, warnSharedTaxId } from '../../common/tax-id-unique';
 import { DOMAIN_EVENTS, type DomainEventPayload } from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -1456,38 +1457,52 @@ export class PlatformInvoicesService implements OnModuleDestroy {
    * verse aquí —si no se puede, avisa una vez al super admin— y retira los
    * borradores de sustitutivas que no llegaron a emitirse.
    */
-  async repairOwnTenantRectifications(limit = 20): Promise<number> {
+  async repairOwnTenantRectifications(): Promise<number> {
     await this.ownTenant.discardStaleSubstitutes({ olderThanMs: 15 * 60_000 });
-    const rows = await this.admin.invoice.findMany({
-      where: { rectifiesInvoice: { platformInvoice: { isNot: null } }, ...ISSUED_WITHOUT_COPY },
-      select: { id: true, tenantId: true, invoiceNumber: true },
-      orderBy: { createdAt: 'asc' },
-      take: limit,
-    });
     let copied = 0;
-    for (const r of rows) {
-      try {
-        await this.mirrorOwnTenantRectification(r.tenantId, r.id);
-        copied += 1;
-      } catch (err) {
-        this.logger.error(`Rectificativa ${r.invoiceNumber} sin copiar: ${errorInfo(err).message}`);
-        const type = 'platform_invoice.copy_failed';
-        const title = `Rectificativa ${r.invoiceNumber} sin copiar`;
-        if ((await this.admin.superAdminNotification.count({ where: { type, title } })) > 0) {
-          continue;
-        }
-        await this.admin.superAdminNotification
-          .create({
-            data: {
-              type,
-              title,
-              body: `El negocio propio la emitió, pero no aparece en Facturas emitidas ni la ve el tenant: ${errorInfo(err).message}. Se reintenta cada hora.`,
-              link: '/admin/platform-invoices',
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'rectificativas por copiar',
+        maxMs: 20 * 60_000,
+        page: (after, take) =>
+          this.admin.invoice.findMany({
+            where: {
+              ...afterId(after),
+              rectifiesInvoice: { platformInvoice: { isNot: null } },
+              ...ISSUED_WITHOUT_COPY,
             },
-          })
-          .catch(() => undefined);
-      }
-    }
+            select: { id: true, tenantId: true, invoiceNumber: true },
+            orderBy: { id: 'asc' },
+            take,
+          }),
+      },
+      async (r) => {
+        try {
+          await this.mirrorOwnTenantRectification(r.tenantId, r.id);
+          copied += 1;
+        } catch (err) {
+          this.logger.error(
+            `Rectificativa ${r.invoiceNumber} sin copiar: ${errorInfo(err).message}`,
+          );
+          const type = 'platform_invoice.copy_failed';
+          const title = `Rectificativa ${r.invoiceNumber} sin copiar`;
+          if ((await this.admin.superAdminNotification.count({ where: { type, title } })) > 0) {
+            return;
+          }
+          await this.admin.superAdminNotification
+            .create({
+              data: {
+                type,
+                title,
+                body: `El negocio propio la emitió, pero no aparece en Facturas emitidas ni la ve el tenant: ${errorInfo(err).message}. Se reintenta cada hora.`,
+                link: '/admin/platform-invoices',
+              },
+            })
+            .catch(() => undefined);
+        }
+      },
+    );
     return copied;
   }
 

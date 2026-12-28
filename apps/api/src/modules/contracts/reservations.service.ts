@@ -1074,8 +1074,15 @@ export class ReservationsService {
     });
     let expired = 0;
     for (const t of tenants) {
-      const res = await this.expireDue(t.tenantId);
-      expired += res.expired;
+      try {
+        const res = await this.expireDue(t.tenantId);
+        expired += res.expired;
+      } catch (err) {
+        // Un negocio que falla no deja retenidos los trasteros de los demás.
+        this.logger.error(
+          `[reservations] reservas caducadas de ${t.tenantId}: ${(err as Error).message}`,
+        );
+      }
     }
     return { expired };
   }
