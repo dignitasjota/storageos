@@ -11,6 +11,7 @@ import {
   type CashMovementKind,
 } from '@storageos/shared';
 
+import { lockCashDays } from '../../common/cash-day';
 import { assertFacilityAllowed } from '../../common/facility-scope';
 import { todayInTimezone, zonedDayStart, zonedNextDayStart } from '../../common/format';
 import { toCents } from '../../common/money';
@@ -93,6 +94,26 @@ const emptyByMethod = (): Record<CashMethodKey, number> => ({
   other: 0,
 });
 
+/** Desglose que se archiva con el cierre. */
+function closureBreakdown(summary: CashDaySummaryDto): CashClosureBreakdownDto {
+  return {
+    cashIn: summary.cash,
+    cashRefunds: summary.cashRefunds,
+    depositReturnsCash: summary.depositReturnsCash,
+    movementsIn: summary.movementsIn,
+    movementsOut: summary.movementsOut,
+    byMethod: {
+      cash: summary.cash,
+      card: summary.card,
+      sepaDebit: summary.sepaDebit,
+      bankTransfer: summary.bankTransfer,
+      bizum: summary.bizum,
+      other: summary.other,
+    },
+    movements: summary.movements.map((m) => ({ kind: m.kind, amount: m.amount, notes: m.notes })),
+  };
+}
+
 /** `YYYY-MM-DD` que existe en el calendario. */
 function isRealDate(s: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
@@ -160,25 +181,47 @@ export class CashService {
     }
   }
 
+  /**
+   * La caja que se pide: un local que existe y es de los suyos, o la global,
+   * que es de toda la empresa (quien solo ve unos locales tiene que elegir uno).
+   */
+  private async assertCashScope(
+    tenantId: string,
+    facilityId: string | null,
+    facilityScope: string[] | null | undefined,
+  ): Promise<void> {
+    if (!facilityId) {
+      if (!facilityScope) return;
+      throw new BadRequestException({
+        code: 'facility_required',
+        message: 'Elige un local: tu acceso está limitado a unos locales',
+      });
+    }
+    assertFacilityAllowed(facilityScope, facilityId);
+    await this.assertFacility(tenantId, facilityId);
+  }
+
   async getDaySummary(
     tenantId: string,
     date: string | undefined,
     facilityId?: string | null,
     facilityScope?: string[] | null,
   ): Promise<CashDaySummaryDto> {
-    // Un usuario restringido a ciertos locales no puede ver la caja GLOBAL (la de
-    // todos los locales): debe elegir uno de los suyos.
-    if (facilityScope && !facilityId) {
-      throw new BadRequestException({
-        code: 'facility_required',
-        message: 'Elige un local: tu acceso está limitado a unos locales',
-      });
-    }
-    if (facilityId) {
-      assertFacilityAllowed(facilityScope, facilityId);
-      await this.assertFacility(tenantId, facilityId);
-    }
+    await this.assertCashScope(tenantId, facilityId ?? null, facilityScope);
     const { day, tz } = await this.resolveDay(tenantId, date);
+    return this.prisma.withTenant(
+      (tx) => this.computeDaySummary(tx, day, tz, facilityId ?? null),
+      tenantId,
+    );
+  }
+
+  /** El resumen de un día ya comprobado, dentro de la transacción de quien lo pide. */
+  private async computeDaySummary(
+    tx: Prisma.TransactionClient,
+    day: string,
+    tz: string,
+    facilityId: string | null,
+  ): Promise<CashDaySummaryDto> {
     const gte = zonedDayStart(day, tz);
     const lt = zonedNextDayStart(day, tz);
 
@@ -232,108 +275,104 @@ export class CashService {
       cashPayments,
       cashRefunds,
       depositReturnRows,
-    ] = await this.prisma.withTenant(
-      (tx) =>
-        Promise.all([
-          tx.payment.groupBy({
-            by: ['methodType'],
-            where: incomeWhere,
-            _sum: { amount: true },
-            _count: { _all: true },
-          }),
-          // Devoluciones del día por la forma en que salió el dinero (una
-          // devolución como saldo a favor no tiene forma: no sale dinero).
-          tx.invoiceRefund.groupBy({
-            by: ['method'],
-            where: {
-              createdAt: { gte, lt },
-              method: { not: null },
-              ...(invoiceOfFacility ? { invoice: invoiceOfFacility } : {}),
-            },
-            _sum: { amount: true },
-          }),
-          tx.payment.aggregate({
-            where: {
-              returnedAt: { gte, lt },
-              ...(invoiceOfFacility ? { invoice: invoiceOfFacility } : {}),
-            },
-            _sum: { amount: true },
-          }),
-          // Fianzas devueltas en efectivo ese día (el día que se indicó al
-          // liquidar o, si no, el de la liquidación).
-          tx.contract.aggregate({
-            where: depositReturnWhere,
-            _sum: { depositReturnedAmount: true },
-          }),
-          tx.cashClosure.findFirst({
-            where: { closureDate: dayDate, facilityId: facilityId ?? null, reopenedAt: null },
-            include: CLOSURE_INCLUDE,
-          }),
-          tx.cashMovement.findMany({
-            where: movementWhere,
-            include: MOVEMENT_INCLUDE,
-            orderBy: { createdAt: 'asc' },
-          }),
-          // El último fondo de apertura de esta caja, para proponerlo.
-          tx.cashMovement.findFirst({
-            where: {
-              kind: 'opening_float',
-              facilityId: facilityId ?? null,
-              movementDate: { lte: dayDate },
-            },
-            orderBy: [{ movementDate: 'desc' }, { createdAt: 'desc' }],
-            select: { amount: true },
-          }),
-          // Cada apunte de efectivo del día, con su inquilino y su factura.
-          tx.payment.findMany({
-            where: { ...incomeWhere, methodType: 'cash' },
-            select: {
-              amount: true,
-              paidAt: true,
-              customerId: true,
-              customer: { select: CUSTOMER_NAME },
-              invoice: { select: { id: true, invoiceNumber: true, contractId: true } },
-            },
-            orderBy: { paidAt: 'desc' },
-            take: 200,
-          }),
-          tx.invoiceRefund.findMany({
-            where: {
-              createdAt: { gte, lt },
-              method: 'cash',
-              ...(invoiceOfFacility ? { invoice: invoiceOfFacility } : {}),
-            },
-            select: {
-              amount: true,
-              createdAt: true,
-              invoice: {
-                select: {
-                  id: true,
-                  invoiceNumber: true,
-                  contractId: true,
-                  customerId: true,
-                  customer: { select: CUSTOMER_NAME },
-                },
-              },
-            },
-            orderBy: { createdAt: 'desc' },
-            take: 200,
-          }),
-          tx.contract.findMany({
-            where: depositReturnWhere,
+    ] = await Promise.all([
+      tx.payment.groupBy({
+        by: ['methodType'],
+        where: incomeWhere,
+        _sum: { amount: true },
+        _count: { _all: true },
+      }),
+      // Devoluciones del día por la forma en que salió el dinero (una
+      // devolución como saldo a favor no tiene forma: no sale dinero).
+      tx.invoiceRefund.groupBy({
+        by: ['method'],
+        where: {
+          createdAt: { gte, lt },
+          method: { not: null },
+          ...(invoiceOfFacility ? { invoice: invoiceOfFacility } : {}),
+        },
+        _sum: { amount: true },
+      }),
+      tx.payment.aggregate({
+        where: {
+          returnedAt: { gte, lt },
+          ...(invoiceOfFacility ? { invoice: invoiceOfFacility } : {}),
+        },
+        _sum: { amount: true },
+      }),
+      // Fianzas devueltas en efectivo ese día (el día que se indicó al
+      // liquidar o, si no, el de la liquidación).
+      tx.contract.aggregate({
+        where: depositReturnWhere,
+        _sum: { depositReturnedAmount: true },
+      }),
+      tx.cashClosure.findFirst({
+        where: { closureDate: dayDate, facilityId: facilityId ?? null, reopenedAt: null },
+        include: CLOSURE_INCLUDE,
+      }),
+      tx.cashMovement.findMany({
+        where: movementWhere,
+        include: MOVEMENT_INCLUDE,
+        orderBy: { createdAt: 'asc' },
+      }),
+      // El último fondo de apertura de esta caja, para proponerlo.
+      tx.cashMovement.findFirst({
+        where: {
+          kind: 'opening_float',
+          facilityId: facilityId ?? null,
+          movementDate: { lte: dayDate },
+        },
+        orderBy: [{ movementDate: 'desc' }, { createdAt: 'desc' }],
+        select: { amount: true },
+      }),
+      // Cada apunte de efectivo del día, con su inquilino y su factura.
+      tx.payment.findMany({
+        where: { ...incomeWhere, methodType: 'cash' },
+        select: {
+          amount: true,
+          paidAt: true,
+          customerId: true,
+          customer: { select: CUSTOMER_NAME },
+          invoice: { select: { id: true, invoiceNumber: true, contractId: true } },
+        },
+        orderBy: { paidAt: 'desc' },
+        take: 200,
+      }),
+      tx.invoiceRefund.findMany({
+        where: {
+          createdAt: { gte, lt },
+          method: 'cash',
+          ...(invoiceOfFacility ? { invoice: invoiceOfFacility } : {}),
+        },
+        select: {
+          amount: true,
+          createdAt: true,
+          invoice: {
             select: {
               id: true,
-              depositReturnedAmount: true,
-              depositSettledAt: true,
-              depositReturnedOn: true,
+              invoiceNumber: true,
+              contractId: true,
               customerId: true,
               customer: { select: CUSTOMER_NAME },
             },
-            take: 200,
-          }),
-        ]),
-      tenantId,
-    );
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 200,
+      }),
+      tx.contract.findMany({
+        where: depositReturnWhere,
+        select: {
+          id: true,
+          depositReturnedAmount: true,
+          depositSettledAt: true,
+          depositReturnedOn: true,
+          customerId: true,
+          customer: { select: CUSTOMER_NAME },
+        },
+        take: 200,
+      }),
+    ]);
 
     const incomeCents = emptyByMethod();
     let count = 0;
@@ -433,72 +472,55 @@ export class CashService {
     meta: RequestMeta;
   }): Promise<CashClosureDto> {
     const facilityId = args.input.facilityId ?? null;
-    // El resumen comprueba el día, el local y el alcance.
-    const summary = await this.getDaySummary(
-      args.tenantId,
-      args.input.date,
-      facilityId,
-      args.facilityScope,
-    );
-    if (summary.closure) {
-      throw new ConflictException({
-        code: 'day_already_closed',
-        message: 'La caja de ese día ya está cerrada',
-      });
-    }
-    const expectedCents = toCents(summary.expectedCash);
+    await this.assertCashScope(args.tenantId, facilityId, args.facilityScope);
+    const { day, tz } = await this.resolveDay(args.tenantId, args.input.date);
     const countedCents = toCents(args.input.countedCash);
-    const differenceCents = countedCents - expectedCents;
     // El recuento por billetes y monedas tiene que dar lo contado.
     const denominations = args.input.denominations
       ? Object.fromEntries(Object.entries(args.input.denominations).filter(([, n]) => n > 0))
       : null;
-    if (denominations && denominationsTotalCents(denominations) !== countedCents) {
-      throw new BadRequestException({
-        code: 'denominations_mismatch',
-        message: 'El recuento por billetes y monedas no suma el efectivo contado',
-      });
-    }
-    const breakdown: CashClosureBreakdownDto = {
-      cashIn: summary.cash,
-      cashRefunds: summary.cashRefunds,
-      depositReturnsCash: summary.depositReturnsCash,
-      movementsIn: summary.movementsIn,
-      movementsOut: summary.movementsOut,
-      byMethod: {
-        cash: summary.cash,
-        card: summary.card,
-        sepaDebit: summary.sepaDebit,
-        bankTransfer: summary.bankTransfer,
-        bizum: summary.bizum,
-        other: summary.other,
-      },
-      movements: summary.movements.map((m) => ({
-        kind: m.kind,
-        amount: m.amount,
-        notes: m.notes,
-      })),
-    };
 
-    const created = await this.prisma
+    // El arqueo y el cierre van en la misma transacción, con el turno de la caja
+    // de ese día: un cobro en efectivo a la vez entra en lo esperado o, si llega
+    // después, recibe el 409 de caja cerrada.
+    const { created, expectedCents } = await this.prisma
       .withTenant(
-        (tx) =>
-          tx.cashClosure.create({
+        async (tx) => {
+          await lockCashDays(tx, args.tenantId, [this.closureDay(day)], 'closure');
+          const summary = await this.computeDaySummary(tx, day, tz, facilityId);
+          if (summary.closure) {
+            throw new ConflictException({
+              code: 'day_already_closed',
+              message: 'La caja de ese día ya está cerrada',
+            });
+          }
+          if (denominations && denominationsTotalCents(denominations) !== countedCents) {
+            throw new BadRequestException({
+              code: 'denominations_mismatch',
+              message: 'El recuento por billetes y monedas no suma el efectivo contado',
+            });
+          }
+          const expectedCents = toCents(summary.expectedCash);
+          const created = await tx.cashClosure.create({
             data: {
               tenantId: args.tenantId,
               facilityId,
-              closureDate: this.closureDay(summary.date),
+              closureDate: this.closureDay(day),
               expectedCash: expectedCents / 100,
               countedCash: countedCents / 100,
-              difference: differenceCents / 100,
+              difference: (countedCents - expectedCents) / 100,
               notes: args.input.notes?.trim() || null,
               closedByUserId: args.userId,
               ...(denominations ? { denominations } : {}),
-              breakdown: breakdown as unknown as Prisma.InputJsonValue,
+              breakdown: closureBreakdown(summary) as unknown as Prisma.InputJsonValue,
             },
             include: CLOSURE_INCLUDE,
-          }),
+          });
+          return { created, expectedCents };
+        },
         args.tenantId,
+        // Puede esperar a un movimiento que se está registrando.
+        { timeout: 20_000 },
       )
       .catch((err: unknown) => {
         // Índice único parcial: cierre concurrente del mismo ámbito → 409.
@@ -517,11 +539,11 @@ export class CashService {
       entityType: 'CashClosure',
       entityId: created.id,
       changes: {
-        date: summary.date,
+        date: day,
         facilityId,
         expected: expectedCents / 100,
         counted: countedCents / 100,
-        difference: differenceCents / 100,
+        difference: (countedCents - expectedCents) / 100,
       },
       ipAddress: args.meta.ipAddress ?? null,
       userAgent: args.meta.userAgent ?? null,
@@ -661,16 +683,7 @@ export class CashService {
     meta: RequestMeta;
   }): Promise<CashMovementDto> {
     const facilityId = args.input.facilityId ?? null;
-    if (args.facilityScope && !facilityId) {
-      throw new BadRequestException({
-        code: 'facility_required',
-        message: 'Elige un local: tu acceso está limitado a unos locales',
-      });
-    }
-    if (facilityId) {
-      assertFacilityAllowed(args.facilityScope, facilityId);
-      await this.assertFacility(args.tenantId, facilityId);
-    }
+    await this.assertCashScope(args.tenantId, facilityId, args.facilityScope);
     const { day } = await this.resolveDay(args.tenantId, args.input.date);
     const dayDate = this.closureDay(day);
     const created = await this.prisma.withTenant(async (tx) => {
@@ -755,6 +768,7 @@ export class CashService {
     dayDate: Date,
     facilityId: string | null,
   ): Promise<void> {
+    await lockCashDays(tx, tenantId, [dayDate], 'movement');
     const closed = await tx.cashClosure.findFirst({
       where: {
         tenantId,
