@@ -1,4 +1,5 @@
 import { getQueueToken } from '@nestjs/bullmq';
+import { SchedulerRegistry } from '@nestjs/schedule';
 import { PrismaClient } from '@storageos/database';
 
 import { AdminOpsHealthService } from '../src/modules/admin/admin-ops-health.service';
@@ -48,6 +49,9 @@ describe('Avisos al administrador: arreglos de la revisión (e2e)', () => {
     chat = app.get(ChatAlertsService);
     alerts = app.get(PlatformAlertsService);
     superAdmin = await seedSuperAdmin('alerts-fixes');
+    // Las pruebas hacen sus pasadas a mano: la tarea de cada 5 minutos se
+    // adelantaba y mandaba (o daba por avisado) lo que miran aquí.
+    app.get(SchedulerRegistry).getCronJob('security-alerts.scan').stop();
   });
 
   afterAll(async () => {
@@ -251,7 +255,10 @@ describe('Avisos al administrador: arreglos de la revisión (e2e)', () => {
 
     expect((await alerts.evaluateAndNotify()).sent).toBe(true);
 
-    const mail = await db.platformEmailLog.findFirstOrThrow({ where: { recipient: to } });
+    // Al mismo buzón llegan también otros avisos: se mira el diario.
+    const mail = await db.platformEmailLog.findFirstOrThrow({
+      where: { recipient: to, subject: { startsWith: '[TrasterOS] Aviso diario:' } },
+    });
     expect(mail.bodyHtml).toContain('verifica tu cuenta');
     expect(mail.bodyHtml).not.toContain('href="https://evil.example');
     expect(mail.bodyHtml).not.toMatch(/<li[^>]*>Stripe/);
