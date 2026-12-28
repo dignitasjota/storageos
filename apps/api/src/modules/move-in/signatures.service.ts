@@ -1433,6 +1433,7 @@ export class SignaturesService {
       // Pago en marcha (adeudo SEPA que liquida en días, remesa sin confirmar):
       // no se cancela. Se vuelve a mirar en la siguiente pasada; si el cobro
       // falla, la reserva caduca entonces.
+      if (await this.paidWithoutInvoice(c.tenantId, c.id)) continue;
       const inFlight = await this.admin.invoice.count({
         where: {
           tenantId: c.tenantId,
@@ -1474,6 +1475,21 @@ export class SignaturesService {
     }
     if (cancelled > 0) this.logger.log(`Bookings impagados expirados: ${cancelled}`);
     return { cancelled };
+  }
+
+  /** Pagó, pero su factura no se pudo emitir (sigue en borrador con el cobro). */
+  private async paidWithoutInvoice(tenantId: string, contractId: string): Promise<boolean> {
+    const count = await this.admin.forTenant(tenantId).invoice.count({
+      where: {
+        tenantId,
+        contractId,
+        kind: 'invoice',
+        status: 'draft',
+        amountPaid: { gt: 0 },
+        deletedAt: null,
+      },
+    });
+    return count > 0;
   }
 
   /** Cancela una reserva sin pagar: libera el trastero y anula sus facturas. */
@@ -1532,7 +1548,7 @@ export class SignaturesService {
         NOT: NO_PAYMENT_IN_FLIGHT,
       },
     });
-    if (inFlight > 0) {
+    if (inFlight > 0 || (await this.paidWithoutInvoice(tenantId, contractId))) {
       throw new ConflictException({
         code: 'payment_in_progress',
         message: 'Hay un cobro en marcha de esta reserva: espera a que se resuelva',
