@@ -303,9 +303,7 @@ export class InvoiceToolsService {
       args.paymentId,
       args.facilityScope,
     );
-    await this.assertCashDayOpen(args.tenantId, args.invoiceId, payment.methodType, [
-      payment.paidAt,
-    ]);
+    // Con la caja de ese día cerrada, `revertPayment` no deja deshacer uno en efectivo.
     const dto = await this.invoices.revertPayment({
       tenantId: args.tenantId,
       userId: args.userId,
@@ -344,14 +342,16 @@ export class InvoiceToolsService {
       });
     }
     const nextMethod = args.input.methodType ?? payment.methodType;
-    // Una caja cerrada no cambia: ni el día de antes ni el de ahora.
-    if (payment.methodType === 'cash' || nextMethod === 'cash') {
-      await this.assertCashDayOpen(args.tenantId, args.invoiceId, 'cash', [
-        payment.paidAt,
-        paidAt ?? payment.paidAt,
-      ]);
-    }
     await this.prisma.withTenant(async (tx) => {
+      // Una caja cerrada no cambia: ni el día de antes ni el de ahora.
+      if (payment.methodType === 'cash' || nextMethod === 'cash') {
+        await assertCashDayOpen(tx, {
+          tenantId: args.tenantId,
+          facilityId: await invoiceFacilityId(tx, args.invoiceId),
+          at: [payment.paidAt, paidAt ?? payment.paidAt],
+          what: 'un cobro en efectivo',
+        });
+      }
       await tx.payment.update({
         where: { id: args.paymentId },
         data: {
@@ -433,26 +433,6 @@ export class InvoiceToolsService {
       throw new BadRequestException({ code: 'payment_locked', message: lock });
     }
     return payment;
-  }
-
-  /** 409 si la caja de ese día (global o del local de la factura) ya se cerró. */
-  private async assertCashDayOpen(
-    tenantId: string,
-    invoiceId: string,
-    methodType: string,
-    days: (Date | null)[],
-  ): Promise<void> {
-    if (methodType !== 'cash') return;
-    await this.prisma.withTenant(
-      async (tx) =>
-        assertCashDayOpen(tx, {
-          tenantId,
-          facilityId: await invoiceFacilityId(tx, invoiceId),
-          at: days,
-          what: 'un cobro en efectivo',
-        }),
-      tenantId,
-    );
   }
 
   // -------------------------------------------------------------------------

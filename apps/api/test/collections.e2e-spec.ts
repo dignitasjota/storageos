@@ -464,7 +464,7 @@ describe('Collections / expedientes de impago (e2e)', () => {
     expect(inv.body.status).not.toBe('paid');
 
     const contract = await admin.contract.findUnique({ where: { id: contractId } });
-    expect(contract?.depositStatus).toBe('returned');
+    expect(contract?.depositStatus).toBe('partially_returned');
     expect(Number(contract?.depositReturnedAmount)).toBe(0);
     expect(contract?.depositSettledAt).not.toBeNull();
   });
@@ -512,7 +512,7 @@ describe('Collections / expedientes de impago (e2e)', () => {
     const inv = await request(app.getHttpServer()).get(`/invoices/${invoiceId}`).set(auth);
     expect(inv.body.amountPaid).toBe(80);
     const contract = await admin.contract.findUnique({ where: { id: contractId } });
-    expect(contract?.depositStatus).toBe('returned');
+    expect(contract?.depositStatus).toBe('partially_returned');
     expect(Number(contract?.depositReturnedAmount)).toBe(0);
   });
 
