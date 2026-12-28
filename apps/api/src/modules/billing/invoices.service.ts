@@ -142,7 +142,9 @@ export interface ManualPaymentArgs {
   meta: RequestMeta;
   /**
    * Registro a mano desde el panel: el mismo cobro dos veces en unos segundos
-   * es un doble clic (409), no dos cobros.
+   * es un doble clic (409), no dos cobros. Y si la factura se emite al cobrarse
+   * y no se puede emitir, no se registra (quien lo hace ve el motivo). Sin
+   * marcar es dinero que ya entró: se guarda siempre y se avisa al equipo.
    */
   rejectDuplicate?: boolean;
   /**
@@ -167,6 +169,36 @@ export interface ManualPaymentArgs {
    * abrió los lance, con ella confirmada.
    */
   joinTx?: { tx: Prisma.TransactionClient; afterCommit: (() => Promise<void>)[] };
+}
+
+/** Retención de IRPF: sobre la base de las líneas sujetas o exentas. */
+function withholdingCentsOf(
+  items: Pick<InvoiceItem, 'total' | 'taxAmount' | 'taxCategory'>[],
+  pct: number,
+): number {
+  if (pct <= 0) return 0;
+  const baseCents = items
+    .filter((it) => it.taxCategory === 'S1' || it.taxCategory.startsWith('E'))
+    .reduce((sum, it) => sum + toCents(it.total) - toCents(it.taxAmount), 0);
+  return Math.max(0, Math.round((baseCents * pct) / 100));
+}
+
+/** Justificante de fianza de un contrato (`createDepositReceipt`). */
+export interface DepositReceiptArgs {
+  tenantId: string;
+  userId: string | null;
+  contractId: string;
+  customerId: string;
+  contractNumber: string;
+  amount: number;
+  dueDate: Date | null;
+  bundledWithInvoiceId: string | null;
+  /**
+   * Va con el primer pago de una reserva online, que aún no se ha cobrado:
+   * queda «pendiente de pago» (sin PDF) hasta que entra el cobro. Si la
+   * reserva caduca, se anula sin haberse emitido.
+   */
+  awaitingPayment?: boolean;
 }
 
 /** Tipo fiscal de la línea: el indicado (validado) o el de por defecto según el tipo. */
@@ -542,6 +574,11 @@ export class InvoicesService {
      * la factura (la mensual bloquea el contrato). Si lanza, no se crea nada.
      */
     guard?: (tx: Prisma.TransactionClient) => Promise<void>;
+    /** Uso interno: lo que tiene que quedar guardado con la factura o no quedar. */
+    onCreated?: (
+      tx: Prisma.TransactionClient,
+      invoice: { id: string; total: Prisma.Decimal },
+    ) => Promise<void>;
     /** Uso interno: cobro de la suscripción que factura (único: no hay dos). */
     platformPaymentId?: string;
   }): Promise<InvoiceDto> {
@@ -636,6 +673,7 @@ export class InvoicesService {
             message: 'No hay serie por defecto configurada',
           });
         }
+        if (args.input.issueDate) await this.assertNotFuture(tx, new Date(args.input.issueDate));
         await args.guard?.(tx);
         // En draft NO se asigna invoiceNumber; se asigna al issue.
         const placeholderNumber = draftPlaceholderNumber();
@@ -647,7 +685,7 @@ export class InvoicesService {
           invoiceType === 'F2' && args.input.simplifiedJustification
             ? `[F2:${args.input.simplifiedJustification}]${baseNotes ? ` ${baseNotes}` : ''}`
             : baseNotes || null;
-        return tx.invoice.create({
+        const row = await tx.invoice.create({
           data: {
             tenantId: args.tenantId,
             ...(args.input.customerId ? { customerId: args.input.customerId } : {}),
@@ -682,6 +720,8 @@ export class InvoicesService {
           },
           include: this.includeRelations(),
         });
+        await args.onCreated?.(tx, row);
+        return row;
       }, args.tenantId)
       .catch((err: unknown) => {
         // Índice parcial invoices_recurring_period_unique: ya existe una F1 viva
@@ -870,7 +910,7 @@ export class InvoicesService {
    */
   /**
    * Antes de cobrar un borrador que se emite al pagarse: si después no se
-   * pudiera emitir (faltan datos fiscales, NIF, certificado…), el dinero
+   * pudiera emitir (faltan datos fiscales, NIF, certificado, fecha…), el dinero
    * quedaría cobrado sin factura. Lanza el mismo error que `issue`.
    */
   async assertCanIssue(tenantId: string, invoiceId: string): Promise<void> {
@@ -886,10 +926,74 @@ export class InvoicesService {
           billingPostalCode: true,
           billingCity: true,
           verifactuEnabled: true,
+          timezone: true,
         },
       });
       await this.assertIssuerReady(tx, existing, tenant);
+      const issueDate = this.issueDateOf(existing, tenant.timezone);
+      await this.assertIssueDateAllowed(tx, issueDate);
+      const mode = existing.ownerId ? 'app' : await this.invoicingMode.current(tx, tenantId);
+      if (mode !== 'app') return;
+      await this.series.assertActive(tx, existing.seriesId);
+      await this.assertAfterLastInSeries(tx, existing.seriesId, issueDate);
     }, tenantId);
+  }
+
+  /**
+   * Fecha con la que se emite: la elegida al crear el borrador o, si no, hoy en
+   * la zona del tenant (en UTC, a las 00:30 del día 1 la factura caía en el mes
+   * —o trimestre— anterior). Lo que se emite al cobrarse lleva siempre la fecha
+   * de hoy, aunque un intento anterior dejara otra; con el documento ya creado
+   * en Holded, la suya.
+   */
+  private issueDateOf(
+    invoice: { issueDate: Date | null; issueOnPayment: boolean; holdedDocumentId: string | null },
+    timezone: string,
+  ): Date {
+    const stored = invoice.issueOnPayment && !invoice.holdedDocumentId ? null : invoice.issueDate;
+    return stored ?? todayInTimezone(timezone);
+  }
+
+  /**
+   * Una factura con fecha futura pasaría la serie a esa fecha y no se podría
+   * emitir ninguna otra hasta que llegara.
+   */
+  private async assertNotFuture(tx: Prisma.TransactionClient, date: Date): Promise<void> {
+    const tenant = await tx.tenant.findFirst({ select: { timezone: true } });
+    const today = todayInTimezone(tenant?.timezone ?? 'Europe/Madrid');
+    if (ymd(date) <= ymd(today)) return;
+    throw new BadRequestException({
+      code: 'issue_date_in_future',
+      message: `La fecha de emisión (${ymd(date)}) no puede ser posterior a hoy`,
+    });
+  }
+
+  /** Ni futura ni dentro de un trimestre cerrado en Fiscalidad. */
+  private async assertIssueDateAllowed(tx: Prisma.TransactionClient, date: Date): Promise<void> {
+    await this.assertNotFuture(tx, date);
+    await assertFiscalPeriodOpen(tx, [date], 'una factura con fecha de ese trimestre', 'emitir');
+  }
+
+  /**
+   * La numeración va en orden de fecha: no se emite con una fecha anterior a la
+   * última factura de la serie. Las anuladas por error no cuentan (si no, una
+   * emitida con la fecha equivocada bloquearía la serie aunque se anulara).
+   */
+  private async assertAfterLastInSeries(
+    tx: Prisma.TransactionClient,
+    seriesId: string,
+    issueDate: Date,
+  ): Promise<void> {
+    const last = await tx.invoice.findFirst({
+      where: { seriesId, sequenceNumber: { gt: 0 }, issueDate: { not: null }, voidedAt: null },
+      orderBy: { issueDate: 'desc' },
+      select: { issueDate: true, invoiceNumber: true },
+    });
+    if (!last?.issueDate || issueDate >= last.issueDate) return;
+    throw new BadRequestException({
+      code: 'issue_date_before_last',
+      message: `La fecha de emisión no puede ser anterior a la de la última factura de la serie (${last.invoiceNumber}, ${ymd(last.issueDate)})`,
+    });
   }
 
   /**
@@ -901,6 +1005,7 @@ export class InvoicesService {
     tenantId: string;
     invoiceId: string;
     userId?: string | null;
+    silentPaidEvent?: boolean;
   }): Promise<void> {
     const row = await this.prisma.withTenant(
       (tx) =>
@@ -923,12 +1028,12 @@ export class InvoicesService {
         invoiceId: args.invoiceId,
         meta: {},
         settleZero: false,
+        ...(args.silentPaidEvent ? { silentPaidEvent: true } : {}),
       });
     } catch (err) {
       // Otro cobro la emitió a la vez: ya está.
-      if ((err as { response?: { code?: string } })?.response?.code === 'invoice_already_issued') {
-        return;
-      }
+      const code = (err as { response?: { code?: string } })?.response?.code;
+      if (code === 'invoice_already_issued' || code === 'invalid_invoice_transition') return;
       throw err;
     }
   }
@@ -947,6 +1052,8 @@ export class InvoicesService {
      * (el acceso espera a que se pague la fianza).
      */
     settleZero?: boolean;
+    /** Ya cobrada al emitirse: el aviso de pagada lo da quien reparte el cobro. */
+    silentPaidEvent?: boolean;
     /**
      * Uso interno: cambios que van en la misma transacción que la emisión (el
      * traspaso del cobro a una sustitutiva). Con el borrador ya bloqueado; si
@@ -1008,7 +1115,13 @@ export class InvoicesService {
       await lockInvoiceRow(tx, args.invoiceId);
       const fresh = await tx.invoice.findUnique({
         where: { id: args.invoiceId },
-        select: { status: true },
+        select: {
+          status: true,
+          issueDate: true,
+          issueOnPayment: true,
+          holdedDocumentId: true,
+          amountPaid: true,
+        },
       });
       if (fresh?.status !== 'draft') {
         throw new ConflictException({
@@ -1022,7 +1135,8 @@ export class InvoicesService {
           where: { id: args.invoiceId },
           select: { amountPaid: true },
         });
-        existing.amountPaid = after.amountPaid;
+        // El cobro traspasado cuenta como ya cobrado.
+        fresh.amountPaid = after.amountPaid;
       }
       if (existing.rectifiesInvoiceId) {
         const method = (existing.correctionMethod ?? 'by_differences') as CorrectionMethodValue;
@@ -1063,16 +1177,17 @@ export class InvoicesService {
           )?.invoiceDueDays ?? null)
         : null;
       const dueDays = customerDays ?? tenant.invoiceDueDays;
-      // Fecha de emisión = hoy en la zona del tenant (en UTC, a las 00:30 del
-      // día 1 la factura caía en el mes —o trimestre— anterior).
-      const issueDate = existing.issueDate ?? todayInTimezone(tenant.timezone);
+      const issueDate = this.issueDateOf(fresh, tenant.timezone);
+      // Lo que ya numeró Holded se comprobó antes de crearlo allí: ahora solo
+      // queda anotarlo.
+      if (!fromHolded || args.holdedDocument) await this.assertIssueDateAllowed(tx, issueDate);
       const total = Number(existing.total);
       // Rectificativa de abono: no se cobra ni se reclama (queda saldada al
       // emitirse; el dinero, si lo hay, se devuelve aparte).
       const isCredit = total < 0;
       // Borrador que se emite al cobrarse y cuyo cobro ya entró (la emisión
       // falló al cobrar y se hace después): queda pagada.
-      prepaid = !isCredit && total > 0 && toCents(Number(existing.amountPaid)) >= toCents(total);
+      prepaid = !isCredit && total > 0 && toCents(fresh.amountPaid) >= toCents(total);
       const settled = isCredit || settledZero;
 
       if (fromHolded) {
@@ -1102,13 +1217,10 @@ export class InvoicesService {
           include: this.includeRelations(),
         });
         const holdedWithheld =
-          settled || prepaid
-            ? holdedRow
-            : await this.applyCreditBalance(
-                tx,
-                args.tenantId,
-                await this.applyWithholding(tx, args.tenantId, holdedRow),
-              );
+          settled || prepaid ? holdedRow : await this.applyDiscounts(tx, args.tenantId, holdedRow);
+        if (!settled && holdedWithheld.status === 'paid' && toCents(fresh.amountPaid) > 0) {
+          prepaid = true;
+        }
         if (isCredit && existing.rectifiesInvoiceId) {
           compensatedOriginal = await this.compensateWithCredit(tx, {
             tenantId: args.tenantId,
@@ -1127,17 +1239,7 @@ export class InvoicesService {
       );
       // La numeración va en orden de fecha: no se emite con una fecha anterior
       // a la última factura de la serie (la serie ya está bloqueada).
-      const lastInSeries = await tx.invoice.findFirst({
-        where: { seriesId: existing.seriesId, sequenceNumber: { gt: 0 }, issueDate: { not: null } },
-        orderBy: { issueDate: 'desc' },
-        select: { issueDate: true, invoiceNumber: true },
-      });
-      if (lastInSeries?.issueDate && issueDate < lastInSeries.issueDate) {
-        throw new BadRequestException({
-          code: 'issue_date_before_last',
-          message: `La fecha de emisión no puede ser anterior a la de la última factura de la serie (${lastInSeries.invoiceNumber}, ${lastInSeries.issueDate.toISOString().slice(0, 10)})`,
-        });
-      }
+      await this.assertAfterLastInSeries(tx, existing.seriesId, issueDate);
       const invoiceNumber = this.series.formatInvoiceNumber(series, sequenceNumber, issueDate);
       const dueDate = existing.dueDate ?? this.computeDefaultDueDate(issueDate, dueDays);
 
@@ -1211,13 +1313,8 @@ export class InvoicesService {
       // Retención de IRPF del contrato (si el inquilino la practica) y, después,
       // su saldo a favor (una devolución que se quedó para la próxima factura).
       const row =
-        settled || prepaid
-          ? issuedRow
-          : await this.applyCreditBalance(
-              tx,
-              args.tenantId,
-              await this.applyWithholding(tx, args.tenantId, issuedRow),
-            );
+        settled || prepaid ? issuedRow : await this.applyDiscounts(tx, args.tenantId, issuedRow);
+      if (!settled && row.status === 'paid' && toCents(fresh.amountPaid) > 0) prepaid = true;
       // Un abono por diferencias sobre una factura con importe pendiente lo
       // compensa: la original deja de reclamar lo abonado.
       if (
@@ -1242,7 +1339,12 @@ export class InvoicesService {
       total: number;
       fullyPaid: boolean;
     } | null;
-    if (!settledZero && toCents(Number(existing.total)) > 0 && updated.status === 'paid') {
+    if (
+      !settledZero &&
+      !prepaid &&
+      toCents(Number(existing.total)) > 0 &&
+      updated.status === 'paid'
+    ) {
       // Saldada entera con el saldo a favor del inquilino: como pagada, sin el
       // correo de «pago recibido» (no ha pagado nada ahora).
       this.events.emit(DOMAIN_EVENTS.invoice_paid, {
@@ -1261,7 +1363,7 @@ export class InvoicesService {
         },
       } satisfies DomainEventPayload);
     }
-    if (prepaid && updated.status === 'paid') {
+    if (prepaid && updated.status === 'paid' && !args.silentPaidEvent) {
       // El cobro ya había entrado (la emisión falló al cobrar): ahora sí es una
       // factura pagada, con su correo de «pago recibido» y el acceso.
       const customer = updated.customerId
@@ -1409,6 +1511,11 @@ export class InvoicesService {
           method: 'by_differences',
         });
       }
+      const tenant = await tx.tenant.findUniqueOrThrow({
+        where: { id: tenantId },
+        select: { timezone: true },
+      });
+      await this.assertIssueDateAllowed(tx, this.issueDateOf(existing, tenant.timezone));
       await tx.invoice.updateMany({
         where: { id: existing.id, status: 'draft' },
         data: { holdedSyncState: 'awaiting_holded', issuedBy: 'holded' },
@@ -1488,7 +1595,13 @@ export class InvoicesService {
       await lockInvoiceRow(tx, existing.id);
       const fresh = await tx.invoice.findUniqueOrThrow({
         where: { id: existing.id },
-        select: { status: true, holdedSyncState: true, holdedDocumentId: true, issueDate: true },
+        select: {
+          status: true,
+          holdedSyncState: true,
+          holdedDocumentId: true,
+          issueDate: true,
+          issueOnPayment: true,
+        },
       });
       if (fresh.status !== 'draft') {
         throw new ConflictException({
@@ -1516,7 +1629,8 @@ export class InvoicesService {
           where: { id: tenantId },
           select: { timezone: true, invoiceDueDays: true },
         });
-        const issueDate = fresh.issueDate ?? todayInTimezone(tenant.timezone);
+        const issueDate = this.issueDateOf(fresh, tenant.timezone);
+        await this.assertIssueDateAllowed(tx, issueDate);
         await tx.invoice.update({
           where: { id: existing.id },
           data: {
@@ -1533,6 +1647,25 @@ export class InvoicesService {
     try {
       return await this.holdedSync.issueDocument(tenantId, existing.id, cfg);
     } catch (err) {
+      // Holded no creó nada: la fecha de este intento no se queda en el borrador
+      // (al repetirlo otro día saldría con una fecha pasada).
+      await this.prisma
+        .withTenant(
+          (tx) =>
+            tx.invoice.updateMany({
+              where: {
+                id: existing.id,
+                status: 'draft',
+                holdedDocumentId: null,
+                holdedSyncState: null,
+              },
+              data: { issueDate: existing.issueDate, dueDate: existing.dueDate },
+            }),
+          tenantId,
+        )
+        .catch((e: unknown) =>
+          this.logger.warn(`[invoices] fecha de ${existing.id} sin restaurar: ${String(e)}`),
+        );
       throw new BadGatewayException({
         code: 'holded_issue_failed',
         message: `No se pudo emitir la factura en Holded: ${err instanceof Error ? err.message : 'error desconocido'}`,
@@ -2536,6 +2669,16 @@ export class InvoicesService {
       // SEPA, tarjeta sin respuesta): anularlo dejaría ese cobro sin factura.
       if (existing.issueOnPayment) {
         await lockInvoiceRow(tx, args.invoiceId);
+        const paid = await tx.invoice.findUniqueOrThrow({
+          where: { id: args.invoiceId },
+          select: { amountPaid: true },
+        });
+        if (isGreaterThan(paid.amountPaid, 0)) {
+          throw new BadRequestException({
+            code: 'invoice_has_payments',
+            message: 'Ya está cobrada y falta emitirla: emítela y, si procede, devuelve el cobro',
+          });
+        }
         if (await hasIncomingPayment(tx, args.invoiceId)) {
           throw new ConflictException({
             code: 'payment_in_progress',
@@ -2691,22 +2834,7 @@ export class InvoicesService {
    * Uno vivo por contrato: si ya lo tiene (otra petición a la vez, un doble
    * clic), devuelve ese en vez de crear otro.
    */
-  async createDepositReceipt(args: {
-    tenantId: string;
-    userId: string | null;
-    contractId: string;
-    customerId: string;
-    contractNumber: string;
-    amount: number;
-    dueDate: Date | null;
-    bundledWithInvoiceId: string | null;
-    /**
-     * Va con el primer pago de una reserva online, que aún no se ha cobrado:
-     * queda «pendiente de pago» (sin PDF) hasta que entra el cobro. Si la
-     * reserva caduca, se anula sin haberse emitido.
-     */
-    awaitingPayment?: boolean;
-  }): Promise<InvoiceDto> {
+  async createDepositReceipt(args: DepositReceiptArgs): Promise<InvoiceDto> {
     const series = await this.series.getDefault(args.tenantId);
     if (!series) {
       throw new BadRequestException({
@@ -2714,84 +2842,102 @@ export class InvoicesService {
         message: 'Crea una serie de facturación antes de cobrar fianzas',
       });
     }
+    const { receipt, existed } = await this.prisma.withTenant(
+      (tx) => this.insertDepositReceipt(tx, { ...args, seriesId: series.id }),
+      args.tenantId,
+    );
+    if (!existed) await this.depositReceiptCreated(args, receipt.id);
+    return this.toDto(receipt);
+  }
+
+  /**
+   * El justificante de fianza dentro de la transacción de quien llama (con la
+   * primera factura: o quedan los dos o ninguno), o el que ya tuviera el
+   * contrato. Al confirmarla, si es nuevo, hay que llamar a `depositReceiptCreated`.
+   */
+  async insertDepositReceipt(
+    tx: Prisma.TransactionClient,
+    args: DepositReceiptArgs & { seriesId: string },
+  ): Promise<{ receipt: InvoiceWithRelations; existed: boolean }> {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${args.tenantId}::text), hashtext(${`deposit-receipt:${args.contractId}`}::text))`;
+    const live = await tx.invoice.findFirst({
+      where: {
+        contractId: args.contractId,
+        kind: 'deposit_receipt',
+        deletedAt: null,
+        status: { not: 'cancelled' },
+      },
+      include: this.includeRelations(),
+      orderBy: { createdAt: 'desc' },
+    });
+    if (live) return { receipt: live, existed: true };
     const base = `FZ-${args.contractNumber}`;
-    const { created, existed } = await this.prisma.withTenant(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${args.tenantId}::text), hashtext(${`deposit-receipt:${args.contractId}`}::text))`;
-      const live = await tx.invoice.findFirst({
-        where: {
-          contractId: args.contractId,
-          kind: 'deposit_receipt',
-          deletedAt: null,
-          status: { not: 'cancelled' },
-        },
-        include: this.includeRelations(),
-        orderBy: { createdAt: 'desc' },
-      });
-      if (live) return { created: live, existed: true };
-      const taken = await tx.invoice.count({
-        where: { invoiceNumber: { startsWith: base } },
-      });
-      const ownerOfContract = await tx.contract.findFirst({
-        where: { id: args.contractId },
-        select: { ownerId: true },
-      });
-      const row = await tx.invoice.create({
-        data: {
-          tenantId: args.tenantId,
-          customerId: args.customerId,
-          contractId: args.contractId,
-          // Del propietario del contrato (para su liquidación), aunque no sea fiscal.
-          ...(ownerOfContract?.ownerId ? { ownerId: ownerOfContract.ownerId } : {}),
-          seriesId: series.id,
-          sequenceNumber: 0,
-          invoiceNumber: taken === 0 ? base : `${base}-${taken + 1}`,
-          kind: 'deposit_receipt',
-          ...(args.awaitingPayment
-            ? { status: 'draft' as const, issueOnPayment: true }
-            : {
-                status: 'issued' as const,
-                issueDate: new Date(),
-                ...(await frozenParties(tx, {
-                  tenantId: args.tenantId,
-                  ownerId: ownerOfContract?.ownerId ?? null,
-                  customerId: args.customerId,
-                })),
-              }),
-          invoiceType: 'F1',
-          ...(args.dueDate ? { dueDate: args.dueDate } : {}),
-          bundledWithInvoiceId: args.bundledWithInvoiceId,
-          subtotal: args.amount,
-          taxAmount: 0,
-          total: args.amount,
-          notes:
-            'Justificante de fianza: garantía reembolsable al terminar el contrato. No es una factura.',
-          items: {
-            create: [
-              {
+    const taken = await tx.invoice.count({
+      where: { invoiceNumber: { startsWith: base } },
+    });
+    const ownerOfContract = await tx.contract.findFirst({
+      where: { id: args.contractId },
+      select: { ownerId: true },
+    });
+    const receipt = await tx.invoice.create({
+      data: {
+        tenantId: args.tenantId,
+        customerId: args.customerId,
+        contractId: args.contractId,
+        // Del propietario del contrato (para su liquidación), aunque no sea fiscal.
+        ...(ownerOfContract?.ownerId ? { ownerId: ownerOfContract.ownerId } : {}),
+        seriesId: args.seriesId,
+        sequenceNumber: 0,
+        invoiceNumber: taken === 0 ? base : `${base}-${taken + 1}`,
+        kind: 'deposit_receipt',
+        ...(args.awaitingPayment
+          ? { status: 'draft' as const, issueOnPayment: true }
+          : {
+              status: 'issued' as const,
+              issueDate: new Date(),
+              ...(await frozenParties(tx, {
                 tenantId: args.tenantId,
-                description: `Fianza del contrato ${args.contractNumber}`,
-                quantity: 1,
-                unitPrice: args.amount,
-                taxRate: 0,
-                taxAmount: 0,
-                total: args.amount,
-                relatedContractId: args.contractId,
-                position: 0,
-              },
-            ],
-          },
+                ownerId: ownerOfContract?.ownerId ?? null,
+                customerId: args.customerId,
+              })),
+            }),
+        invoiceType: 'F1',
+        ...(args.dueDate ? { dueDate: args.dueDate } : {}),
+        bundledWithInvoiceId: args.bundledWithInvoiceId,
+        subtotal: args.amount,
+        taxAmount: 0,
+        total: args.amount,
+        notes:
+          'Justificante de fianza: garantía reembolsable al terminar el contrato. No es una factura.',
+        items: {
+          create: [
+            {
+              tenantId: args.tenantId,
+              description: `Fianza del contrato ${args.contractNumber}`,
+              quantity: 1,
+              unitPrice: args.amount,
+              taxRate: 0,
+              taxAmount: 0,
+              total: args.amount,
+              relatedContractId: args.contractId,
+              position: 0,
+            },
+          ],
         },
-        include: this.includeRelations(),
-      });
-      return { created: row, existed: false };
-    }, args.tenantId);
-    if (existed) return this.toDto(created);
+      },
+      include: this.includeRelations(),
+    });
+    return { receipt, existed: false };
+  }
+
+  /** Registro de actividad y PDF de un justificante de fianza recién creado. */
+  async depositReceiptCreated(args: DepositReceiptArgs, invoiceId: string): Promise<void> {
     await this.audit.write({
       tenantId: args.tenantId,
       userId: args.userId,
       action: 'invoice.deposit_receipt_created',
       entityType: 'Invoice',
-      entityId: created.id,
+      entityId: invoiceId,
       changes: { contractId: args.contractId, amount: args.amount },
       ipAddress: null,
       userAgent: null,
@@ -2800,10 +2946,9 @@ export class InvoicesService {
     if (!args.awaitingPayment) {
       this.events.emit(INVOICE_PDF_REQUESTED, {
         tenantId: args.tenantId,
-        invoiceId: created.id,
+        invoiceId,
       } satisfies InvoicePdfRequestedPayload);
     }
-    return this.toDto(created);
   }
 
   /**
@@ -3119,7 +3264,7 @@ export class InvoicesService {
   /**
    * Justificantes de fianza que esperaban al pago de su reserva: pasan a
    * cobrables (con su fecha y su PDF) al entrar el cobro o emitirse la factura
-   * con la que van.
+   * con la que van. Sin vencimiento propio, toman el de esa factura.
    */
   private async releasePendingReceipts(
     tenantId: string,
@@ -3134,7 +3279,13 @@ export class InvoicesService {
           issueOnPayment: true,
           deletedAt: null,
         },
-        select: { id: true, ownerId: true, customerId: true },
+        select: {
+          id: true,
+          ownerId: true,
+          customerId: true,
+          dueDate: true,
+          bundledWithInvoice: { select: { dueDate: true } },
+        },
       });
       const out: string[] = [];
       for (const r of pending) {
@@ -3145,7 +3296,12 @@ export class InvoicesService {
         });
         const moved = await tx.invoice.updateMany({
           where: { id: r.id, status: 'draft' },
-          data: { status: 'issued', issueDate: new Date(), ...parties },
+          data: {
+            status: 'issued',
+            issueDate: new Date(),
+            dueDate: r.dueDate ?? r.bundledWithInvoice?.dueDate ?? null,
+            ...parties,
+          },
         });
         if (moved.count === 1) out.push(r.id);
       }
@@ -3688,36 +3844,42 @@ export class InvoicesService {
       });
     }
     // Primera factura de una reserva online: se emite al cobrarse (con la fecha
-    // de hoy). Antes, lo que no depende de la factura emitida: que el importe
-    // quepa y, en efectivo, que la caja de ese día siga abierta.
+    // de hoy). Antes se comprueba el cobro entero: si no se admite, no queda una
+    // factura emitida y numerada sin él.
+    const strict = args.rejectDuplicate === true;
+    let issueError: unknown = null;
     if (existing.status === 'draft' && existing.issueOnPayment) {
-      if (isGreaterThan(addAmounts(existing.amountPaid, amount), Number(existing.total))) {
-        throw new BadRequestException({
-          code: 'overpayment',
-          message: 'El importe excede el pendiente',
+      const issueFirst = await this.prisma.withTenant(async (tx) => {
+        await lockInvoiceRow(tx, args.invoiceId);
+        const fresh = await tx.invoice.findUniqueOrThrow({
+          where: { id: args.invoiceId },
+          include: { items: true },
         });
+        if (fresh.status !== 'draft') return false;
+        await this.assertNoteNotApplied(tx, args);
+        const plan = await this.assertManualPaymentFits(tx, args, paidAt, fresh);
+        return !plan.beforeIssue;
+      }, args.tenantId);
+      if (issueFirst) {
+        try {
+          await this.issueOnPaymentReceived({
+            tenantId: args.tenantId,
+            invoiceId: args.invoiceId,
+            userId: args.userId,
+          });
+        } catch (err) {
+          // Quien lo registra a mano ve el motivo y lo repite. El dinero que ya
+          // entró por otra vía se guarda igual, en el borrador.
+          if (strict) throw err;
+          issueError = err;
+        }
       }
-      if (args.input.methodType === 'cash') {
-        await this.prisma.withTenant(
-          async (tx) =>
-            assertCashDayOpen(tx, {
-              tenantId: args.tenantId,
-              facilityId: await invoiceFacilityId(tx, args.invoiceId),
-              at: [paidAt],
-              what: 'un cobro en efectivo',
-            }),
-          args.tenantId,
-        );
-      }
-      await this.issueOnPaymentReceived({
-        tenantId: args.tenantId,
-        invoiceId: args.invoiceId,
-        userId: args.userId,
-      });
     }
     let total = 0;
     let fullyPaid = false;
     let paymentId = '';
+    // El cobro entra antes que la factura: queda en el borrador.
+    let onDraft = false;
 
     // Todas las comprobaciones de importe se hacen DENTRO de la transacción,
     // sobre la fila bloqueada: dos cobros a la vez (Redsys + el staff, remesa SEPA
@@ -3726,106 +3888,22 @@ export class InvoicesService {
     // el «pagado» sumado de menos, o un sobrecobro que pasa el control).
     const register = async (tx: Prisma.TransactionClient) => {
       await lockInvoiceRow(tx, args.invoiceId);
-      if (args.onceByNote && args.input.notes) {
-        const applied = await tx.payment.count({
-          where: { invoiceId: args.invoiceId, gateway: 'manual', notes: args.input.notes.trim() },
-        });
-        if (applied > 0) {
-          throw new ConflictException({
-            code: 'payment_already_applied',
-            message: 'Ese cobro ya está registrado en la factura',
-          });
-        }
-      }
+      await this.assertNoteNotApplied(tx, args);
       const fresh = await tx.invoice.findUniqueOrThrow({
         where: { id: args.invoiceId },
-        select: { status: true, total: true, amountPaid: true, customerId: true },
+        include: { items: true },
       });
-      if (fresh.status !== 'issued' && fresh.status !== 'overdue') {
+      onDraft = !strict && !args.joinTx && fresh.status === 'draft' && fresh.issueOnPayment;
+      if (fresh.status !== 'issued' && fresh.status !== 'overdue' && !onDraft) {
         throw new BadRequestException({
           code: 'invoice_not_payable',
           message: 'La factura no esta en estado pagable',
         });
       }
-      // Efectivo en un día con la caja ya cerrada: el arqueo dejaría de cuadrar.
-      if (args.input.methodType === 'cash') {
-        await assertCashDayOpen(tx, {
-          tenantId: args.tenantId,
-          facilityId: await invoiceFacilityId(tx, args.invoiceId),
-          at: [paidAt],
-          what: 'un cobro en efectivo',
-        });
-      }
       total = Number(fresh.total);
-      const newPaid = addAmounts(fresh.amountPaid, amount);
-      if (isGreaterThan(newPaid, total)) {
-        throw new BadRequestException({
-          code: 'overpayment',
-          message: 'El importe excede el pendiente',
-        });
-      }
-      fullyPaid = isAtLeast(newPaid, total);
-      if (args.rejectDuplicate) {
-        const twin = await tx.payment.findFirst({
-          where: {
-            invoiceId: args.invoiceId,
-            gateway: 'manual',
-            status: 'succeeded',
-            amount,
-            methodType: args.input.methodType,
-            createdAt: { gte: new Date(Date.now() - DUPLICATE_WINDOW_MS) },
-          },
-          select: { id: true },
-        });
-        if (twin) {
-          throw new ConflictException({
-            code: 'duplicate_payment',
-            message:
-              'Este cobro ya se ha registrado hace un momento. Si es otro, espera unos segundos.',
-          });
-        }
-      }
-      // Anti-doble-cobro: si hay un adeudo SEPA/tarjeta en curso (`processing`/
-      // `pending`) sobre la factura, marcar pagado a mano lo cobraría dos veces
-      // (el webhook confirmará el adeudo después). Se bloquea salvo marca explícita.
-      if (!args.input.overridePaymentInFlight) {
-        const gatewayInFlight = await tx.payment.count({
-          where: {
-            invoiceId: args.invoiceId,
-            // También Redsys: un cobro con tarjeta guardada sin respuesta del
-            // banco puede acabar cobrado (lo confirma su notificación).
-            gateway: { in: ['stripe', 'gocardless', 'redsys'] },
-            status: { in: ['pending', 'processing'] },
-          },
-        });
-        if (gatewayInFlight > 0) {
-          throw new ConflictException({
-            code: 'gateway_payment_in_progress',
-            message:
-              'Hay un adeudo SEPA/tarjeta en curso para esta factura. Confirma "pagar de otra forma" para registrar el cobro manual.',
-          });
-        }
-      }
-      if (!args.input.allowInSepaRemittance) {
-        await assertNotInSepaRemittance(tx, args.invoiceId);
-      }
-      // Pagos parciales solo en efectivo: por cualquier otra vía la factura se
-      // salda de una vez (evita cobros parciales fantasma por pasarela/transferencia).
-      // Excepciones: cobros bancarios reales ya confirmados (N43/SEPA) con
-      // `allowPartialNonCash`, y las cuotas de un plan de pagos activo (se
-      // pagan por transferencia o Bizum, como se le dijo al inquilino).
-      if (
-        isGreaterThan(total, newPaid) &&
-        args.input.methodType !== 'cash' &&
-        !args.input.allowPartialNonCash &&
-        !(await invoiceInActivePlan(tx, args.invoiceId))
-      ) {
-        throw new BadRequestException({
-          code: 'partial_only_cash',
-          message:
-            'Solo se admiten pagos parciales en efectivo; por otra vía debe saldarse el total',
-        });
-      }
+      const fits = await this.assertManualPaymentFits(tx, args, paidAt, fresh);
+      const { newPaid } = fits;
+      fullyPaid = fits.fullyPaid;
       // También en una F2 sin destinatario (pago sin cliente): así cuenta en
       // lo cobrado y en el cierre de caja.
       const created = await tx.payment.create({
@@ -3848,7 +3926,7 @@ export class InvoicesService {
         where: { id: args.invoiceId },
         data: {
           amountPaid: newPaid,
-          ...(fullyPaid ? { status: 'paid', paidAt } : {}),
+          ...(fullyPaid && !onDraft ? { status: 'paid', paidAt } : {}),
         },
         include: this.includeRelations(),
       });
@@ -3868,7 +3946,8 @@ export class InvoicesService {
         ipAddress: args.meta.ipAddress ?? null,
         userAgent: args.meta.userAgent ?? null,
       });
-      if (fullyPaid && !args.silentPaidEvent) {
+      // En un borrador, el aviso de pagada lo da la emisión.
+      if (fullyPaid && !onDraft && !args.silentPaidEvent) {
         const payload: DomainEventPayload = {
           tenantId: args.tenantId,
           entityType: 'invoice',
@@ -3888,7 +3967,158 @@ export class InvoicesService {
     };
     if (args.joinTx) args.joinTx.afterCommit.push(announce);
     else await announce();
+    if (onDraft) {
+      if (!issueError) {
+        await this.issueOnPaymentReceived({
+          tenantId: args.tenantId,
+          invoiceId: args.invoiceId,
+          userId: args.userId,
+          ...(args.silentPaidEvent ? { silentPaidEvent: true } : {}),
+        }).catch((err: unknown) => {
+          issueError = err ?? new Error('emisión fallida');
+        });
+      }
+      if (issueError) {
+        await this.noticePaidWithoutInvoice(args.tenantId, args.invoiceId, issueError);
+      }
+      return { invoice: await this.detail(args.tenantId, args.invoiceId), paymentId };
+    }
     return { invoice: this.toDto(updated), paymentId };
+  }
+
+  /** Cobro identificado por su nota (`onceByNote`): 409 si ya está en la factura. */
+  private async assertNoteNotApplied(
+    tx: Prisma.TransactionClient,
+    args: ManualPaymentArgs,
+  ): Promise<void> {
+    if (!args.onceByNote || !args.input.notes) return;
+    const applied = await tx.payment.count({
+      where: { invoiceId: args.invoiceId, gateway: 'manual', notes: args.input.notes.trim() },
+    });
+    if (applied === 0) return;
+    throw new ConflictException({
+      code: 'payment_already_applied',
+      message: 'Ese cobro ya está registrado en la factura',
+    });
+  }
+
+  /**
+   * ¿Admite la factura este cobro a mano? Con la fila bloqueada. En un borrador
+   * que se emite al cobrarse cuenta lo que descontará la emisión.
+   */
+  private async assertManualPaymentFits(
+    tx: Prisma.TransactionClient,
+    args: ManualPaymentArgs,
+    paidAt: Date,
+    invoice: Invoice & { items: InvoiceItem[] },
+  ): Promise<{ newPaid: number; fullyPaid: boolean; beforeIssue: boolean }> {
+    const { amount } = args.input;
+    const total = Number(invoice.total);
+    const newPaid = addAmounts(invoice.amountPaid, amount);
+    let discountCents = invoice.status === 'draft' ? await this.discountOnIssue(tx, invoice) : 0;
+    // Ya se ha cobrado el total sin esos descuentos: se guarda antes de emitir y
+    // la factura sale pagada (el saldo a favor queda para la siguiente).
+    const beforeIssue =
+      discountCents > 0 && args.rejectDuplicate !== true && toCents(newPaid) === toCents(total);
+    if (beforeIssue) discountCents = 0;
+    // Efectivo en un día con la caja ya cerrada: el arqueo dejaría de cuadrar.
+    if (args.input.methodType === 'cash') {
+      await assertCashDayOpen(tx, {
+        tenantId: args.tenantId,
+        facilityId: await invoiceFacilityId(tx, args.invoiceId),
+        at: [paidAt],
+        what: 'un cobro en efectivo',
+      });
+    }
+    const covered = toCents(newPaid) + discountCents;
+    if (covered > toCents(total)) {
+      throw new BadRequestException({
+        code: 'overpayment',
+        message: 'El importe excede el pendiente',
+      });
+    }
+    const fullyPaid = covered >= toCents(total);
+    if (args.rejectDuplicate) {
+      const twin = await tx.payment.findFirst({
+        where: {
+          invoiceId: args.invoiceId,
+          gateway: 'manual',
+          status: 'succeeded',
+          amount,
+          methodType: args.input.methodType,
+          createdAt: { gte: new Date(Date.now() - DUPLICATE_WINDOW_MS) },
+        },
+        select: { id: true },
+      });
+      if (twin) {
+        throw new ConflictException({
+          code: 'duplicate_payment',
+          message:
+            'Este cobro ya se ha registrado hace un momento. Si es otro, espera unos segundos.',
+        });
+      }
+    }
+    // Anti-doble-cobro: si hay un adeudo SEPA/tarjeta en curso (`processing`/
+    // `pending`) sobre la factura, marcar pagado a mano lo cobraría dos veces
+    // (el webhook confirmará el adeudo después). Se bloquea salvo marca explícita.
+    if (!args.input.overridePaymentInFlight) {
+      const gatewayInFlight = await tx.payment.count({
+        where: {
+          invoiceId: args.invoiceId,
+          // También Redsys: un cobro con tarjeta guardada sin respuesta del
+          // banco puede acabar cobrado (lo confirma su notificación).
+          gateway: { in: ['stripe', 'gocardless', 'redsys'] },
+          status: { in: ['pending', 'processing'] },
+        },
+      });
+      if (gatewayInFlight > 0) {
+        throw new ConflictException({
+          code: 'gateway_payment_in_progress',
+          message:
+            'Hay un adeudo SEPA/tarjeta en curso para esta factura. Confirma "pagar de otra forma" para registrar el cobro manual.',
+        });
+      }
+    }
+    if (!args.input.allowInSepaRemittance) {
+      await assertNotInSepaRemittance(tx, args.invoiceId);
+    }
+    // Pagos parciales solo en efectivo: por cualquier otra vía la factura se
+    // salda de una vez (evita cobros parciales fantasma por pasarela/transferencia).
+    // Excepciones: cobros bancarios reales ya confirmados (N43/SEPA) con
+    // `allowPartialNonCash`, y las cuotas de un plan de pagos activo (se
+    // pagan por transferencia o Bizum, como se le dijo al inquilino).
+    if (
+      !fullyPaid &&
+      args.input.methodType !== 'cash' &&
+      !args.input.allowPartialNonCash &&
+      !(await invoiceInActivePlan(tx, args.invoiceId))
+    ) {
+      throw new BadRequestException({
+        code: 'partial_only_cash',
+        message: 'Solo se admiten pagos parciales en efectivo; por otra vía debe saldarse el total',
+      });
+    }
+    return { newPaid, fullyPaid, beforeIssue };
+  }
+
+  /** Ha entrado un cobro y su factura no se pudo emitir: el equipo tiene que saberlo. */
+  private async noticePaidWithoutInvoice(
+    tenantId: string,
+    invoiceId: string,
+    err: unknown,
+  ): Promise<void> {
+    const reason = this.errorMessage(err).replace(/\.$/, '');
+    this.logger.error(`[invoices] cobro guardado sin poder emitir ${invoiceId}: ${reason}`);
+    await this.events
+      .emitAsync(DOMAIN_EVENTS.staff_notice, {
+        tenantId,
+        type: 'invoice.issue_after_payment_failed',
+        title: 'Cobro recibido sin factura emitida',
+        body: `El cobro está registrado, pero la factura no se pudo emitir: ${reason}. Corrígelo y emítela: quedará pagada. No la vuelvas a cobrar.`,
+        link: `/invoices/${invoiceId}`,
+        invoiceId,
+      } satisfies StaffNoticePayload)
+      .catch(() => undefined);
   }
 
   /**
@@ -5052,6 +5282,7 @@ export class InvoicesService {
         method: correctionMethod,
         ...(args.allowPaidOriginal ? { allowPaidOriginal: true } : {}),
       });
+      if (args.input.issueDate) await this.assertNotFuture(tx, new Date(args.input.issueDate));
       // Serie propia de rectificativas (RD 1619/2012, art. 6).
       // (Del mismo emisor que la original: un propietario rectifica en la suya.)
       const rectSeries = await this.series.rectificationSeries(tx, args.tenantId, original.ownerId);
@@ -5584,6 +5815,48 @@ export class InvoicesService {
   }
 
   /**
+   * Lo que descuenta la emisión de lo que hay que cobrar: la retención de IRPF
+   * y el saldo a favor. Si con lo ya cobrado queda cubierta, pasa a pagada.
+   */
+  private async applyDiscounts(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    issued: InvoiceWithRelations,
+  ): Promise<InvoiceWithRelations> {
+    const row = await this.applyCreditBalance(
+      tx,
+      tenantId,
+      await this.applyWithholding(tx, tenantId, issued),
+    );
+    const covered =
+      row.status === 'issued' &&
+      toCents(issued.amountPaid) > 0 &&
+      toCents(row.amountPaid) >= toCents(row.total);
+    if (!covered) return row;
+    return tx.invoice.update({
+      where: { id: row.id },
+      data: { status: 'paid', paidAt: new Date() },
+      include: this.includeRelations(),
+    });
+  }
+
+  /** Céntimos que descontará la emisión de un borrador (retención y saldo a favor). */
+  private async discountOnIssue(
+    tx: Prisma.TransactionClient,
+    draft: Invoice & { items: InvoiceItem[] },
+  ): Promise<number> {
+    if (!draft.contractId || draft.kind !== 'invoice') return 0;
+    const contract = await tx.contract.findUnique({
+      where: { id: draft.contractId },
+      select: { irpfRetentionPct: true, creditBalance: true },
+    });
+    const withheld = withholdingCentsOf(draft.items, Number(contract?.irpfRetentionPct ?? 0));
+    const pending = toCents(draft.total) - toCents(draft.amountPaid) - withheld;
+    const credit = Math.max(0, Math.min(toCents(contract?.creditBalance ?? 0), pending));
+    return withheld + credit;
+  }
+
+  /**
    * Saldo a favor del inquilino (una devolución que se dejó para su próxima
    * factura): al emitir una factura de su contrato, paga lo que alcance. Es una
    * compensación, no dinero cobrado (pago `credit_note`). Si la cubre entera,
@@ -5667,15 +5940,11 @@ export class InvoicesService {
       select: { irpfRetentionPct: true },
     });
     const pct = Number(contract?.irpfRetentionPct ?? 0);
-    if (pct <= 0) return row;
     const items = await tx.invoiceItem.findMany({
       where: { invoiceId: row.id },
       select: { total: true, taxAmount: true, taxCategory: true },
     });
-    const baseCents = items
-      .filter((it) => it.taxCategory === 'S1' || it.taxCategory.startsWith('E'))
-      .reduce((sum, it) => sum + toCents(it.total) - toCents(it.taxAmount), 0);
-    const withholdingCents = Math.round((baseCents * pct) / 100);
+    const withholdingCents = withholdingCentsOf(items, pct);
     if (withholdingCents <= 0) return row;
     const amount = withholdingCents / 100;
     await tx.payment.create({
