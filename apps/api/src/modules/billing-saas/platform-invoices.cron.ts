@@ -13,6 +13,8 @@ import { PlatformInvoicesService } from './platform-invoices.service';
  *   certificado del negocio propio caducado, Holded caído…);
  * - genera los PDF que faltan (también los de las facturas emitidas mientras la
  *   subida fallaba: tras desplegar, se rellenan solos por tandas);
+ * - remata las sustituciones que un corte dejó a medias (copia la rectificativa
+ *   emitida, retira el borrador que no se emitió);
  * - reintenta los abonos pendientes.
  * Idempotente: cada cosa solo actúa sobre lo que sigue pendiente.
  */
@@ -38,8 +40,10 @@ export class PlatformInvoicesRepairCron {
   }
 
   /** Una pasada (la usa también la prueba). */
-  async run(): Promise<{ issued: number; pdfs: number; credits: number }> {
+  async run(): Promise<{ issued: number; copies: number; pdfs: number; credits: number }> {
     const issued = await this.invoices.retryFailedInvoicing({ limit: 20 });
+    // Antes que los abonos: un abono va a la factura que vale.
+    const copies = await this.invoices.repairOwnTenantRectifications();
     const pdfs = (await this.invoices.generateMissingPdfs(20)).generated;
     let credits = 0;
     const pending = await this.admin.platformInvoice.findMany({
@@ -58,11 +62,11 @@ export class PlatformInvoicesRepairCron {
         // El motivo queda en la factura; se vuelve a intentar dentro de una hora.
       }
     }
-    if (issued + pdfs + credits > 0) {
+    if (issued + copies + pdfs + credits > 0) {
       this.logger.log(
-        `Facturas de suscripción reparadas: ${issued} emitidas, ${pdfs} PDF, ${credits} abonos`,
+        `Facturas de suscripción reparadas: ${issued} emitidas, ${copies} copiadas, ${pdfs} PDF, ${credits} abonos`,
       );
     }
-    return { issued, pdfs, credits };
+    return { issued, copies, pdfs, credits };
   }
 }

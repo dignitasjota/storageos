@@ -7,6 +7,7 @@ import { InvoicesService, lockInvoiceRow } from '../billing/invoices.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
 
+import type { Prisma } from '@storageos/database';
 import type { PaymentMethodTypeValue } from '@storageos/shared';
 
 /** Línea de la factura de suscripción (importes con IVA ya repartidos). */
@@ -30,7 +31,30 @@ export interface OwnTenantIssued {
 
 const SYSTEM_META = {};
 
+/** Un borrador de sustitutiva más nuevo que esto puede ser de otra corrección en marcha. */
+const SUBSTITUTE_IN_PROGRESS_MS = 2 * 60_000;
+
 const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Solo se sustituye una factura de suscripción cobrada entera y sin devoluciones. */
+function assertSubstitutable(inv: {
+  status: string;
+  amountRefunded: unknown;
+  platformPaymentId: string | null;
+}): void {
+  if (inv.status !== 'paid' || !inv.platformPaymentId) {
+    throw new BadRequestException({
+      code: 'invoice_not_substitutable',
+      message: 'Solo se corrigen así las facturas de suscripción cobradas y sin abonos',
+    });
+  }
+  if (Number(inv.amountRefunded ?? 0) > 0) {
+    throw new BadRequestException({
+      code: 'invoice_partially_credited',
+      message: 'La factura tiene devoluciones: no se puede sustituir',
+    });
+  }
+}
 
 /** Tipo de documento del NIF (DNI, NIE o CIF) para la ficha del cliente. */
 function documentTypeFor(taxId: string | null): string | null {
@@ -330,6 +354,11 @@ export class PlatformOwnTenantInvoicingService {
    * mismos importes y los datos fiscales actuales del tenant. El cobro pasa a la
    * sustitutiva (que queda pagada) y la original queda sustituida. Devuelve el
    * id de la sustitutiva.
+   *
+   * El borrador se prepara antes sin tocar la original; el traspaso del cobro,
+   * la numeración y el cambio de estado van en UNA transacción (la de la
+   * emisión). Un corte a mitad deja la original como estaba y, como mucho, un
+   * borrador sin número que retira la repetición o la tarea de reparación.
    */
   async substitute(args: {
     ownTenantId: string;
@@ -342,16 +371,11 @@ export class PlatformOwnTenantInvoicingService {
       select: {
         id: true,
         status: true,
-        total: true,
-        amountPaid: true,
         amountRefunded: true,
-        paidAt: true,
         platformPaymentId: true,
-        customerId: true,
         items: {
           orderBy: { position: 'asc' },
           select: {
-            id: true,
             description: true,
             quantity: true,
             unitPrice: true,
@@ -363,140 +387,160 @@ export class PlatformOwnTenantInvoicingService {
         },
       },
     });
-    if (original.status !== 'paid' || !original.platformPaymentId) {
-      throw new BadRequestException({
-        code: 'invoice_not_substitutable',
-        message: 'Solo se corrigen así las facturas de suscripción cobradas y sin abonos',
-      });
-    }
-    if (Number(original.amountRefunded ?? 0) > 0) {
-      throw new BadRequestException({
-        code: 'invoice_partially_credited',
-        message: 'La factura tiene devoluciones: no se puede sustituir',
+    assertSubstitutable(original);
+    await this.discardStaleSubstitutes({
+      originalId: original.id,
+      olderThanMs: SUBSTITUTE_IN_PROGRESS_MS,
+    });
+    const inProgress = await this.admin.invoice.count({
+      where: {
+        tenantId: args.ownTenantId,
+        rectifiesInvoiceId: original.id,
+        correctionMethod: 'by_substitution',
+        status: 'draft',
+        deletedAt: null,
+      },
+    });
+    if (inProgress > 0) {
+      throw new ConflictException({
+        code: 'substitution_in_progress',
+        message: 'Esta factura se está corrigiendo ahora mismo: espera un par de minutos',
       });
     }
     // Los datos actuales del tenant van al cliente (y de ahí a la sustitutiva).
     await this.ensureCustomer(args.ownTenantId, args.tenantId);
-    const paid = Number(original.amountPaid);
-    // El cobro pasa a la sustitutiva: la original deja de estar cobrada para que
-    // el motor admita la sustitución (y al emitirla queda «Sustituida»).
-    await this.admin.$transaction(async (tx) => {
-      await lockInvoiceRow(tx, original.id);
-      await tx.invoice.update({
-        where: { id: original.id },
-        data: { amountPaid: 0, status: 'issued', paidAt: null },
-      });
+    const draft = await this.invoices.rectify({
+      originalInvoiceId: original.id,
+      tenantId: args.ownTenantId,
+      userId: null,
+      meta: SYSTEM_META,
+      allowPaidOriginal: true,
+      input: {
+        rectificationType: 'R4',
+        correctionMethod: 'by_substitution',
+        reason: args.reason,
+        items: original.items.map((it) => ({
+          description: it.description,
+          quantity: Number(it.quantity),
+          unitPrice: Number(it.unitPrice),
+          taxRate: Number(it.taxRate),
+          taxCategory: it.taxCategory as never,
+        })),
+      },
     });
-    let substituteId: string | null = null;
     try {
-      const draft = await this.invoices.rectify({
-        originalInvoiceId: original.id,
-        tenantId: args.ownTenantId,
-        userId: null,
-        meta: SYSTEM_META,
-        input: {
-          rectificationType: 'R4',
-          correctionMethod: 'by_substitution',
-          reason: args.reason,
-          items: original.items.map((it) => ({
-            description: it.description,
-            quantity: Number(it.quantity),
-            unitPrice: Number(it.unitPrice),
-            taxRate: Number(it.taxRate),
-            taxCategory: it.taxCategory as never,
-          })),
-        },
-      });
-      substituteId = draft.id;
-      // Mismos importes al céntimo (la original pudo cuadrarse con lo cobrado).
-      await this.admin.$transaction(async (tx) => {
-        const items = await tx.invoiceItem.findMany({
-          where: { invoiceId: draft.id },
-          orderBy: { position: 'asc' },
-          select: { id: true },
-        });
-        for (const [i, it] of items.entries()) {
-          const src = original.items[i];
-          if (!src) continue;
-          await tx.invoiceItem.update({
-            where: { id: it.id },
-            data: { taxAmount: src.taxAmount, total: src.total },
-          });
-        }
-        const sum = original.items.reduce(
-          (acc, it) => ({
-            tax: acc.tax + Math.round(Number(it.taxAmount) * 100),
-            total: acc.total + Math.round(Number(it.total) * 100),
-          }),
-          { tax: 0, total: 0 },
-        );
-        await tx.invoice.update({
-          where: { id: draft.id },
-          data: {
-            taxAmount: sum.tax / 100,
-            total: sum.total / 100,
-            subtotal: (sum.total - sum.tax) / 100,
-            // Cobrada: al emitirse queda pagada.
-            amountPaid: paid,
-          },
-        });
-        await tx.payment.updateMany({
-          where: { invoiceId: original.id },
-          data: { invoiceId: draft.id },
-        });
-        await tx.invoice.update({
-          where: { id: original.id },
-          data: { platformPaymentId: null },
-        });
-        await tx.invoice.update({
-          where: { id: draft.id },
-          data: { platformPaymentId: original.platformPaymentId },
-        });
-      });
+      await this.copyAmounts(draft.id, original.items);
       await this.invoices.issue({
         tenantId: args.ownTenantId,
         userId: null,
         invoiceId: draft.id,
         meta: SYSTEM_META,
+        beforeIssue: (tx) => this.moveCharge(tx, original.id, draft.id),
       });
       return draft.id;
     } catch (err) {
-      // Vuelta atrás: el cobro y el enlace con el pago vuelven a la original.
-      await this.admin.$transaction(async (tx) => {
-        if (substituteId) {
-          const stillDraft = await tx.invoice.findUnique({
-            where: { id: substituteId },
-            select: { status: true },
-          });
-          if (stillDraft?.status === 'draft') {
-            await tx.payment.updateMany({
-              where: { invoiceId: substituteId },
-              data: { invoiceId: original.id },
-            });
-            await tx.invoice.update({
-              where: { id: substituteId },
-              data: { platformPaymentId: null, amountPaid: 0, status: 'cancelled' },
-            });
-          }
-        }
-        const cur = await tx.invoice.findUniqueOrThrow({
-          where: { id: original.id },
-          select: { status: true },
-        });
-        if (cur.status === 'issued') {
-          await tx.invoice.update({
-            where: { id: original.id },
-            data: {
-              amountPaid: paid,
-              status: 'paid',
-              paidAt: original.paidAt ?? new Date(),
-              platformPaymentId: original.platformPaymentId,
-            },
-          });
-        }
+      const now = await this.admin.invoice.findUnique({
+        where: { id: draft.id },
+        select: { status: true },
       });
+      if (now && now.status !== 'draft' && now.status !== 'cancelled') {
+        // Emitida: falló algo de después (el envío a la AEAT lo retoma su tarea).
+        this.logger.error(
+          `Sustitutiva ${draft.id} emitida, con un fallo posterior: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        return draft.id;
+      }
+      await this.discardStaleSubstitutes({ draftId: draft.id }).catch(() => undefined);
       throw err;
     }
+  }
+
+  /** Mismos importes al céntimo que la original (pudo cuadrarse con lo cobrado). */
+  private async copyAmounts(
+    draftId: string,
+    source: { taxAmount: Prisma.Decimal; total: Prisma.Decimal }[],
+  ): Promise<void> {
+    await this.admin.$transaction(async (tx) => {
+      const items = await tx.invoiceItem.findMany({
+        where: { invoiceId: draftId },
+        orderBy: { position: 'asc' },
+        select: { id: true },
+      });
+      for (const [i, it] of items.entries()) {
+        const src = source[i];
+        if (!src) continue;
+        await tx.invoiceItem.update({
+          where: { id: it.id },
+          data: { taxAmount: src.taxAmount, total: src.total },
+        });
+      }
+      const cents = (n: unknown) => Math.round(Number(n) * 100);
+      const tax = source.reduce((acc, it) => acc + cents(it.taxAmount), 0);
+      const total = source.reduce((acc, it) => acc + cents(it.total), 0);
+      await tx.invoice.update({
+        where: { id: draftId },
+        data: { taxAmount: tax / 100, total: total / 100, subtotal: (total - tax) / 100 },
+      });
+    });
+  }
+
+  /**
+   * Pasa el cobro (y el enlace con el pago de la suscripción) de la original a
+   * su sustitutiva, dentro de la transacción que la emite. Vuelve a comprobar la
+   * original con la fila bloqueada: pudo entrar una devolución entretanto.
+   */
+  private async moveCharge(
+    tx: Prisma.TransactionClient,
+    originalId: string,
+    draftId: string,
+  ): Promise<void> {
+    await lockInvoiceRow(tx, originalId);
+    const original = await tx.invoice.findUniqueOrThrow({
+      where: { id: originalId },
+      select: { status: true, amountPaid: true, amountRefunded: true, platformPaymentId: true },
+    });
+    assertSubstitutable(original);
+    // La original deja de estar cobrada; al emitirse la otra queda «Sustituida».
+    await tx.invoice.update({
+      where: { id: originalId },
+      data: { amountPaid: 0, status: 'issued', paidAt: null, platformPaymentId: null },
+    });
+    await tx.payment.updateMany({
+      where: { invoiceId: originalId },
+      data: { invoiceId: draftId },
+    });
+    await tx.invoice.update({
+      where: { id: draftId },
+      data: { amountPaid: original.amountPaid, platformPaymentId: original.platformPaymentId },
+    });
+  }
+
+  /**
+   * Retira borradores de sustitutivas que un corte dejó sin emitir (sin número y
+   * sin cobro: la original no se tocó). Mientras existen impiden sustituir o
+   * abonar la original. Devuelve cuántos.
+   */
+  async discardStaleSubstitutes(
+    args: { draftId: string } | { originalId?: string; olderThanMs: number },
+  ): Promise<number> {
+    const originalId = 'originalId' in args ? args.originalId : undefined;
+    const { count } = await this.admin.invoice.updateMany({
+      where: {
+        ...('draftId' in args
+          ? { id: args.draftId }
+          : { createdAt: { lt: new Date(Date.now() - args.olderThanMs) } }),
+        status: 'draft',
+        correctionMethod: 'by_substitution',
+        platformPaymentId: null,
+        rectifiesInvoice: {
+          ...(originalId ? { id: originalId } : {}),
+          platformPaymentId: { not: null },
+          status: { not: 'issued' },
+        },
+      },
+      data: { status: 'cancelled', cancelledAt: new Date() },
+    });
+    return count;
   }
 
   /**
