@@ -529,6 +529,8 @@ export class InvoicesService {
      * la factura (la mensual bloquea el contrato). Si lanza, no se crea nada.
      */
     guard?: (tx: Prisma.TransactionClient) => Promise<void>;
+    /** Uso interno: cobro de la suscripción que factura (único: no hay dos). */
+    platformPaymentId?: string;
   }): Promise<InvoiceDto> {
     const invoiceType: 'F1' | 'F2' = args.input.invoiceType ?? 'F1';
     const { subtotal, taxAmount, total } = this.computeTotals(args.input.items);
@@ -658,6 +660,7 @@ export class InvoicesService {
               : {}),
             ...(args.issueOnPayment ? { issueOnPayment: true } : {}),
             ...(args.advanceExpiresAt ? { advanceExpiresAt: args.advanceExpiresAt } : {}),
+            ...(args.platformPaymentId ? { platformPaymentId: args.platformPaymentId } : {}),
             items: {
               create: args.input.items.map((item, idx) =>
                 this.toItemCreateData(item, args.tenantId, idx),
@@ -931,6 +934,12 @@ export class InvoicesService {
      * (el acceso espera a que se pague la fianza).
      */
     settleZero?: boolean;
+    /**
+     * Uso interno: cambios que van en la misma transacción que la emisión (el
+     * traspaso del cobro a una sustitutiva). Con el borrador ya bloqueado; si
+     * lanza, no se emite nada.
+     */
+    beforeIssue?: (tx: Prisma.TransactionClient) => Promise<void>;
   }): Promise<InvoiceDto> {
     const existing = await this.findOrThrow(args.tenantId, args.invoiceId, args.facilityScope);
     if (existing.kind === 'legacy_balance') {
@@ -993,6 +1002,14 @@ export class InvoicesService {
           code: 'invoice_already_issued',
           message: 'La factura ya se ha emitido',
         });
+      }
+      if (args.beforeIssue) {
+        await args.beforeIssue(tx);
+        const after = await tx.invoice.findUniqueOrThrow({
+          where: { id: args.invoiceId },
+          select: { amountPaid: true },
+        });
+        existing.amountPaid = after.amountPaid;
       }
       if (existing.rectifiesInvoiceId) {
         const method = (existing.correctionMethod ?? 'by_differences') as CorrectionMethodValue;
@@ -4899,6 +4916,11 @@ export class InvoicesService {
     meta: RequestMeta;
     /** Uso interno de la anulación: la original ya está reservada como `rectified`. */
     allowRectifiedOriginal?: boolean;
+    /**
+     * Uso interno: borrador de sustitutiva de una factura cobrada. El límite se
+     * vuelve a comprobar al emitirla, con el cobro ya traspasado (`beforeIssue`).
+     */
+    allowPaidOriginal?: boolean;
   }): Promise<InvoiceDto> {
     const original = await this.findOrThrow(
       args.tenantId,
@@ -4950,6 +4972,7 @@ export class InvoicesService {
         selfId: null,
         total,
         method: correctionMethod,
+        ...(args.allowPaidOriginal ? { allowPaidOriginal: true } : {}),
       });
       // Serie propia de rectificativas (RD 1619/2012, art. 6).
       // (Del mismo emisor que la original: un propietario rectifica en la suya.)
@@ -5105,6 +5128,7 @@ export class InvoicesService {
       selfId: string | null;
       total: number;
       method: CorrectionMethodValue;
+      allowPaidOriginal?: boolean;
     },
   ): Promise<void> {
     await lockInvoiceRow(tx, args.originalId);
@@ -5123,7 +5147,10 @@ export class InvoicesService {
     });
     if (args.method === 'by_substitution') {
       // La retención de IRPF no es un cobro: con ella también se puede sustituir.
-      if (toCents(original.amountPaid) - toCents(original.withholdingAmount) > 0) {
+      if (
+        !args.allowPaidOriginal &&
+        toCents(original.amountPaid) - toCents(original.withholdingAmount) > 0
+      ) {
         throw new BadRequestException({
           code: 'substitution_original_paid',
           message:

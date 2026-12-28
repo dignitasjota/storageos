@@ -48,6 +48,7 @@ import { buildStripeInvoiceLines, splitGrossCents } from './stripe-invoice-lines
 import { subscriptionDueOf } from './subscription-due.loader';
 import { tenantFiscalDataMissing } from './tenant-fiscal-data';
 
+import type { InvoiceRecipientData } from '../../common/invoice-parties';
 import type { Env } from '../../config/env.schema';
 import type {
   PlatformBillingSettingsDto,
@@ -99,6 +100,13 @@ const ISSUED_ORDER = (dir: 'asc' | 'desc') =>
     { issuedAt: dir },
     { createdAt: dir },
   ] satisfies Prisma.PlatformInvoiceOrderByWithRelationInput[];
+
+/** Factura del negocio propio emitida que no tiene su copia en las de suscripción. */
+const ISSUED_WITHOUT_COPY = {
+  status: { notIn: ['draft', 'cancelled'] },
+  deletedAt: null,
+  platformInvoice: { is: null },
+} satisfies Prisma.InvoiceWhereInput;
 
 /** Datos que pinta el PDF de una factura (o rectificativa) de plataforma. */
 interface RenderInvoice {
@@ -1164,20 +1172,28 @@ export class PlatformInvoicesService implements OnModuleDestroy {
 
   /** Abona `amount` (como mucho lo que quede) a la factura que vale del cobro. */
   private async applyCredit(invoiceId: string, amount: number, reason: string): Promise<void> {
-    const target = await this.currentInvoiceOf(invoiceId);
+    let target = await this.currentInvoiceOf(invoiceId);
     if (target.invoiceId) {
       // Emitida por el negocio propio: reembolso de su factura (abono automático
       // que se copia aquí solo). Como mucho lo cobrado y aún no devuelto.
-      const real = await this.admin.invoice.findUniqueOrThrow({
-        where: { id: target.invoiceId },
-        select: { tenantId: true, amountPaid: true, amountRefunded: true },
-      });
+      const readReal = (id: string) =>
+        this.admin.invoice.findUniqueOrThrow({
+          where: { id },
+          select: { tenantId: true, status: true, amountPaid: true, amountRefunded: true },
+        });
+      let real = await readReal(target.invoiceId);
+      if (real.status === 'rectified') {
+        // Sustituida allí y aún sin copiar aquí: el cobro está en la sustitutiva.
+        await this.copyPendingSubstitute(target.invoiceId);
+        target = await this.currentInvoiceOf(invoiceId);
+        real = await readReal(target.invoiceId!);
+      }
       const refundable = round2(Number(real.amountPaid) - Number(real.amountRefunded ?? 0));
       const amt = round2(Math.min(amount, refundable));
       if (amt <= 0) return;
       await this.ownTenant.refund({
         ownTenantId: real.tenantId,
-        invoiceId: target.invoiceId,
+        invoiceId: target.invoiceId!,
         amount: amt,
         reason,
       });
@@ -1313,11 +1329,16 @@ export class PlatformInvoicesService implements OnModuleDestroy {
         rectifiesInvoiceId: true,
         rectificationReason: true,
         correctionMethod: true,
+        customerNameSnapshot: true,
+        customerTaxIdSnapshot: true,
+        customerAddressSnapshot: true,
+        recipientSnapshot: true,
       },
     });
     if (!rect?.rectifiesInvoiceId) return;
     const original = await this.admin.platformInvoice.findUnique({
       where: { invoiceId: rect.rectifiesInvoiceId },
+      include: { tenant: { select: { billingEmail: true } } },
     });
     if (!original) return; // no es una factura de suscripción
     const already = await this.admin.platformInvoice.findUnique({ where: { invoiceId: rect.id } });
@@ -1327,71 +1348,137 @@ export class PlatformInvoicesService implements OnModuleDestroy {
     const pdfKey = await this.ownTenant.pdfKeyFor(tenantId, rect.id);
     let created;
     try {
-      created = await this.admin.platformInvoice.create({
-        data: {
-          series: 'own',
-          number: 0,
-          fullNumber: rect.invoiceNumber,
-          invoiceId: rect.id,
-          tenantId: original.tenantId,
-          tenantName: original.tenantName,
-          tenantTaxId: original.tenantTaxId,
-          tenantEmail: original.tenantEmail,
-          tenantAddress: original.tenantAddress,
-          planSlug: original.planSlug,
-          planName: original.planName,
-          concept: original.concept,
-          periodStart: original.periodStart,
-          periodEnd: original.periodEnd,
-          baseAmount: Number(rect.subtotal),
-          taxRate: original.taxRate,
-          taxAmount: Number(rect.taxAmount),
-          total,
-          currency: original.currency,
-          issuedAt: rect.issueDate ?? new Date(),
-          invoiceType: rect.invoiceType,
-          rectifiesInvoiceId: original.id,
-          rectificationReason: rect.rectificationReason,
-          correctionMethod: substitution ? 'substitution' : 'differences',
-          pdfUrl: pdfKey,
-          lines: {
-            create: [
-              {
-                kind: 'adjustment',
-                description: rect.rectificationReason ?? 'Rectificación',
-                quantity: 1,
-                unitAmount: Number(rect.subtotal),
-                baseAmount: Number(rect.subtotal),
-                taxRate: original.taxRate,
-                taxAmount: Number(rect.taxAmount),
-                total,
-                position: 0,
-              },
-            ],
+      // La copia y el estado de la original, juntos: a medias contaría dos veces.
+      created = await this.admin.$transaction(async (tx) => {
+        const copy = await tx.platformInvoice.create({
+          data: {
+            series: 'own',
+            number: 0,
+            fullNumber: rect.invoiceNumber,
+            invoiceId: rect.id,
+            tenantId: original.tenantId,
+            // El cliente que dice la factura real (en una sustitutiva, el corregido).
+            ...(recipientOf(rect) ?? {
+              tenantName: original.tenantName,
+              tenantTaxId: original.tenantTaxId,
+              tenantAddress: original.tenantAddress,
+            }),
+            tenantEmail: original.tenant.billingEmail ?? original.tenantEmail,
+            planSlug: original.planSlug,
+            planName: original.planName,
+            concept: original.concept,
+            periodStart: original.periodStart,
+            periodEnd: original.periodEnd,
+            baseAmount: Number(rect.subtotal),
+            taxRate: original.taxRate,
+            taxAmount: Number(rect.taxAmount),
+            total,
+            currency: original.currency,
+            issuedAt: rect.issueDate ?? new Date(),
+            invoiceType: rect.invoiceType,
+            rectifiesInvoiceId: original.id,
+            rectificationReason: rect.rectificationReason,
+            correctionMethod: substitution ? 'substitution' : 'differences',
+            pdfUrl: pdfKey,
+            lines: {
+              create: [
+                {
+                  kind: 'adjustment',
+                  description: rect.rectificationReason ?? 'Rectificación',
+                  quantity: 1,
+                  unitAmount: Number(rect.subtotal),
+                  baseAmount: Number(rect.subtotal),
+                  taxRate: original.taxRate,
+                  taxAmount: Number(rect.taxAmount),
+                  total,
+                  position: 0,
+                },
+              ],
+            },
           },
-        },
+        });
+        // La original queda sustituida, o anulada si el abono la cubre entera.
+        const credited = await tx.platformInvoice.aggregate({
+          where: { rectifiesInvoiceId: original.id, correctionMethod: 'differences' },
+          _sum: { total: true },
+        });
+        const fullyCredited =
+          !substitution && -Number(credited._sum.total ?? 0) >= Number(original.total) - 0.005;
+        // Una sustituida sigue «Sustituida» aunque después se abone (no se pisa).
+        if (substitution || fullyCredited) {
+          await tx.platformInvoice.updateMany({
+            where: { id: original.id, status: 'issued' },
+            data: { status: substitution ? 'rectified' : 'cancelled' },
+          });
+        }
+        return copy;
       });
     } catch (err) {
       // Copiada a la vez por el aviso de emisión y por «Corregir datos».
       if (isUniqueViolation(err)) return;
       throw err;
     }
-    // La original queda sustituida, o anulada si el abono la cubre entera.
-    const credited = await this.admin.platformInvoice.aggregate({
-      where: { rectifiesInvoiceId: original.id, correctionMethod: 'differences' },
-      _sum: { total: true },
-    });
-    const fullyCredited =
-      !substitution && -Number(credited._sum.total ?? 0) >= Number(original.total) - 0.005;
-    // Una sustituida sigue «Sustituida» aunque después se abone (no se pisa).
-    if (substitution || fullyCredited) {
-      await this.admin.platformInvoice.updateMany({
-        where: { id: original.id, status: 'issued' },
-        data: { status: substitution ? 'rectified' : 'cancelled' },
-      });
-    }
     const settings = await this.getSettings();
     await this.sendEmail(created, settings).catch(() => undefined);
+  }
+
+  /**
+   * Copia la sustitutiva ya emitida de una factura del negocio propio si un
+   * corte la dejó sin copiar. Devuelve su id, o null si no falta ninguna.
+   */
+  private async copyPendingSubstitute(ownInvoiceId: string): Promise<string | null> {
+    const sub = await this.admin.invoice.findFirst({
+      where: {
+        rectifiesInvoiceId: ownInvoiceId,
+        correctionMethod: 'by_substitution',
+        ...ISSUED_WITHOUT_COPY,
+      },
+      select: { id: true, tenantId: true },
+    });
+    if (!sub) return null;
+    await this.mirrorOwnTenantRectification(sub.tenantId, sub.id);
+    return sub.id;
+  }
+
+  /**
+   * Remata lo que un corte dejó a medias en las facturas del negocio propio
+   * (tarea de reparación): copia las rectificativas emitidas que no llegaron a
+   * verse aquí —si no se puede, avisa una vez al super admin— y retira los
+   * borradores de sustitutivas que no llegaron a emitirse.
+   */
+  async repairOwnTenantRectifications(limit = 20): Promise<number> {
+    await this.ownTenant.discardStaleSubstitutes({ olderThanMs: 15 * 60_000 });
+    const rows = await this.admin.invoice.findMany({
+      where: { rectifiesInvoice: { platformInvoice: { isNot: null } }, ...ISSUED_WITHOUT_COPY },
+      select: { id: true, tenantId: true, invoiceNumber: true },
+      orderBy: { createdAt: 'asc' },
+      take: limit,
+    });
+    let copied = 0;
+    for (const r of rows) {
+      try {
+        await this.mirrorOwnTenantRectification(r.tenantId, r.id);
+        copied += 1;
+      } catch (err) {
+        this.logger.error(`Rectificativa ${r.invoiceNumber} sin copiar: ${errorInfo(err).message}`);
+        const type = 'platform_invoice.copy_failed';
+        const title = `Rectificativa ${r.invoiceNumber} sin copiar`;
+        if ((await this.admin.superAdminNotification.count({ where: { type, title } })) > 0) {
+          continue;
+        }
+        await this.admin.superAdminNotification
+          .create({
+            data: {
+              type,
+              title,
+              body: `El negocio propio la emitió, pero no aparece en Facturas emitidas ni la ve el tenant: ${errorInfo(err).message}. Se reintenta cada hora.`,
+              link: '/admin/platform-invoices',
+            },
+          })
+          .catch(() => undefined);
+      }
+    }
+    return copied;
   }
 
   /**
@@ -1886,6 +1973,9 @@ export class PlatformInvoicesService implements OnModuleDestroy {
         message: 'Esta factura no la emitió el negocio propio: usa «Rectificar»',
       });
     }
+    // Ya se emitió en un intento anterior y solo faltaba copiarla: se termina.
+    const pending = await this.copyPendingSubstitute(pinv.invoiceId);
+    if (pending) return this.substituteCopy(pending);
     const t = pinv.tenant;
     const missing = missingFiscalData({
       name: t.billingLegalName?.trim() || t.name,
@@ -1910,6 +2000,10 @@ export class PlatformInvoicesService implements OnModuleDestroy {
     });
     // La copia la hace el aviso de emisión; por si llegó antes de mover el cobro.
     await this.mirrorOwnTenantRectification(pinv.invoice.tenantId, substituteId);
+    return this.substituteCopy(substituteId);
+  }
+
+  private async substituteCopy(substituteId: string): Promise<PlatformInvoiceDto> {
     const copy = await this.admin.platformInvoice.findUnique({
       where: { invoiceId: substituteId },
       include: INVOICE_INCLUDE,
@@ -2243,6 +2337,27 @@ export function formatAddress(
   return [address.trim(), cityLine, country && country !== 'ES' ? country : '']
     .filter(Boolean)
     .join('\n');
+}
+
+/**
+ * Cliente de una factura del negocio propio tal como quedó al emitirla, con el
+ * domicilio en el formato de las facturas de suscripción. null si no lo guardó.
+ */
+function recipientOf(inv: {
+  recipientSnapshot: unknown;
+  customerNameSnapshot: string | null;
+  customerTaxIdSnapshot: string | null;
+  customerAddressSnapshot: string | null;
+}): { tenantName: string; tenantTaxId: string | null; tenantAddress: string | null } | null {
+  if (inv.customerNameSnapshot === null) return null;
+  const r = inv.recipientSnapshot as InvoiceRecipientData | null;
+  return {
+    tenantName: inv.customerNameSnapshot,
+    tenantTaxId: inv.customerTaxIdSnapshot,
+    tenantAddress: r
+      ? formatAddress(r.address, r.postalCode, r.city, r.country)
+      : inv.customerAddressSnapshot,
+  };
 }
 
 /** Domicilio de fuera de España (`formatAddress` pone el país en la última línea). */
