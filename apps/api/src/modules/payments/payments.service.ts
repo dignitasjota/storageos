@@ -11,7 +11,11 @@ import { ModuleRef } from '@nestjs/core';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 
 import { assertFacilityAllowed, invoiceFacilityWhere } from '../../common/facility-scope';
-import { insensitiveContains } from '../../common/insensitive-match';
+import {
+  insensitiveContains,
+  literalContains,
+  literalStartsWith,
+} from '../../common/insensitive-match';
 import { addAmounts, isAtLeast, isGreaterThan, subtractAmounts, toCents } from '../../common/money';
 import { pageArgs, type PageRequest } from '../../common/pagination';
 import {
@@ -970,7 +974,7 @@ export class PaymentsService {
   ): Promise<void> {
     const found = await this.prisma.withTenant(async (tx) => {
       const already = await tx.notification.findFirst({
-        where: { tenantId, type: 'payment.overpaid', body: { contains: gatewayPaymentId } },
+        where: { tenantId, type: 'payment.overpaid', body: literalContains(gatewayPaymentId) },
         select: { id: true },
       });
       if (already) return null;
@@ -1515,7 +1519,7 @@ export class PaymentsService {
 /** Sin id de la pasarela (incluidos los inventados de antes en GoCardless). */
 const WITHOUT_GATEWAY_ID: Prisma.PaymentWhereInput[] = [
   { gatewayPaymentId: null },
-  { gatewayPaymentId: { startsWith: 'gc_failed_' } },
+  { gatewayPaymentId: literalStartsWith('gc_failed_') },
 ];
 
 /**

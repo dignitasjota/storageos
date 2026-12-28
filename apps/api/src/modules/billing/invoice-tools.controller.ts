@@ -135,7 +135,13 @@ export class InvoiceToolsController {
     @Body() body: MonthCloseGenerateDto,
     @Req() req: Request,
   ): Promise<MonthCloseGenerateResultDto> {
-    return this.tools.generateMonth(user.tenantId, user.sub, body.month, extractMeta(req));
+    return this.tools.generateMonth(
+      user.tenantId,
+      user.sub,
+      body.month,
+      extractMeta(req),
+      user.facilityScope ?? null,
+    );
   }
 
   @RequirePermission('invoices:read')

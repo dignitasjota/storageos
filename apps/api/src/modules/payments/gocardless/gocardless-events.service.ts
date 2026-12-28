@@ -1,6 +1,7 @@
 import { ConflictException, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@storageos/database';
 
+import { literalStartsWith } from '../../../common/insensitive-match';
 import { EVENT_PROCESSING_MS } from '../../../common/webhook-dedup';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { PrismaService } from '../../database/prisma.service';
@@ -55,7 +56,7 @@ export class GoCardlessEventsService {
           where: {
             tenantId,
             gateway: 'gocardless',
-            OR: [{ gatewayPaymentId: null }, { gatewayPaymentId: { startsWith: 'gc_failed_' } }],
+            OR: [{ gatewayPaymentId: null }, { gatewayPaymentId: literalStartsWith('gc_failed_') }],
             createdAt: { gte: new Date(Date.now() - UNIDENTIFIED_DAYS * 24 * 60 * 60 * 1000) },
           },
         }),

@@ -563,7 +563,13 @@ export class AdminBillingOpsHealthService {
     const [notices, platformInvoices, tenantsApp, withoutSeries] = await Promise.all([
       this.admin.notification.findMany({
         where: {
-          type: { in: ['invoice.first_invoice_failed', 'invoice.first_invoice_missing_series'] },
+          type: {
+            in: [
+              'invoice.first_invoice_failed',
+              'invoice.first_invoice_missing_series',
+              'invoice.recurring_failed',
+            ],
+          },
           createdAt: { gte: since },
           reads: { none: {} },
           tenant: { deletedAt: null, status: { not: 'cancelled' } },
