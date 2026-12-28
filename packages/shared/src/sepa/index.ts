@@ -186,6 +186,11 @@ export const CreateSepaMandateSchema = z
     signedOutside: z.boolean().default(false),
     /** Fecha de firma del mandato en papel (YYYY-MM-DD). */
     signedAt: dateOnly.optional(),
+    /**
+     * Sustituir el mandato actual sabiendo que tiene un adeudo en una remesa
+     * viva (sin esto, 409 `mandate_in_remittance`).
+     */
+    acknowledgeLiveDebits: z.boolean().optional(),
   })
   .refine((v) => !v.signedOutside || !!v.signedAt, {
     message: 'Indica la fecha en que firmó el mandato en papel',
@@ -288,7 +293,8 @@ export interface SepaRemittanceDto {
   pendingCount: number;
   /**
    * Adeudos que el banco cobró pero no se pudieron aplicar (la factura ya
-   * estaba pagada o anulada): hay que devolver ese dinero al inquilino.
+   * estaba pagada o anulada) y siguen sin resolver: hay que devolver ese dinero
+   * al inquilino o volver a aplicarlo.
    */
   unappliedCount: number;
   /** Al generarla: facturas elegidas que ya no se podían domiciliar. */
@@ -350,6 +356,8 @@ export interface SepaRemittancePrenoticeDto {
   deliveryStatus: string | null;
   /** Estado del adeudo y, si falló, por qué. */
   itemStatus: SepaRemittanceItemStatus;
+  /** `unapplied` ya resuelto: se devolvió el dinero o se registró el cobro a mano. */
+  unappliedResolved: boolean;
   failureReason: string | null;
   /** Lo que el banco usa para identificar el adeudo en su respuesta. */
   endToEndId: string;

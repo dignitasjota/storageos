@@ -276,6 +276,9 @@ export class SepaMandatesImportService {
             .createMandate(ctx.tenantId, input, {
               ...(reference ? { reference } : {}),
               sequenceType,
+              // El fichero ya se revisó: no se para por un adeudo en una remesa
+              // viva del mandato que sustituye, se avisa al equipo.
+              notifyLiveDebits: true,
             })
             .then((m) => m.id),
       };

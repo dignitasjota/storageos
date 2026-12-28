@@ -1,6 +1,6 @@
 'use client';
 
-import { Loader2, Send, Undo2 } from 'lucide-react';
+import { CheckCircle2, Loader2, RotateCcw, Send, Undo2 } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -14,6 +14,7 @@ import type {
 } from '@storageos/shared';
 
 import { ReturnCodeSelect } from '@/components/billing/return-code-select';
+import { useConfirm } from '@/components/confirm-provider';
 import { DateSelect } from '@/components/month-year-select';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -35,6 +36,7 @@ import {
   useMarkSepaItemReturned,
   useRemittancePrenotices,
   useResendPrenotices,
+  useSettleUnappliedItem,
 } from '@/lib/sepa/hooks';
 
 export const PRENOTICE_STATUS: Record<SepaPrenoticeStatus, { label: string; className: string }> = {
@@ -57,7 +59,7 @@ export const PRENOTICE_STATUS: Record<SepaPrenoticeStatus, { label: string; clas
 };
 
 /** Estado del adeudo (cobro), aparte del preaviso. */
-export const ITEM_STATUS: Record<SepaRemittanceItemStatus, { label: string; className: string }> = {
+const ITEM_STATUS: Record<SepaRemittanceItemStatus, { label: string; className: string }> = {
   pending: { label: 'Pendiente del banco', className: '' },
   collected: {
     label: 'Cobrado',
@@ -68,7 +70,7 @@ export const ITEM_STATUS: Record<SepaRemittanceItemStatus, { label: string; clas
     className: 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300',
   },
   unapplied: {
-    label: 'Cobrado sin aplicar: a devolver',
+    label: 'Cobrado sin aplicar',
     className: 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300',
   },
   returned: {
@@ -77,6 +79,15 @@ export const ITEM_STATUS: Record<SepaRemittanceItemStatus, { label: string; clas
   },
   cancelled: { label: 'Remesa cancelada', className: '' },
 };
+
+/** El estado de un adeudo; uno cobrado sin aplicar y ya resuelto deja de reclamarse. */
+export function itemStatusOf(
+  item: Pick<SepaRemittancePrenoticeDto, 'itemStatus' | 'unappliedResolved'>,
+): { label: string; className: string } {
+  return item.itemStatus === 'unapplied' && item.unappliedResolved
+    ? { label: 'Cobrado sin aplicar: resuelto', className: '' }
+    : ITEM_STATUS[item.itemStatus];
+}
 
 const DELIVERY: Record<string, string> = {
   delivered: 'entregado',
@@ -103,6 +114,8 @@ export function PrenoticesDialog({
 }) {
   const q = useRemittancePrenotices(remittance?.id ?? null);
   const resend = useResendPrenotices();
+  const settle = useSettleUnappliedItem();
+  const ask = useConfirm();
   const canManage = useHasPermission('invoices:manage');
   const [returning, setReturning] = useState<SepaRemittancePrenoticeDto | null>(null);
   const missing = (q.data ?? []).filter(
@@ -121,6 +134,30 @@ export function PrenoticesDialog({
       void q.refetch();
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudieron reenviar.');
+    }
+  }
+
+  async function onSettle(item: SepaRemittancePrenoticeDto, action: 'apply' | 'resolve') {
+    if (!remittance) return;
+    if (
+      action === 'resolve' &&
+      !(await ask({
+        title: '¿Marcar como resuelto?',
+        description: `Hazlo si ya devolviste los ${formatEur(item.amount)} a ${item.customerName || 'su inquilino'} o si registraste ese cobro a mano en la factura. Si la factura sigue pendiente, podrá ir en otra remesa.`,
+        confirmLabel: 'Marcar como resuelto',
+      }))
+    ) {
+      return;
+    }
+    try {
+      await settle.mutateAsync({ remittanceId: remittance.id, itemId: item.itemId, action });
+      toast.success(
+        action === 'apply'
+          ? 'Cobro aplicado a la factura, con la fecha del cargo.'
+          : 'Adeudo marcado como resuelto.',
+      );
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo registrar.');
     }
   }
 
@@ -158,8 +195,8 @@ export function PrenoticesDialog({
                     {p.customerName || 'Inquilino'}
                   </Link>
                   <div className="flex flex-wrap gap-1">
-                    <Badge variant="outline" className={ITEM_STATUS[p.itemStatus].className}>
-                      {ITEM_STATUS[p.itemStatus].label}
+                    <Badge variant="outline" className={itemStatusOf(p).className}>
+                      {itemStatusOf(p).label}
                     </Badge>
                     {p.status ? (
                       <Badge variant="outline" className={PRENOTICE_STATUS[p.status].className}>
@@ -197,6 +234,26 @@ export function PrenoticesDialog({
                   >
                     <Undo2 className="mr-1 h-3 w-3" /> El banco lo devolvió
                   </Button>
+                )}
+                {canManage && p.itemStatus === 'unapplied' && !p.unappliedResolved && (
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={settle.isPending}
+                      onClick={() => void onSettle(p, 'apply')}
+                    >
+                      <RotateCcw className="mr-1 h-3 w-3" /> Volver a aplicar
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={settle.isPending}
+                      onClick={() => void onSettle(p, 'resolve')}
+                    >
+                      <CheckCircle2 className="mr-1 h-3 w-3" /> Marcar como resuelto
+                    </Button>
+                  </div>
                 )}
                 {p.text && (
                   <details className="mt-2">

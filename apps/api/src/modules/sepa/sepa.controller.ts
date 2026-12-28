@@ -139,8 +139,13 @@ export class SepaController {
   async cancelMandate(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', new ParseUUIDPipe()) id: string,
+    /** `true`: cancelarlo aunque tenga un adeudo en una remesa viva. */
+    @Query('acknowledgeLiveDebits') acknowledge?: string,
   ): Promise<void> {
-    await this.sepa.cancelMandate(user.tenantId, id, user.facilityScope ?? null);
+    await this.sepa.cancelMandate(user.tenantId, id, {
+      scope: user.facilityScope ?? null,
+      acknowledgeLiveDebits: acknowledge === 'true',
+    });
   }
 
   // -------- remesas --------
@@ -262,6 +267,45 @@ export class SepaController {
       remittanceId: id,
       itemId,
       input: body,
+    });
+  }
+
+  /** Aplica a su factura un adeudo que el banco cobró y quedó sin aplicar. */
+  @UseGuards(CompanyWideGuard)
+  @RequirePermission('invoices:manage')
+  @Post('remittances/:id/items/:itemId/apply')
+  @HttpCode(HttpStatus.OK)
+  applyItem(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('itemId', new ParseUUIDPipe()) itemId: string,
+  ): Promise<SepaRemittanceDto> {
+    return this.sepa.applyUnappliedItem({
+      tenantId: user.tenantId,
+      userId: user.sub,
+      remittanceId: id,
+      itemId,
+    });
+  }
+
+  /** Un adeudo cobrado sin aplicar cuyo dinero ya se devolvió (o se registró a mano). */
+  @UseGuards(CompanyWideGuard)
+  @RequirePermission('invoices:manage')
+  @Post('remittances/:id/items/:itemId/resolve')
+  @HttpCode(HttpStatus.OK)
+  resolveItem(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('itemId', new ParseUUIDPipe()) itemId: string,
+    @Req() req: Request,
+  ): Promise<SepaRemittanceDto> {
+    return this.sepa.resolveUnappliedItem({
+      tenantId: user.tenantId,
+      userId: user.sub,
+      remittanceId: id,
+      itemId,
+      ipAddress: req.ip ?? null,
+      userAgent: req.header('user-agent') ?? null,
     });
   }
 

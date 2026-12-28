@@ -218,19 +218,44 @@ function SepaMandateCard({ customerId }: { customerId: string }) {
   const replacing = (mandates.data ?? []).find((m) => m.status === 'replacing');
   const expired = !active ? (mandates.data ?? []).find((m) => m.status === 'expired') : undefined;
 
+  /**
+   * El mandato que se retira tiene un adeudo en una remesa viva: el banco lo
+   * cobrará igual. Se repite la acción solo si, sabiéndolo, quiere seguir.
+   */
+  async function withLiveDebitWarning<T>(
+    run: (acknowledgeLiveDebits: boolean) => Promise<T>,
+  ): Promise<T | null> {
+    try {
+      return await run(false);
+    } catch (err) {
+      if (!(err instanceof ApiError) || err.body.code !== 'mandate_in_remittance') throw err;
+      const go = await ask({
+        title: 'Hay un adeudo suyo en una remesa',
+        description: err.body.message,
+        destructive: true,
+        confirmLabel: 'Seguir de todas formas',
+      });
+      return go ? run(true) : null;
+    }
+  }
+
   async function add() {
     if (!iban.trim()) {
       toast.error('Indica el IBAN del cliente.');
       return;
     }
     try {
-      const m = await create.mutateAsync({
-        customerId,
-        iban: iban.trim(),
-        bic: bic.trim() || undefined,
-        signedOutside: onPaper,
-        ...(onPaper ? { signedAt } : {}),
-      });
+      const m = await withLiveDebitWarning((acknowledgeLiveDebits) =>
+        create.mutateAsync({
+          customerId,
+          iban: iban.trim(),
+          bic: bic.trim() || undefined,
+          signedOutside: onPaper,
+          ...(onPaper ? { signedAt } : {}),
+          ...(acknowledgeLiveDebits ? { acknowledgeLiveDebits } : {}),
+        }),
+      );
+      if (!m) return;
       setIban('');
       setBic('');
       setChanging(false);
@@ -286,7 +311,11 @@ function SepaMandateCard({ customerId }: { customerId: string }) {
     )
       return;
     try {
-      await cancel.mutateAsync(id);
+      const done = await withLiveDebitWarning(async (acknowledgeLiveDebits) => {
+        await cancel.mutateAsync({ id, acknowledgeLiveDebits });
+        return true;
+      });
+      if (!done) return;
       setLink(null);
       toast.success(pendingNew ? 'Cambio de cuenta anulado.' : 'Mandato cancelado.');
     } catch (err) {

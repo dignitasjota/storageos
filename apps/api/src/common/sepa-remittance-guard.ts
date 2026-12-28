@@ -24,6 +24,18 @@ export async function assertNotInSepaRemittance(
 }
 
 /**
+ * Adeudo que impide presentar su factura en otra remesa: está en el banco, se
+ * cobró, o el banco lo cobró y falta aplicarlo o devolver el dinero. Volver a
+ * domiciliarla cobraría dos veces al inquilino.
+ */
+export const UNSETTLED_DEBIT_ITEM = {
+  OR: [
+    { status: { in: ['pending', 'collected'] } },
+    { status: 'unapplied', unappliedResolvedAt: null },
+  ],
+} satisfies Prisma.SepaRemittanceItemWhereInput;
+
+/**
  * Filtro Prisma de facturas que NO tienen un cobro en marcha: ni un pago por
  * pasarela en curso (`pending`/`processing`, p. ej. un adeudo SEPA que liquida
  * en días) ni un adeudo en una remesa SEPA sin confirmar. Lo usan el control de
