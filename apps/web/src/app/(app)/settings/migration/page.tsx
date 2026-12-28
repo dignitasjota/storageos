@@ -80,7 +80,7 @@ const STEPS: MigrationStep[] = [
   {
     title: 'Saldos pendientes',
     description:
-      'Lo que cada inquilino debía en el programa anterior, recibo a recibo (o un total por inquilino), y los saldos a favor. Entra como deuda para cobrarla, sin ser una factura nueva ni ir a Veri*Factu, y sin recordatorios automáticos hasta que los actives. Si vas a importar también el histórico, puedes crear allí los saldos de sus facturas pendientes en vez de importarlos aquí.',
+      'Lo que cada inquilino debía en el programa anterior, recibo a recibo (o un total por inquilino), y los saldos a favor. Entra como deuda para cobrarla, sin ser una factura nueva ni ir a Veri*Factu, y en pausa (sin recordatorios ni remesas SEPA) hasta que los actives. Si vas a importar también el histórico, puedes crear allí los saldos de sus facturas pendientes en vez de importarlos aquí.',
     entity: 'legacy-balances',
     templateFilename: 'plantilla-saldos-pendientes.csv',
     href: '/invoices/import-legacy',

@@ -8,6 +8,7 @@ import {
   type BankSurplusHandling,
   type BankTransactionDto,
   type BankTransactionSuggestionDto,
+  type BankUnappliedDebitDto,
   type ExpenseCategory,
   type ImportN43ResultDto,
   type PaymentRecordMethodValue,
@@ -633,6 +634,7 @@ function StatementDetail({ statementId, canManage }: { statementId: string; canM
                 </div>
                 <ReconcileCell
                   tx={t}
+                  unappliedDebits={data.unappliedDebits.filter((u) => u.amountPending === t.amount)}
                   canManage={canManage}
                   busy={busy}
                   onMatch={(invoiceIds, remember) =>
@@ -654,6 +656,7 @@ function StatementDetail({ statementId, canManage }: { statementId: string; canM
       {splitTx && (
         <SplitDialog
           tx={splitTx}
+          unappliedDebits={data.unappliedDebits}
           busy={match.isPending}
           onClose={() => setSplitTx(null)}
           onConfirm={(ids, how) => void doMatch(splitTx, ids, how)}
@@ -751,6 +754,7 @@ function InvoiceLinks({ invoices }: { invoices: { id: string; invoiceNumber: str
 
 function ReconcileCell({
   tx,
+  unappliedDebits,
   canManage,
   busy,
   onMatch,
@@ -763,6 +767,8 @@ function ReconcileCell({
   onUndo,
 }: {
   tx: BankTransactionDto;
+  /** Facturas de este importe que no se sugieren por su adeudo sin aplicar. */
+  unappliedDebits: BankUnappliedDebitDto[];
   canManage: boolean;
   busy: boolean;
   onMatch: (invoiceIds: string[], rememberPattern?: string) => void;
@@ -920,36 +926,39 @@ function ReconcileCell({
           </span>
         </div>
       ))}
-      {tx.suggestions.length === 0 && tx.remittanceSuggestions.length === 0 ? (
-        <p className="text-xs text-muted-foreground">
-          Ninguna factura pendiente por ese importe exacto.
-        </p>
-      ) : (
-        tx.suggestions.map((s) => (
-          <div
-            key={(s.invoiceIds ?? [s.invoiceId]).join('+')}
-            className="flex flex-wrap items-center gap-2"
-          >
-            <Button
-              size="sm"
-              onClick={() => onMatch(s.invoiceIds ?? [s.invoiceId], rememberPattern)}
-              disabled={busy}
+      {unappliedDebits.slice(0, 3).map((u) => (
+        <UnappliedDebitNote key={u.invoiceId} debit={u} />
+      ))}
+      {tx.suggestions.length === 0 && tx.remittanceSuggestions.length === 0
+        ? unappliedDebits.length === 0 && (
+            <p className="text-xs text-muted-foreground">
+              Ninguna factura pendiente por ese importe exacto.
+            </p>
+          )
+        : tx.suggestions.map((s) => (
+            <div
+              key={(s.invoiceIds ?? [s.invoiceId]).join('+')}
+              className="flex flex-wrap items-center gap-2"
             >
-              <Check className="mr-1 h-3 w-3" />{' '}
-              {(s.invoiceNumbers ?? [s.invoiceNumber]).join(' + ')}
-            </Button>
-            <span className="text-xs text-muted-foreground">
-              {s.customerName}
-              {s.reason ? ` · ${REASON_LABELS[s.reason]}` : ''}
-            </span>
-            {s.warning && (
-              <span className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-300">
-                <AlertTriangle className="size-3" /> {s.warning}
+              <Button
+                size="sm"
+                onClick={() => onMatch(s.invoiceIds ?? [s.invoiceId], rememberPattern)}
+                disabled={busy}
+              >
+                <Check className="mr-1 h-3 w-3" />{' '}
+                {(s.invoiceNumbers ?? [s.invoiceNumber]).join(' + ')}
+              </Button>
+              <span className="text-xs text-muted-foreground">
+                {s.customerName}
+                {s.reason ? ` · ${REASON_LABELS[s.reason]}` : ''}
               </span>
-            )}
-          </div>
-        ))
-      )}
+              {s.warning && (
+                <span className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-300">
+                  <AlertTriangle className="size-3" /> {s.warning}
+                </span>
+              )}
+            </div>
+          ))}
       {tx.suggestions.length > 0 && tx.payerPattern && (
         <div className="space-y-1">
           <label className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -983,14 +992,31 @@ function ReconcileCell({
   );
 }
 
+/** Por qué no se sugiere una factura que cuadra con el ingreso. */
+function UnappliedDebitNote({ debit }: { debit: BankUnappliedDebitDto }) {
+  return (
+    <p className="text-xs text-amber-700 dark:text-amber-300">
+      <AlertTriangle className="mr-1 inline size-3" />
+      {debit.invoiceNumber} ({debit.customerName}): el banco ya cobró un adeudo suyo en la remesa{' '}
+      <Link href={`/sepa-remittances/${debit.remittanceId}`} className="underline">
+        «{debit.remittanceName}»
+      </Link>{' '}
+      y falta aplicarlo; este ingreso puede ser ese mismo cobro. Aplícalo o resuélvelo en la remesa.
+      Si es otro pago, concílialo con «Elegir facturas…».
+    </p>
+  );
+}
+
 /** Aplicar un ingreso a una o varias facturas pendientes (en el orden marcado). */
 function SplitDialog({
   tx,
+  unappliedDebits,
   busy,
   onClose,
   onConfirm,
 }: {
   tx: BankTransactionDto;
+  unappliedDebits: BankUnappliedDebitDto[];
   busy: boolean;
   onClose: () => void;
   onConfirm: (invoiceIds: string[], how?: BankSurplusHandling) => void;
@@ -1058,6 +1084,19 @@ function SplitDialog({
             ))
           )}
         </div>
+        {unappliedDebits
+          .filter((u) => selected.includes(u.invoiceId))
+          .map((u) => (
+            <p
+              key={u.invoiceId}
+              className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-100"
+            >
+              <AlertTriangle className="mr-1 inline size-4" />
+              El banco ya cobró un adeudo de {u.invoiceNumber} en la remesa «{u.remittanceName}» y
+              falta aplicarlo. Concilia aquí solo si este ingreso es otro pago: el adeudo seguirá
+              sin resolver hasta que devuelvas ese dinero.
+            </p>
+          ))}
         <p className="text-sm text-muted-foreground">
           Pendiente de las marcadas: {formatEur(sum)} · Ingreso: {formatEur(tx.amount)}
         </p>

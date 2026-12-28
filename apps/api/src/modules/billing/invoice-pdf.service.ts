@@ -9,8 +9,13 @@ import { loadPendingFirstPayment } from '../../common/first-payment';
 import { todayInTimezone } from '../../common/format';
 import { invoiceDownloadKey, invoiceDownloadUrl } from '../../common/invoice-download-token';
 import { frozenIssuer, frozenRecipient, loadIssuer } from '../../common/invoice-parties';
-import { loadInvoicePaymentHint, type InvoicePaymentHint } from '../../common/invoice-payment-hint';
+import {
+  loadInvoicePaymentHint,
+  manualPaymentHint,
+  type InvoicePaymentHint,
+} from '../../common/invoice-payment-hint';
 import { IdlePdfBrowser } from '../../common/puppeteer';
+import { isPausedLegacyBalance } from '../../common/sepa-remittance-guard';
 import { HoldedSyncService } from '../accounting/holded-sync.service';
 import { PrismaService } from '../database/prisma.service';
 import { FilesService } from '../files/files.service';
@@ -97,7 +102,9 @@ export class InvoicePdfService implements OnModuleDestroy {
           : null;
       const payment: InvoicePaymentHint | null =
         (invoice.status === 'issued' || invoice.status === 'overdue') && invoice.customerId
-          ? await loadInvoicePaymentHint(tx, tenantId, invoice.customerId)
+          ? isPausedLegacyBalance(invoice)
+            ? await manualPaymentHint(tx, tenantId)
+            : await loadInvoicePaymentHint(tx, tenantId, invoice.customerId)
           : null;
       return { lastPayment, payment };
     }, tenantId);

@@ -30,16 +30,18 @@ export function LegacyBalanceInfo({
   async function toggle(enabled: boolean): Promise<void> {
     if (enabled) {
       const ok = await ask({
-        title: '¿Activar los recordatorios de este saldo?',
+        title: '¿Activar los cobros y recordatorios de este saldo?',
         description:
-          'El escalado de impagos lo tratará como una deuda más: recordatorios por correo y, según tus ajustes, corte del acceso y expediente. Los pasos se cuentan desde hoy, no desde el vencimiento original. Sin recargo por mora: no es una factura nuestra.',
+          'Entrará en las remesas SEPA si el inquilino tiene la cuenta domiciliada, y el escalado de impagos lo tratará como una deuda más: recordatorios por correo y, según tus ajustes, corte del acceso y expediente. Los pasos se cuentan desde hoy, no desde el vencimiento original. Sin recargo por mora: no es una factura nuestra.',
         confirmLabel: 'Activar',
       });
       if (!ok) return;
     }
     try {
       await reminders.mutateAsync({ id: invoice.id, enabled });
-      toast.success(enabled ? 'Recordatorios activados.' : 'Recordatorios pausados.');
+      toast.success(
+        enabled ? 'Cobros y recordatorios activados.' : 'Cobros y recordatorios pausados.',
+      );
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se ha podido cambiar.');
     }
@@ -61,7 +63,7 @@ export function LegacyBalanceInfo({
           {invoice.dunningPaused ? (
             <>
               <BellOff className="size-4" />
-              <span>Sin recordatorios ni cobros automáticos.</span>
+              <span>Sin recordatorios ni cobros automáticos, y fuera de las remesas SEPA.</span>
               {canManage && (
                 <Button
                   size="sm"
@@ -69,14 +71,14 @@ export function LegacyBalanceInfo({
                   disabled={reminders.isPending}
                   onClick={() => void toggle(true)}
                 >
-                  Activar recordatorios
+                  Activar cobros y recordatorios
                 </Button>
               )}
             </>
           ) : (
             <>
               <BellRing className="size-4" />
-              <span>Con recordatorios de impago.</span>
+              <span>Con recordatorios de impago; se domicilia en las remesas SEPA.</span>
               {canManage && (
                 <Button
                   size="sm"

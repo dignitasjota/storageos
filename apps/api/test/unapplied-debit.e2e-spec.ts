@@ -8,17 +8,20 @@ import { DunningService } from '../src/modules/dunning/dunning.service';
 import { PaymentRetryService } from '../src/modules/payments/payment-retry.service';
 import { PaymentsService } from '../src/modules/payments/payments.service';
 import { JOB_DUNNING_EXECUTE_ACTION, QUEUE_AUTOMATIONS } from '../src/modules/queues/queues.module';
+import { SepaAutomationService } from '../src/modules/sepa/sepa-automation.service';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createDraftInvoice, ensureDefaultSeries } from './helpers/billing-fixtures';
 import { signedContractFor } from './helpers/contract-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
+import { buildN43 } from './helpers/n43';
 import { futureCollectionDate } from './helpers/platform-sepa';
 import { reachCollectionDate } from './helpers/sepa';
 import { cleanupTestTenants, setTenantPlan } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
 import type { INestApplication } from '@nestjs/common';
+import type { BankStatementDetailDto } from '@storageos/shared';
 import type { Queue } from 'bullmq';
 
 const DAY = 86_400_000;
@@ -322,6 +325,128 @@ describe('Adeudo cobrado sin aplicar: no se reclama (e2e)', () => {
     await resolve(c);
     await service.runJob(job);
     expect(await runs()).toBe(1);
+  });
+
+  it('el ingreso del banco no la da por cobrada solo; a mano sí, y dice por qué', async () => {
+    const c = await unappliedCase('conciliar');
+    const { invoiceNumber } = await admin.invoice.findUniqueOrThrow({ where: { id: c.invoice } });
+    // Otra factura del mismo importe y sin adeudo: esa sí se concilia sola.
+    const other = await overdueInvoice(c.customerId, c.contractId);
+    const otherNumber = (await admin.invoice.findUniqueOrThrow({ where: { id: other } }))
+      .invoiceNumber;
+    await http()
+      .put('/bank-statements/settings')
+      .set(auth())
+      .send({ autoReconcile: true })
+      .expect(200);
+    const importFile = async (reference: string) => {
+      const r = await http()
+        .post('/bank-statements/import')
+        .set(auth())
+        .send({ filename: `${reference}.n43`, content: buildN43('00000000012100', reference) })
+        .expect(201);
+      return r.body as { autoMatchedCount: number; statements: { id: string }[] };
+    };
+    const detail = async (id: string) =>
+      (await http().get(`/bank-statements/${id}`).set(auth()).expect(200))
+        .body as BankStatementDetailDto;
+
+    const mine = await importFile(invoiceNumber);
+    expect(mine.autoMatchedCount).toBe(0);
+    const statement = await detail(mine.statements[0]!.id);
+    const credit = statement.transactions.find((t) => t.type === 'credit')!;
+    expect(credit.status).toBe('pending');
+    // Ni sola ni sumada con otras.
+    expect(
+      credit.suggestions.flatMap((s) => s.invoiceIds ?? [s.invoiceId]).includes(c.invoice),
+    ).toBe(false);
+    expect(statement.unappliedDebits).toContainEqual({
+      invoiceId: c.invoice,
+      invoiceNumber,
+      customerName: expect.any(String),
+      amountPending: 121,
+      remittanceId: c.rem,
+      remittanceName: 'Remesa conciliar',
+    });
+    expect((await importFile(otherNumber)).autoMatchedCount).toBe(1);
+
+    // A mano se puede: queda cobrada y el adeudo sigue por resolver.
+    await http()
+      .post(`/bank-statements/transactions/${credit.id}/match`)
+      .set(auth())
+      .send({ invoiceId: c.invoice })
+      .expect((r) => expect([200, 201]).toContain(r.status));
+    expect((await admin.invoice.findUniqueOrThrow({ where: { id: c.invoice } })).status).toBe(
+      'paid',
+    );
+    expect(
+      await admin.sepaRemittanceItem.findUniqueOrThrow({ where: { id: c.item } }),
+    ).toMatchObject({ status: 'unapplied', unappliedResolvedAt: null });
+
+    // Resuelto el adeudo, su factura vuelve a conciliarse sola.
+    const d = await unappliedCase('conciliar-resuelto');
+    await resolve(d);
+    const number = (await admin.invoice.findUniqueOrThrow({ where: { id: d.invoice } }))
+      .invoiceNumber;
+    expect((await importFile(number)).autoMatchedCount).toBe(1);
+  });
+
+  it('se recuerda al equipo cada 7 días, agrupado, hasta que se resuelven', async () => {
+    const automation = app.get(SepaAutomationService);
+    const resolveAll = () =>
+      admin.sepaRemittanceItem.updateMany({
+        where: { tenantId, status: 'unapplied', unappliedResolvedAt: null },
+        data: { unappliedResolvedAt: new Date() },
+      });
+    await resolveAll();
+    const notices = () =>
+      admin.notification.findMany({
+        where: { tenantId, type: 'sepa.item_unapplied' },
+        orderBy: { createdAt: 'asc' },
+      });
+    const daysAgo = (n: number) => new Date(Date.now() - n * DAY);
+    const confirmedAt = (rem: string, n: number) =>
+      admin.sepaRemittance.update({ where: { id: rem }, data: { confirmedAt: daysAgo(n) } });
+    const lastSent = (n: number) =>
+      admin.securityAlertState.update({
+        where: { kind_identifier: { kind: 'sepa_unapplied', identifier: tenantId } },
+        data: { lastSentAt: daysAgo(n) },
+      });
+    const a = await unappliedCase('aviso-uno');
+    const b = await unappliedCase('aviso-dos');
+
+    // Recién registrada ya salió su aviso: aún no se recuerda.
+    await automation.notifyUnapplied();
+    expect(await notices()).toHaveLength(0);
+
+    // Pasados 7 días, uno solo con los dos, aunque lo repasen dos réplicas.
+    await confirmedAt(a.rem, 7);
+    await Promise.all([automation.notifyUnapplied(), automation.notifyUnapplied()]);
+    await automation.notifyUnapplied();
+    const first = await notices();
+    expect(first).toHaveLength(1);
+    expect(first[0]!.title).toContain('2 adeudos SEPA cobrados siguen sin aplicar');
+    expect(first[0]!.body).toContain('«Remesa aviso-uno», «Remesa aviso-dos»');
+    expect(first[0]!.link).toBe('/sepa-remittances');
+
+    await lastSent(6);
+    await automation.notifyUnapplied();
+    expect(await notices()).toHaveLength(1);
+
+    // Resuelto uno, el siguiente recordatorio solo cuenta el que queda.
+    await resolve(b);
+    await lastSent(7);
+    await automation.notifyUnapplied();
+    const second = await notices();
+    expect(second).toHaveLength(2);
+    expect(second[1]!.title).toContain('1 adeudo SEPA cobrado sigue sin aplicar');
+    expect(second[1]!.link).toBe(`/sepa-remittances/${a.rem}`);
+
+    // Resueltos todos, deja de salir.
+    await resolve(a);
+    await lastSent(30);
+    await automation.notifyUnapplied();
+    expect(await notices()).toHaveLength(2);
   });
 
   it('un corte de acceso ya hecho no se deshace', async () => {

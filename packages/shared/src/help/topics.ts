@@ -692,7 +692,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     title: 'Saldos e histórico del programa anterior',
     summary: 'Lo que debían tus inquilinos y lo que se les facturó antes de TrasterOS.',
     steps: [
-      'Los saldos pendientes se importan como «recibos pendientes»: no son facturas, no llevan numeración fiscal ni Veri*Factu y, mientras no los actives, no reciben recordatorios ni cobros automáticos.',
+      'Los saldos pendientes se importan como «recibos pendientes»: no son facturas, no llevan numeración fiscal ni Veri*Factu y, mientras no los actives, no reciben recordatorios ni cobros automáticos ni entran en las remesas SEPA.',
       'Cuando cobras un saldo, entra en tus cobros y deudas como cualquier otro; si te lo pagaron antes, puedes anularlo.',
       'El histórico de facturación se importa solo para consultarlo: lo ves en la ficha del inquilino y él en su área de clientes.',
       'Desde el histórico puedes crear el saldo pendiente de las facturas que quedaron por cobrar.',

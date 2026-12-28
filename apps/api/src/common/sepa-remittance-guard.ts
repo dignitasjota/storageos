@@ -60,6 +60,21 @@ export const UNSETTLED_DEBIT_ITEM = {
 } satisfies Prisma.SepaRemittanceItemWhereInput;
 
 /**
+ * Saldo del programa anterior con la reclamación pausada: no se domicilia (ni en
+ * una remesa manual ni en la automática) hasta que el negocio lo active. Los que
+ * ya van en una remesa generada no cambian.
+ */
+export const PAUSED_LEGACY_BALANCE = {
+  kind: 'legacy_balance',
+  dunningPaused: true,
+} satisfies Prisma.InvoiceWhereInput;
+
+/** ¿Es un saldo del programa anterior con la reclamación pausada? */
+export function isPausedLegacyBalance(inv: { kind: string; dunningPaused: boolean }): boolean {
+  return inv.kind === PAUSED_LEGACY_BALANCE.kind && inv.dunningPaused;
+}
+
+/**
  * Facturas sin un cobro que aún pueda entrar: ni un pago por pasarela en curso,
  * ni un adeudo en una remesa sin confirmar, ni un pago de Redsys ya aprobado que
  * se está registrando. Es lo que mira anular un documento

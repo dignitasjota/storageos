@@ -1,7 +1,9 @@
 import { PrismaClient } from '@storageos/database';
 import request from 'supertest';
 
+import { InvoicePdfService } from '../src/modules/billing/invoice-pdf.service';
 import { DunningService } from '../src/modules/dunning/dunning.service';
+import { SepaAutomationService } from '../src/modules/sepa/sepa-automation.service';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { ensureDefaultSeries } from './helpers/billing-fixtures';
@@ -273,12 +275,92 @@ describe('Saldos pendientes del sistema anterior (e2e)', () => {
     expect(legacy).toHaveLength(2);
     const [a, b] = legacy as [(typeof legacy)[number], (typeof legacy)[number]];
 
-    // Remesa SEPA: el concepto del adeudo es la factura original.
+    // En pausa no se domicilian: ni en la remesa manual (que dice cuáles y por
+    // qué) ni en la automática.
+    const previewPaused = await http().post('/sepa/remittances/preview').set(auth).expect(200);
+    expect(previewPaused.body.eligible).toEqual([]);
+    expect(previewPaused.body.paused).toEqual([
+      expect.objectContaining({ invoiceId: a.id, customerId: marta, amount: 45 }),
+      expect.objectContaining({ invoiceId: b.id, customerId: marta, amount: 55 }),
+    ]);
+    for (const invoiceIds of [undefined, [a.id]]) {
+      const refused = await http()
+        .post('/sepa/remittances')
+        .set(auth)
+        .send({ name: 'Pausados', collectionDate: futureCollectionDate(20), invoiceIds })
+        .expect(400);
+      expect(refused.body.code).toBe('no_eligible_invoices');
+    }
+    await admin.sepaSettings.update({
+      where: { tenantId: owner.tenantId },
+      data: { autoPrepare: true, autoPrepareDay: 1 },
+    });
+    await app.get(SepaAutomationService).autoPrepareAll();
+    expect(await admin.sepaRemittance.count({ where: { tenantId: owner.tenantId } })).toBe(0);
+    await admin.sepaSettings.update({
+      where: { tenantId: owner.tenantId },
+      data: { autoPrepare: false },
+    });
+    // Ni se le promete al inquilino el adeudo en su recibo.
+    const hint = async () => {
+      const sent = await http().post(`/invoices/${a.id}/send`).set(auth).send({});
+      expect(sent.status).toBeLessThan(300);
+      const mail = await admin.communication.findFirstOrThrow({
+        where: { invoiceId: a.id, source: 'legacy_balance.sent' },
+        orderBy: { createdAt: 'desc' },
+      });
+      return mail.bodyText;
+    };
+    expect(await hint()).not.toContain('por domiciliación en tu cuenta');
+    // Chromium simulado: interesa el HTML del recibo en PDF.
+    let html = '';
+    const pdfService = app.get(InvoicePdfService);
+    jest
+      .spyOn(
+        (pdfService as unknown as { pdfBrowser: { openPage: () => Promise<unknown> } }).pdfBrowser,
+        'openPage',
+      )
+      .mockResolvedValue({
+        page: {
+          setContent: async (content: string) => {
+            html = content;
+          },
+          pdf: async () => Buffer.from('%PDF-1.4\n%%EOF\n'),
+        },
+        release: async () => undefined,
+      });
+    await pdfService.ensure(owner.tenantId, a.id);
+    expect(html).toContain('Recibo pendiente');
+    expect(html).not.toContain('por domiciliación');
+    // Y en «Cobros del mes» cuentan como cobro a mano.
+    const byVia = async () =>
+      (await http().get('/collections-month?month=2025-09').set(auth).expect(200)).body.expected;
+    expect(await byVia()).toMatchObject({ manual: { amount: 45 }, remittance: { amount: 0 } });
+
+    // Remesa SEPA de los activados: el concepto del adeudo es la factura original.
+    await http().post(`/invoices/${a.id}/reminders`).set(auth).send({ enabled: true }).expect(200);
+    expect(await hint()).toContain('por domiciliación en tu cuenta');
+    // El recibo guardado decía otra cosa: se rehace.
+    await pdfService.ensure(owner.tenantId, a.id);
+    expect(html).toContain('por domiciliación en la cuenta');
+    expect(await byVia()).toMatchObject({ manual: { amount: 0 }, remittance: { amount: 45 } });
+    const mixed = await http().post('/sepa/remittances/preview').set(auth).expect(200);
+    expect(mixed.body.eligible.map((e: { invoiceId: string }) => e.invoiceId)).toEqual([a.id]);
+    expect(mixed.body.paused.map((e: { invoiceId: string }) => e.invoiceId)).toEqual([b.id]);
     const remittance = await http()
       .post('/sepa/remittances')
       .set(auth)
-      .send({ name: 'Saldos', collectionDate: futureCollectionDate(20), invoiceIds: [a.id] });
+      .send({ name: 'Saldos', collectionDate: futureCollectionDate(20), invoiceIds: [a.id, b.id] });
     expect(remittance.status).toBe(201);
+    expect(remittance.body.itemCount).toBe(1);
+    expect(remittance.body.omitted).toEqual([
+      expect.objectContaining({ invoiceId: b.id, reason: expect.stringContaining('pausada') }),
+    ]);
+    // Pausarlo después no lo saca de la remesa ya generada.
+    await http().post(`/invoices/${a.id}/reminders`).set(auth).send({ enabled: false }).expect(200);
+    expect(
+      await admin.sepaRemittanceItem.count({ where: { invoiceId: a.id, status: 'pending' } }),
+    ).toBe(1);
     const xml = await http()
       .get(`/sepa/remittances/${remittance.body.id}/xml`)
       .set(auth)

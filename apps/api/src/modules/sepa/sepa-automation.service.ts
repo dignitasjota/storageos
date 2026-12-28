@@ -8,6 +8,8 @@ import {
 
 import { claimDailyCronRun } from '../../common/cron-claim';
 import { formatDateLong, formatEur, todayInTimezone } from '../../common/format';
+import { UNAPPLIED_DEBIT_ITEM } from '../../common/sepa-remittance-guard';
+import { claimAlert } from '../admin/alert-state';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { NotificationsService } from '../notifications/notifications.service';
 
@@ -20,6 +22,10 @@ const DAY_MS = 86_400_000;
 const STALE_AFTER_DAYS = 3;
 /** Tiempo tras registrar una remesa para avisar de que se quedó a medias. */
 const INCOMPLETE_AFTER_MS = 3_600_000;
+/** Cada cuánto se recuerdan los adeudos cobrados sin aplicar que nadie resuelve. */
+const UNAPPLIED_REMINDER_DAYS = 7;
+/** El repaso no pasa a la misma hora exacta: con media jornada de margen no salta un día. */
+const UNAPPLIED_REMINDER_MINUTES = (UNAPPLIED_REMINDER_DAYS * 24 - 12) * 60;
 /** Antelación del aviso de que un mandato caduca. */
 const MANDATE_NOTICE_DAYS = 60;
 
@@ -40,7 +46,8 @@ const day = (d: Date) => d.toISOString().slice(0, 10);
 /**
  * Lo que hacen solas las remesas SEPA: la remesa mensual (el día elegido, sin
  * confirmar, para que el equipo la suba al banco), el aviso de las remesas que
- * siguen sin confirmar pasada su fecha o se registraron a medias y el de los mandatos que caducan.
+ * siguen sin confirmar pasada su fecha o se registraron a medias, el recordatorio
+ * de los adeudos cobrados sin aplicar y el aviso de los mandatos que caducan.
  */
 @Injectable()
 export class SepaAutomationService {
@@ -58,6 +65,7 @@ export class SepaAutomationService {
     for (const job of [
       () => this.autoPrepareAll(),
       () => this.notifyStale(),
+      () => this.notifyUnapplied(),
       () => this.notifyExpiringMandates(),
     ]) {
       await job().catch((err: unknown) =>
@@ -218,6 +226,63 @@ export class SepaAutomationService {
         .catch(() => undefined);
     }
     return notified;
+  }
+
+  /**
+   * Adeudos que el banco cobró y siguen sin aplicar ni resolver: sus facturas
+   * no se reclaman mientras tanto. Un aviso por negocio con todos, cada 7 días
+   * (el primero, 7 después del que salió al registrar la remesa), hasta que no
+   * quede ninguno.
+   */
+  async notifyUnapplied(now = new Date()): Promise<{ notified: number }> {
+    const items = await this.admin.sepaRemittanceItem.findMany({
+      where: {
+        ...UNAPPLIED_DEBIT_ITEM,
+        // Un negocio suspendido o dado de baja no puede resolverlos.
+        tenant: { deletedAt: null, status: { notIn: ['suspended', 'cancelled'] } },
+      },
+      select: {
+        tenantId: true,
+        amount: true,
+        remittance: { select: { id: true, name: true, confirmedAt: true } },
+      },
+    });
+    const byTenant = new Map<string, typeof items>();
+    for (const i of items) {
+      const list = byTenant.get(i.tenantId);
+      if (list) list.push(i);
+      else byTenant.set(i.tenantId, [i]);
+    }
+    const since = now.getTime() - UNAPPLIED_REMINDER_MINUTES * 60_000;
+    let notified = 0;
+    for (const [tenantId, list] of byTenant) {
+      const waiting = list.some((i) => (i.remittance.confirmedAt?.getTime() ?? 0) <= since);
+      if (!waiting) continue;
+      // La reserva vive en la base de datos: no se repite entre réplicas.
+      if (!(await claimAlert(this.admin, 'sepa_unapplied', tenantId, UNAPPLIED_REMINDER_MINUTES))) {
+        continue;
+      }
+      notified++;
+      const n = list.length;
+      const total = list.reduce((s, i) => s + i.amount, 0) / 100;
+      const remittances = new Map(list.map((i) => [i.remittance.id, i.remittance.name]));
+      const names = [...remittances.values()].slice(0, 3).map((name) => `«${name}»`);
+      const more = remittances.size > 3 ? ` y ${remittances.size - 3} más` : '';
+      await this.notifications
+        .create(tenantId, {
+          type: 'sepa.item_unapplied',
+          title: `${n} ${plural(n, 'adeudo SEPA cobrado sigue', 'adeudos SEPA cobrados siguen')} sin aplicar (${formatEur(total)})`,
+          body: `${plural(remittances.size, 'Remesa', 'Remesas')} ${names.join(', ')}${more}. Mientras sigan así, no se reclaman sus facturas ni se cobran otra vez. Aplícalos a su factura o, si has devuelto el dinero, márcalos como resueltos.`,
+          link:
+            remittances.size === 1
+              ? `/sepa-remittances/${[...remittances.keys()][0]!}`
+              : '/sepa-remittances',
+        })
+        .catch((err: unknown) =>
+          this.logger.warn(`[sepa] adeudos sin aplicar (${tenantId}): ${(err as Error).message}`),
+        );
+    }
+    return { notified };
   }
 
   /**
