@@ -167,12 +167,33 @@ describe('Stripe contra un servidor simulado', () => {
       expect((await stripe().charge(CHARGE)).status).toBe('unknown');
     });
 
-    it.failing('cortado tras cobrar y límite de peticiones al repetir: no se sabe', async () => {
+    it('200 con null: no se sabe', async () => {
+      gateway.reply({ status: 200, json: null });
+      expect((await stripe().charge(CHARGE)).status).toBe('unknown');
+    });
+
+    const rateLimit = stripeError(429, { type: 'invalid_request_error', message: 'x' });
+
+    it('límite de peticiones a la primera: fallido, no se hizo nada', async () => {
+      gateway.reply(rateLimit);
+      expect((await stripe().charge(CHARGE)).status).toBe('failed');
+    });
+
+    it.each<[string, GatewayReply]>([
+      ['límite de peticiones', rateLimit],
+      ['credenciales', stripeError(401, { type: 'invalid_request_error', message: 'x' })],
+    ])('cortado tras cobrar y %s al repetir: no se sabe', async (_name, reply) => {
+      gateway.replyInOrder('cut', reply);
+      expect((await stripe().charge(CHARGE)).status).toBe('unknown');
+      expect(gateway.requests).toHaveLength(2);
+    });
+
+    it('cortado y tarjeta rechazada al repetir: es la respuesta, fallido', async () => {
       gateway.replyInOrder(
         'cut',
-        stripeError(429, { type: 'invalid_request_error', code: 'rate_limit', message: 'x' }),
+        stripeError(402, { type: 'card_error', message: 'Your card was declined.' }),
       );
-      expect((await stripe().charge(CHARGE)).status).toBe('unknown');
+      expect((await stripe().charge(CHARGE)).status).toBe('failed');
     });
   });
 

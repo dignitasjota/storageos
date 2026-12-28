@@ -42,6 +42,8 @@ export class StripeGateway extends PaymentGateway {
   private readonly stripe: Stripe;
   private readonly webhookSecret: string;
   private readonly configured: boolean;
+  /** Peticiones enviadas con cada clave en curso (el SDK repite solo). */
+  private readonly attempts = new Map<string, Attempts>();
 
   constructor(config: ConfigService<Env, true>) {
     super();
@@ -52,6 +54,10 @@ export class StripeGateway extends PaymentGateway {
     this.stripe = new StripeSDK(apiKey, {
       typescript: true,
       telemetry: false,
+    });
+    this.stripe.on('request', (e) => {
+      const calls = this.attempts.get(e.idempotency_key ?? '');
+      if (calls) calls.sent += 1;
     });
     this.webhookSecret = config.get('STRIPE_WEBHOOK_SECRET', { infer: true }) ?? '';
   }
@@ -89,6 +95,8 @@ export class StripeGateway extends PaymentGateway {
   }
 
   async charge(args: ChargeParams): Promise<ChargeResult> {
+    const calls: Attempts = { sent: 0 };
+    if (args.idempotencyKey) this.attempts.set(args.idempotencyKey, calls);
     try {
       const intent = await this.stripe.paymentIntents.create(
         {
@@ -130,10 +138,7 @@ export class StripeGateway extends PaymentGateway {
     } catch (err) {
       // Sin respuesta (red) o error del servidor de Stripe: no se sabe si el
       // cargo se hizo. No es un rechazo: el pago queda en curso hasta aclararlo.
-      if (
-        err instanceof StripeSDK.errors.StripeConnectionError ||
-        err instanceof StripeSDK.errors.StripeAPIError
-      ) {
+      if (isUncertain(err, calls)) {
         const e = err as { payment_intent?: { id?: string } };
         return {
           gatewayPaymentId: e.payment_intent?.id ?? '',
@@ -150,6 +155,8 @@ export class StripeGateway extends PaymentGateway {
         };
       }
       throw err;
+    } finally {
+      if (args.idempotencyKey) this.attempts.delete(args.idempotencyKey);
     }
   }
 
@@ -329,6 +336,32 @@ export class StripeGateway extends PaymentGateway {
         return 'unknown';
     }
   }
+}
+
+interface Attempts {
+  sent: number;
+}
+
+/**
+ * ¿Queda sin saber si Stripe hizo lo pedido? Sin respuesta, con una ilegible o
+ * con un error suyo, siempre. Y si el SDK ha repetido (con la misma clave: solo
+ * lo hace si el intento anterior se perdió o falló en Stripe), también cuando
+ * la repetición se rechaza sin llegar a mirarla: límite de peticiones o
+ * credenciales. Una tarjeta rechazada o una petición no válida sí son la
+ * respuesta a esa clave.
+ */
+function isUncertain(err: unknown, calls: Attempts): boolean {
+  const { errors } = StripeSDK;
+  if (err instanceof errors.StripeConnectionError || err instanceof errors.StripeAPIError) {
+    return true;
+  }
+  if (!(err instanceof errors.StripeError)) return calls.sent > 0;
+  return (
+    calls.sent > 1 &&
+    (err instanceof errors.StripeRateLimitError ||
+      err instanceof errors.StripeAuthenticationError ||
+      err instanceof errors.StripePermissionError)
+  );
 }
 
 /** Opciones de petición: cuenta conectada (Stripe Connect) y clave de idempotencia. */
