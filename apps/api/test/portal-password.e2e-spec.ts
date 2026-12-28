@@ -5,6 +5,7 @@ import { PrismaAdminService } from '../src/modules/database/prisma-admin.service
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createCustomer } from './helpers/customer-fixtures';
 import { deleteAllMessages, waitForEmail } from './helpers/mailpit';
+import { passwordCode } from './helpers/portal-code';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -67,7 +68,7 @@ describe('Portal — login por contraseña (e2e)', () => {
     const setPwd = await request(app.getHttpServer())
       .post('/portal/me/password')
       .set(pAuth)
-      .send({ password: 'Secreto123' })
+      .send({ password: 'Secreto123', code: await passwordCode(app, portalToken, email) })
       .expect(200);
     expect(setPwd.body.accessToken).toBeTruthy();
     const renewed = { Authorization: `Bearer ${setPwd.body.accessToken as string}` };
@@ -125,7 +126,7 @@ describe('Portal — login por contraseña (e2e)', () => {
     const change = await request(app.getHttpServer())
       .post('/portal/me/password')
       .set({ Authorization: `Bearer ${phone}` })
-      .send({ password: 'NuevaClave123' })
+      .send({ password: 'NuevaClave123', code: await passwordCode(app, phone, email) })
       .expect(200);
 
     // El ordenador queda fuera…

@@ -583,8 +583,22 @@ export interface PortalAnnualInvoicesDto {
 /** Cambio del email de acceso: se confirma con un enlace al email nuevo. */
 export const PortalEmailChangeSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(200),
+  /** Con contraseña puesta. */
+  currentPassword: z.string().max(200).optional(),
+  /** Sin contraseña: el código enviado al email actual. */
+  code: z.string().trim().max(20).optional(),
 });
 export type PortalEmailChangeInput = z.infer<typeof PortalEmailChangeSchema>;
+
+/** Código al email de la ficha antes de cambiar cómo se entra. */
+export const PortalSecurityCodeSchema = z.object({ purpose: z.enum(['password', 'email']) });
+export type PortalSecurityCodePurpose = z.infer<typeof PortalSecurityCodeSchema>['purpose'];
+
+/** «Cerrar sesiones del portal» desde la ficha: por defecto quita también la contraseña. */
+export const RevokePortalSessionsSchema = z.object({ removePassword: z.boolean().default(true) });
+
+/** La sesión renovada no pasa de estos días desde la última identificación. */
+export const PORTAL_MAX_SESSION_DAYS = 90;
 
 export const PortalEmailChangeConfirmSchema = z.object({
   token: z.string().trim().min(10).max(300),

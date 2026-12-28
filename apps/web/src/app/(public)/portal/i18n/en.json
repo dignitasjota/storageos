@@ -572,7 +572,8 @@
           "mismatch": "The passwords don't match.",
           "saved": "Password saved. We signed you out on your other devices; you can now sign in with email and password.",
           "saveError": "Couldn't save the password.",
-          "currentPasswordLabel": "Current password"
+          "currentPasswordLabel": "Current password",
+          "currentInvalid": "The current password isn't correct."
         },
         "docTypePassport": "Passport",
         "docTypeOther": "Other",
@@ -588,7 +589,18 @@
         "dataTitle": "Your data",
         "dataDescription": "Download a copy of what we hold about you.",
         "downloadData": "Download my data",
-        "downloadDataError": "We could not download it."
+        "downloadDataError": "We could not download it.",
+        "code": {
+          "help": "To check it's you, we'll email a code to {email}.",
+          "send": "Email me the code",
+          "resend": "Send another code",
+          "label": "6-digit code",
+          "sent": "We've emailed the code to {email}. It's valid for 15 minutes.",
+          "invalid": "That code is wrong or has expired.",
+          "tooMany": "You've asked for too many codes. Please wait a while.",
+          "sendError": "We couldn't send the code."
+        },
+        "noEmail": "We don't have your email, so you can't set a password. Ask the business to add it to your record."
       },
       "accessLogs": {
         "title": "Access history",

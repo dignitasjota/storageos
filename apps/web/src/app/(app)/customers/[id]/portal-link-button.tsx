@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { ApiError } from '@/lib/auth/api';
+import { useHasPermission } from '@/lib/auth/hooks';
 import {
   useCreatePasswordResetLink,
   useCreatePortalLink,
@@ -45,6 +46,8 @@ export function PortalLinkButton({
   className?: string;
 }) {
   const ask = useConfirm();
+  // Copiar un enlace es poder entrar como el inquilino: propietario y gestor.
+  const canCopyLink = useHasPermission('access:manage');
   const createLink = useCreatePortalLink(customerId);
   const createReset = useCreatePasswordResetLink(customerId);
   const disable = useDisablePortalPassword(customerId);
@@ -103,16 +106,21 @@ export function PortalLinkButton({
   }
 
   async function revokeSessions() {
-    if (
-      !(await ask({
-        title: '¿Seguro?',
-        description:
-          '¿Cerrar la sesión del portal de este inquilino en todos sus dispositivos? Tendrá que volver a entrar.',
-      }))
-    )
-      return;
+    const answer = await ask({
+      title: '¿Cerrar las sesiones del portal?',
+      description:
+        'Se cierra en todos sus dispositivos y los enlaces pendientes dejan de valer. Volverá a entrar con un enlace por email.',
+      confirmLabel: 'Cerrar sesiones',
+      destructive: true,
+      checkbox: {
+        label: 'Quitar también su contraseña',
+        hint: 'Recomendado si sospechas que ha entrado otra persona. Revisa además que el email de su ficha sea el suyo.',
+        defaultChecked: true,
+      },
+    });
+    if (!answer) return;
     try {
-      await revoke.mutateAsync();
+      await revoke.mutateAsync(answer.checked);
       toast.success('Sesiones del portal cerradas.');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'Error');
@@ -151,12 +159,20 @@ export function PortalLinkButton({
             <Mail className="mr-2 h-4 w-4" />{' '}
             {customerEmail ? 'Enviar acceso por email' : 'Enviar por email (sin email)'}
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => void genAccess()}>
-            <Link2 className="mr-2 h-4 w-4" /> Enlace de acceso (un uso)
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => void genReset()}>
-            <KeyRound className="mr-2 h-4 w-4" /> Enlace para establecer contraseña
-          </DropdownMenuItem>
+          {canCopyLink ? (
+            <>
+              <DropdownMenuItem onClick={() => void genAccess()}>
+                <Link2 className="mr-2 h-4 w-4" /> Enlace de acceso (un uso)
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void genReset()}>
+                <KeyRound className="mr-2 h-4 w-4" /> Enlace para establecer contraseña
+              </DropdownMenuItem>
+            </>
+          ) : (
+            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+              Solo el propietario o un gestor pueden copiar su enlace.
+            </DropdownMenuLabel>
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuItem className="text-destructive" onClick={() => void revokeSessions()}>
             <LogOut className="mr-2 h-4 w-4" /> Cerrar sesiones del portal

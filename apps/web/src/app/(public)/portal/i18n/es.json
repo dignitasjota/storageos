@@ -572,7 +572,8 @@
           "mismatch": "Las contraseñas no coinciden.",
           "saved": "Contraseña guardada. Hemos cerrado tu sesión en los demás dispositivos; ya puedes entrar con email y contraseña.",
           "saveError": "No se pudo guardar la contraseña.",
-          "currentPasswordLabel": "Contraseña actual"
+          "currentPasswordLabel": "Contraseña actual",
+          "currentInvalid": "La contraseña actual no es correcta."
         },
         "docTypePassport": "Pasaporte",
         "docTypeOther": "Otro",
@@ -588,7 +589,18 @@
         "dataTitle": "Tus datos",
         "dataDescription": "Descarga una copia de lo que guardamos sobre ti.",
         "downloadData": "Descargar mis datos",
-        "downloadDataError": "No se han podido descargar."
+        "downloadDataError": "No se han podido descargar.",
+        "code": {
+          "help": "Para comprobar que eres tú, te enviamos un código a {email}.",
+          "send": "Enviarme el código",
+          "resend": "Enviar otro código",
+          "label": "Código de 6 cifras",
+          "sent": "Te hemos enviado el código a {email}. Vale 15 minutos.",
+          "invalid": "El código no es correcto o ha caducado.",
+          "tooMany": "Has pedido demasiados códigos. Espera un rato.",
+          "sendError": "No se ha podido enviar el código."
+        },
+        "noEmail": "No tenemos tu email, así que no puedes ponerte una contraseña. Pide al negocio que lo añada a tu ficha."
       },
       "accessLogs": {
         "title": "Historial de accesos",

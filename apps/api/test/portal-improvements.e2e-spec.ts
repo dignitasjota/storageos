@@ -8,6 +8,7 @@ import { createDraftInvoice, ensureDefaultSeries } from './helpers/billing-fixtu
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
 import { madridToday, madridYearMonthParts } from './helpers/madrid-date';
+import { portalCode } from './helpers/portal-code';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -193,15 +194,20 @@ describe('Portal del inquilino: mejoras (e2e)', () => {
 
   it('cambia su email con el enlace de confirmación', async () => {
     const owner = await registerVerifiedUser(app, 'pim-email');
+    const oldEmail = `old-${Date.now()}@e2e.local`;
     const customerId = await createCustomer(app, owner.accessToken, {
       firstName: 'Mail',
-      email: `old-${Date.now()}@e2e.local`,
+      email: oldEmail,
     });
-    const portal = {
-      Authorization: `Bearer ${await portalSession(owner.accessToken, customerId)}`,
-    };
+    const portalToken = await portalSession(owner.accessToken, customerId);
+    const portal = { Authorization: `Bearer ${portalToken}` };
     const newEmail = `new-${Date.now()}@e2e.local`;
-    await http().post('/portal/me/email-change').set(portal).send({ email: newEmail }).expect(204);
+    const code = await portalCode(app, portalToken, oldEmail, 'email');
+    await http()
+      .post('/portal/me/email-change')
+      .set(portal)
+      .send({ email: newEmail, code })
+      .expect(204);
 
     // El enlace va en el correo; en la prueba se lee de Redis y se rehace.
     const queue = app.get<{ client: Promise<unknown> }>(getQueueToken('email'), { strict: false });
