@@ -6337,11 +6337,13 @@ model VerifactuEmitter {
   lastError           String?   @map("last_error")
   /// Quien envía lo reserva un rato: dos envíos del mismo emisor nunca van a la vez.
   leaseUntil          DateTime? @map("lease_until") @db.Timestamptz(6)
-  /// La AEAT devolvió un lote entero: desde entonces salen de uno en uno, hasta
-  /// apartar el registro que lo provoca (null = en lotes).
+  /// La AEAT devolvió un lote entero: desde entonces se parte por la mitad hasta
+  /// apartar el registro que lo provoca (null = lotes normales).
   isolatingSince      DateTime? @map("isolating_since") @db.Timestamptz(6)
-  /// Último registro suelto que la AEAT sí procesó en esta búsqueda.
+  /// Cuándo procesó la AEAT el último envío de esta búsqueda (null si el último falló).
   isolationOkAt       DateTime? @map("isolation_ok_at") @db.Timestamptz(6)
+  /// El registro está entre los primeros N pendientes (null = entre todos).
+  isolationSpan       Int?      @map("isolation_span")
   createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
