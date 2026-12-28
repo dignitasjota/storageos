@@ -13,8 +13,9 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { centsLabel, claimContractCredit } from './contract-credit';
 import { InvoiceSeriesService } from './invoice-series.service';
-import { InvoicesService } from './invoices.service';
+import { InvoicesService, type DepositReceiptArgs } from './invoices.service';
 
+import type { Prisma } from '@storageos/database';
 import type { CreateInvoiceItemInput } from '@storageos/shared';
 
 const ymd = (d: Date): string => d.toISOString().slice(0, 10);
@@ -27,6 +28,17 @@ function errorMessage(err: unknown): string {
 }
 const eur = (cents: number): string =>
   `${(cents / 100).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+
+class AlreadyInvoicedError extends Error {}
+
+/** Factura que ya tiene el contrato (un justificante de fianza no lo es). */
+const firstInvoiceWhere = (tenantId: string, contractId: string) =>
+  ({
+    tenantId,
+    contractId,
+    kind: 'invoice',
+    deletedAt: null,
+  }) satisfies Prisma.InvoiceWhereInput;
 
 /** Suma meses; si el día no existe en el mes de destino, el último del mes (31 ene + 1 → 28 feb). */
 export function addMonths(d: Date, months: number): Date {
@@ -113,7 +125,7 @@ export class FirstInvoiceService {
     let invoice: { id: string; total: number } | null = null;
     try {
       const existing = await this.admin.invoice.findFirst({
-        where: { tenantId, contractId, deletedAt: null },
+        where: firstInvoiceWhere(tenantId, contractId),
         select: { id: true },
       });
       if (existing) return;
@@ -159,9 +171,8 @@ export class FirstInvoiceService {
       let periodStart: Date;
       let periodEnd: Date;
       const items: CreateInvoiceItemInput[] = [];
-      // Desde cuándo factura la recurrente tras esta factura. Se guarda
-      // DESPUÉS de crearla: si la emisión falla, la recurrente sigue
-      // facturando esos meses en vez de saltárselos.
+      // Desde cuándo factura la recurrente tras esta factura. Se guarda con
+      // ella: si no se crea, la recurrente sigue facturando esos meses.
       let billingStartsOn: Date | null = null;
       // Líneas de alquiler sobre las que se descuenta el saldo a favor.
       let rentLineCount = 1;
@@ -382,6 +393,10 @@ export class FirstInvoiceService {
             contract.firstPaymentDeadline ? 3 : 15,
           )
         : null;
+      // Con el borrador, y en su misma transacción, queda todo lo demás del
+      // primer pago: desde cuándo factura la recurrente, el uso del cupón y el
+      // justificante de fianza. O está todo o no hay nada, falle lo que falle.
+      const receipts: { id: string; args: DepositReceiptArgs }[] = [];
       invoice = await this.invoices
         .create({
           tenantId,
@@ -402,22 +417,63 @@ export class FirstInvoiceService {
             ? { consumedBenefits: { creditCents: credit.cents, creditReason: credit.reason } }
             : {}),
           ...(onPayment ? { issueOnPayment: true } : {}),
+          guard: async (tx) => {
+            await tx.$queryRaw`SELECT id FROM contracts WHERE id = ${contractId}::uuid FOR NO KEY UPDATE`;
+            const taken = await tx.invoice.count({
+              where: firstInvoiceWhere(tenantId, contractId),
+            });
+            if (taken > 0) throw new AlreadyInvoicedError();
+          },
+          onCreated: async (tx, draft) => {
+            if (billingStartsOn) {
+              await tx.contract.update({ where: { id: contractId }, data: { billingStartsOn } });
+            }
+            if (coupon) {
+              await tx.couponRedemption.update({
+                where: { id: coupon.id },
+                data: { invoiceId: draft.id },
+              });
+            }
+            if (deposit <= 0) return;
+            const waits = onPayment && toCents(draft.total) !== 0;
+            const args: DepositReceiptArgs = {
+              tenantId,
+              userId: null,
+              contractId,
+              customerId,
+              contractNumber: contract.contractNumber,
+              amount: deposit,
+              // En efectivo: se cobra en el local, aparte del pago online (el acceso
+              // llega con la factura pagada) y sin vencimiento (no entra en impagos).
+              ...(cashDeposit
+                ? { dueDate: null, bundledWithInvoiceId: null }
+                : {
+                    // Pasa a cobrable al emitirse o cobrarse su factura. Vence con
+                    // ella o, si espera al cobro, con el plazo de la reserva.
+                    dueDate: waits ? (contract.firstPaymentDeadline ?? dueDate) : null,
+                    bundledWithInvoiceId: draft.id,
+                    awaitingPayment: true,
+                  }),
+            };
+            // Ya cobrada en el local antes de firmar: se queda su justificante.
+            const { receipt, existed } = await this.invoices.insertDepositReceipt(tx, {
+              ...args,
+              seriesId: series.id,
+            });
+            if (!existed) receipts.push({ id: receipt.id, args });
+          },
         })
         .catch(async (err: unknown) => {
           await credit?.restore().catch(() => undefined);
           throw err;
         });
-      if (billingStartsOn) {
-        await this.admin.contract.update({
-          where: { id: contractId },
-          data: { billingStartsOn },
-        });
-      }
-      // A 0 € la deja saldada `settleIfZero`, después de crear la fianza. La de
-      // una reserva online espera al cobro (salvo a 0 €, que no se cobra).
-      const zero = toCents(Number(invoice.total)) === 0;
+      for (const r of receipts) await this.invoices.depositReceiptCreated(r.args, r.id);
+      // Lo único que queda es emitirla: si falla (serie, datos fiscales, fecha,
+      // certificado…), basta con corregirlo y emitir el borrador. La de una
+      // reserva online espera al cobro (salvo a 0 €, que no se cobra); a 0 € la
+      // deja saldada `settleIfZero`.
       const issued =
-        onPayment && !zero
+        onPayment && toCents(invoice.total) !== 0
           ? null
           : await this.invoices.issue({
               tenantId,
@@ -426,45 +482,13 @@ export class FirstInvoiceService {
               meta: {},
               settleZero: false,
             });
-      // Vencimiento del justificante de fianza que se cobra con ella: el de la
-      // factura o, si aún no está emitida, el plazo de la reserva.
-      const bundleDue = issued
-        ? issued.dueDate
-          ? new Date(`${issued.dueDate}T00:00:00Z`)
-          : dueDate
-        : (contract.firstPaymentDeadline ?? dueDate);
-      if (coupon) {
-        await this.admin.couponRedemption.update({
-          where: { id: coupon.id },
-          data: { invoiceId: invoice.id },
-        });
-      }
-      if (deposit > 0) {
-        await this.invoices.createDepositReceipt({
-          tenantId,
-          userId: null,
-          contractId,
-          customerId,
-          contractNumber: contract.contractNumber,
-          amount: deposit,
-          // En efectivo: se cobra en el local, aparte del pago online (el acceso
-          // llega con la factura pagada) y sin vencimiento (no entra en impagos).
-          ...(cashDeposit
-            ? { dueDate: null, bundledWithInvoiceId: null }
-            : {
-                // Vence con la factura con la que se paga y, si ella espera al
-                // cobro, espera también (no queda nada emitido si no pagan).
-                dueDate: bundleDue,
-                bundledWithInvoiceId: invoice.id,
-                awaitingPayment: !issued,
-              }),
-        });
-      }
       // Alquiler a 0 € (cupón del 100 % o que cubre todo el periodo): no hay nada
       // que cobrar, así que queda saldada (después de crear la fianza, para que el
       // acceso espere a que se pague). La fianza se paga sola en el portal.
       if (issued) await this.settleIfZero(tenantId, invoice.id);
     } catch (err) {
+      // Otra firma o la facturación del mes la ha creado a la vez.
+      if (err instanceof AlreadyInvoicedError) return;
       const reason = errorMessage(err);
       this.logger.error(
         `[first-invoice] no se pudo emitir la 1ª factura del contrato ${contractId}: ${reason}`,
