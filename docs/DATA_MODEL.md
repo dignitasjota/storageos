@@ -1737,3 +1737,4 @@ Además: `access_devices.controller_id/controller_door` (una puerta de una contr
 - `gateway_maintenance_sessions` (RLS): sesiones de mantenimiento, con motivo, caducidad y claves públicas.
 - `gateway_releases` y `gateway_release_files` (globales): versiones publicadas, un fichero firmado por arquitectura, porcentaje de despliegue y parada (`paused_at`, `paused_reason`).
 - `gateway_support_logs` (global, sin acceso del rol de la aplicación): registros pedidos al equipo, sin secretos; se borran a los 7 días.
+- `20270705100000_redsys_orders_applying`: `redsys_orders.applying_at`, `review_reason` y `review_notified_at`, y dos estados nuevos: `applying` (aprobada por el banco, aplicándose a la factura; si el proceso se corta, la retoma el reenvío de Redsys o el repaso de cobros) y `review` (lo cobrado no coincide con lo que se pidió: no se aplica y se avisa al equipo). `integrity_list()` los admite.

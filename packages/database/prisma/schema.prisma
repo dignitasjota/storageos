@@ -6627,9 +6627,16 @@ model RedsysOrder {
   tenantId    String    @map("tenant_id") @db.Uuid
   invoiceId   String    @map("invoice_id") @db.Uuid
   amountCents Int       @map("amount_cents")
-  /// "pending" | "charging" | "paid" | "failed" | "expired" | "replaced"
+  /// "pending" | "charging" | "applying" | "paid" | "failed" | "expired" |
+  /// "replaced" | "review". Aprobada por el banco: `applying` hasta que está
+  /// en la factura (`paid`); `review` si lo cobrado no es lo que se pidió.
   status      String    @default("pending")
   dsResponse  String?   @map("ds_response")
+  /// Desde cuándo se está aplicando (si se queda a medias, se retoma).
+  applyingAt  DateTime? @map("applying_at") @db.Timestamptz(6)
+  /// Lo que tiene que revisar el equipo y cuándo se le avisó.
+  reviewReason     String?   @map("review_reason")
+  reviewNotifiedAt DateTime? @map("review_notified_at") @db.Timestamptz(6)
   /// El inquilino pidió guardar la tarjeta en este pago (pago por referencia).
   saveCard    Boolean   @default(false) @map("save_card")
   /// Otras facturas que se pagan en la misma orden («Pagar todo»).

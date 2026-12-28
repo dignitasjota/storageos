@@ -26,13 +26,15 @@ export async function assertNotInSepaRemittance(
 /**
  * Filtro Prisma de facturas que NO tienen un cobro en marcha: ni un pago por
  * pasarela en curso (`pending`/`processing`, p. ej. un adeudo SEPA que liquida
- * en días) ni un adeudo en una remesa SEPA sin confirmar. Lo usan el control de
+ * en días) ni un adeudo en una remesa SEPA sin confirmar ni un pago de Redsys ya
+ * aprobado que se está registrando. Lo usan el control de
  * impagos y la caducidad de las reservas online para no reclamar, recargar,
  * cortar el acceso ni cancelar algo que el inquilino ya está pagando.
  */
 export const NO_PAYMENT_IN_FLIGHT = {
   payments: { none: { status: { in: ['pending', 'processing'] } } },
   sepaRemittanceItems: { none: { status: 'pending' } },
+  redsysOrders: { none: { status: 'applying' } },
 } satisfies Prisma.InvoiceWhereInput;
 
 /**

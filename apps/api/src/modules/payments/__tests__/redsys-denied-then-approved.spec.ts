@@ -1,3 +1,4 @@
+import { RedsysOrdersService } from '../redsys/redsys-orders.service';
 import { encodeMerchantParameters, signRequest } from '../redsys/redsys-signature';
 import { RedsysService } from '../redsys/redsys.service';
 
@@ -24,29 +25,41 @@ function setup(status: string) {
   const markPaidManually = jest.fn().mockResolvedValue(undefined);
   const tx = {
     redsysOrder: {
+      findUniqueOrThrow: async () => ({ ...order }),
+      findFirst: async () => null,
       updateMany: jest.fn(async ({ where, data }) => {
-        if (!where.status.in.includes(order.status)) return { count: 0 };
+        const allowed = where.status?.in ?? [where.status];
+        if (where.applyingAt || !allowed.includes(order.status)) return { count: 0 };
         order.status = data.status;
         return { count: 1 };
       }),
     },
+    payment: { count: async () => 0 },
   };
+  const prisma = { withTenant: async (fn: (t: unknown) => unknown) => fn(tx) } as never;
+  const orders = new RedsysOrdersService(
+    prisma,
+    {} as never,
+    { get: () => ({ markPaidManually, emitPaidEvent: jest.fn() }) } as never,
+  );
+  jest.spyOn(orders as never, 'split' as never).mockResolvedValue({
+    parts: [{ doc: { id: 'f1', bundledWithInvoiceId: null }, cents: 5000 }],
+    applied: [],
+    leftoverCents: 0,
+  } as never);
   const service = new RedsysService(
     {
       redsysOrder: { findUnique: async () => ({ ...order }) },
       payment: { count: async () => 0 },
     } as never,
-    { withTenant: async (fn: (t: unknown) => unknown) => fn(tx) } as never,
+    prisma,
     { getResolved: async () => ({ secretKey: KEY }) } as never,
-    { markPaidManually } as never,
+    {} as never,
     { get: () => undefined } as never,
     {} as never,
     {} as never,
-    {} as never,
+    orders,
   );
-  jest
-    .spyOn(service as never, 'splitOrder' as never)
-    .mockResolvedValue([{ invoiceId: 'f1', cents: 5000 }] as never);
   return { service, order, markPaidManually };
 }
 
