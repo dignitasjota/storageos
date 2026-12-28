@@ -66,7 +66,11 @@ export class SearchService {
           },
         }),
         tx.contract.findMany({
-          where: { contractNumber: contains, ...(facilityScope ? { unit: unitScope } : {}) },
+          where: {
+            contractNumber: contains,
+            deletedAt: null,
+            ...(facilityScope ? { unit: unitScope } : {}),
+          },
           take: PER_TYPE,
           select: {
             id: true,
@@ -90,7 +94,7 @@ export class SearchService {
           select: { id: true, code: true, facility: { select: { name: true } } },
         }),
         tx.invoice.findMany({
-          where: { invoiceNumber: contains, ...invoiceScope },
+          where: { invoiceNumber: contains, deletedAt: null, ...invoiceScope },
           take: PER_TYPE,
           select: { id: true, invoiceNumber: true, total: true },
         }),
