@@ -22,17 +22,18 @@ import { tenantWebOrigin } from '../../../common/tenant-web-origin';
 import { InvoicesService } from '../../billing/invoices.service';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { PrismaService } from '../../database/prisma.service';
-import { NotificationsService } from '../../notifications/notifications.service';
 import { PaymentMethodsService } from '../payment-methods.service';
 import { PaymentsService } from '../payments.service';
 
 import { savedCardFromNotification } from './redsys-charge.service';
+import { RedsysOrdersService } from './redsys-orders.service';
 import { RedsysSettingsService } from './redsys-settings.service';
 import {
   decodeMerchantParameters,
   encodeMerchantParameters,
   generateRedsysOrder,
   isApprovedDsResponse,
+  notificationMismatch,
   REDSYS_ENDPOINTS,
   REDSYS_SIGNATURE_VERSION,
   signRequest,
@@ -52,9 +53,9 @@ export class RedsysService {
     private readonly settings: RedsysSettingsService,
     private readonly invoices: InvoicesService,
     private readonly config: ConfigService<Env, true>,
-    private readonly notifications: NotificationsService,
     private readonly paymentMethods: PaymentMethodsService,
     private readonly payments: PaymentsService,
+    private readonly orders: RedsysOrdersService,
   ) {}
 
   /**
@@ -125,6 +126,21 @@ export class RedsysService {
       throw new ConflictException({
         code: 'payment_in_progress',
         message: 'Ya hay un pago en curso para esta factura. Espera a que se confirme.',
+      });
+    }
+    // Un pago de Redsys ya aprobado que aún se está aplicando: no se paga otra vez.
+    const requestedIds = [invoiceId, ...(opts?.extraInvoiceIds ?? [])];
+    const applying = await this.admin.redsysOrder.count({
+      where: {
+        tenantId,
+        status: 'applying',
+        OR: [{ invoiceId: { in: requestedIds } }, { extraInvoiceIds: { hasSome: requestedIds } }],
+      },
+    });
+    if (applying > 0) {
+      throw new ConflictException({
+        code: 'payment_in_progress',
+        message: 'Hemos recibido un pago y se está registrando. Espera unos minutos.',
       });
     }
     // En una remesa SEPA sin confirmar (el banco la cobrará) o ya cobrada sin aplicar.
@@ -453,32 +469,31 @@ export class RedsysService {
     const dsResponse = params.Ds_Response ?? params.DS_RESPONSE ?? '';
     const approved = isApprovedDsResponse(dsResponse);
 
-    // Transición ATÓMICA: `updateMany` condicionado a `status: 'pending'` → solo
-    // la PRIMERA notificación cambia el estado (count 1) y procede al cobro; una
-    // notificación concurrente o reentregada por Redsys ve count 0 y NO vuelve a
-    // llamar `markPaidManually` (evita un Payment duplicado). Sustituye al
-    // guard `status === 'paid'` leído fuera de transacción (no atómico).
+    if (approved) {
+      // Lo cobrado tiene que ser lo que se pidió. Si no, no se aplica solo: lo
+      // revisa el equipo (hay dinero cobrado).
+      const mismatch = notificationMismatch(params, orderRow.amountCents, cfg);
+      if (mismatch) {
+        this.logger.error(`[redsys] order ${order}: el aviso no cuadra (${mismatch})`);
+        await this.orders.holdForReview(orderRow.tenantId, order, dsResponse, mismatch);
+        return;
+      }
+      // Solo una notificación aplica la orden (Redsys puede reenviarla); una que
+      // se quedó a medias la retoma el reenvío o el repaso de cobros.
+      if (!(await this.orders.claim(orderRow.tenantId, order, dsResponse))) {
+        this.logger.log(`[redsys] order ${order} ya procesada o aplicándose; ignorada`);
+        return;
+      }
+      if (orderRow.saveCard) await this.saveCardFromNotification(orderRow, params);
+      await this.orders.apply(orderRow.tenantId, order);
+      return;
+    }
+
     const { count } = await this.prisma.withTenant(
       (tx) =>
         tx.redsysOrder.updateMany({
-          // `charging` = cobro con tarjeta guardada cuya respuesta se perdió;
-          // `expired` = esa orden se dio por no cobrada y luego llega el aviso;
-          // `replaced` = orden sustituida por otra con el importe actualizado.
-          where: {
-            order,
-            // Un aprobado sobre una orden denegada también vale: el titular puede
-            // reintentar en la página del banco con el mismo pedido.
-            status: {
-              in: approved
-                ? ['pending', 'charging', 'expired', 'replaced', 'failed']
-                : ['pending', 'charging', 'expired', 'replaced'],
-            },
-          },
-          data: {
-            status: approved ? 'paid' : 'failed',
-            dsResponse,
-            ...(approved ? { paidAt: new Date() } : {}),
-          },
+          where: { order, status: { in: ['pending', 'charging', 'expired', 'replaced'] } },
+          data: { status: 'failed', dsResponse },
         }),
       orderRow.tenantId,
     );
@@ -486,9 +501,7 @@ export class RedsysService {
       this.logger.log(`[redsys] order ${order} ya procesada (notificación duplicada); ignorada`);
       return;
     }
-
-    // Cobro con tarjeta guardada cuya respuesta se perdió: el pago sigue en
-    // curso con el número de orden. Se resuelve ese pago (sin crear otro).
+    // Cobro con tarjeta guardada cuya respuesta se perdió: su pago sigue en curso.
     const inFlight = await this.admin.payment.count({
       where: {
         tenantId: orderRow.tenantId,
@@ -501,74 +514,9 @@ export class RedsysService {
       await this.payments.syncFromWebhook({
         tenantId: orderRow.tenantId,
         gatewayPaymentId: order,
-        newStatus: approved ? 'succeeded' : 'failed',
-        ...(approved ? { paidAt: new Date() } : { failureReason: `Redsys ${dsResponse}` }),
+        newStatus: 'failed',
+        failureReason: `Redsys ${dsResponse}`,
       });
-      return;
-    }
-
-    if (approved && orderRow.saveCard) {
-      await this.saveCardFromNotification(orderRow, params);
-    }
-
-    if (approved) {
-      try {
-        // El cobro se reparte: primero la factura, después su justificante de
-        // fianza (reserva online, un solo pago por el total).
-        const parts = await this.splitOrder(orderRow);
-        // Varios documentos en el mismo cobro (factura + fianza): un solo aviso
-        // de pagado, el de la factura, cuando ya está todo pagado.
-        const joint = parts.length > 1;
-        for (const part of parts) {
-          await this.invoices.markPaidManually({
-            tenantId: orderRow.tenantId,
-            userId: null,
-            invoiceId: part.invoiceId,
-            ...(joint ? { silentPaidEvent: true } : {}),
-            input: {
-              amount: part.cents / 100,
-              // Con Bizum el TPV solo ofrece Bizum: el cobro es Bizum.
-              methodType: orderRow.payMethod === 'bizum' ? 'bizum' : 'card',
-              notes: `Redsys ${order}`,
-              // Confirmación de un pago real por Redsys: salta el guard de adeudo en vuelo.
-              overridePaymentInFlight: true,
-              allowInSepaRemittance: true,
-            },
-            meta: {},
-          });
-        }
-        if (joint) {
-          // Solo los documentos pedidos (la fianza que va con su factura no avisa
-          // aparte: el correo de la factura ya suma lo pagado de su fianza).
-          const mains = new Set([orderRow.invoiceId, ...(orderRow.extraInvoiceIds ?? [])]);
-          for (const id of new Set(parts.map((p) => p.invoiceId))) {
-            if (mains.has(id)) await this.invoices.emitPaidEvent(orderRow.tenantId, id);
-          }
-        }
-      } catch (err) {
-        // La factura podría estar ya pagada por otra vía (transferencia, otra
-        // orden Redsys legítima, etc.): no es fatal para el webhook (Redsys
-        // espera un ACK), pero el dinero de este cobro real NO puede quedar
-        // solo en un log que nadie revisa — se deja constancia accionable
-        // para el staff del tenant (reconciliar manualmente / reembolsar
-        // desde el panel de Redsys si procede).
-        const reason = err instanceof Error ? err.message : String(err);
-        this.logger.warn(`[redsys] order ${order} aprobada pero markPaid falló: ${reason}`);
-        await this.notifications
-          .create(orderRow.tenantId, {
-            type: 'redsys.overpayment_needs_review',
-            title: 'Cobro de Redsys sin aplicar — requiere revisión',
-            body: `Se confirmó un pago de Redsys (${(orderRow.amountCents / 100).toFixed(2)} €, orden ${order}) para la factura, pero no se pudo aplicar automáticamente: ${reason}. Revisa si hay que reembolsarlo o aplicarlo a otra factura.`,
-            link: `/invoices/${orderRow.invoiceId}`,
-          })
-          .catch((notifyErr: unknown) => {
-            this.logger.error(
-              `[redsys] no se pudo registrar la notificación de revisión para order ${order}: ${
-                notifyErr instanceof Error ? notifyErr.message : String(notifyErr)
-              }`,
-            );
-          });
-      }
     }
   }
 
@@ -622,63 +570,5 @@ export class RedsysService {
         `[redsys] no se pudo guardar la tarjeta de la order ${orderRow.order}: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
-  }
-
-  /**
-   * Reparte el importe de una orden entre la factura y sus justificantes de
-   * fianza pendientes. Lo que sobre se aplica a la factura (y el cobro manual
-   * lo rechazará como sobrecobro → aviso de revisión).
-   */
-  private async splitOrder(orderRow: {
-    tenantId: string;
-    invoiceId: string;
-    amountCents: number;
-    extraInvoiceIds?: string[];
-  }): Promise<{ invoiceId: string; cents: number }[]> {
-    const mains = [orderRow.invoiceId, ...(orderRow.extraInvoiceIds ?? [])];
-    const docs = await this.admin.invoice.findMany({
-      where: {
-        tenantId: orderRow.tenantId,
-        AND: [
-          {
-            OR: [
-              { id: { in: mains } },
-              { bundledWithInvoiceId: { in: mains }, kind: 'deposit_receipt' },
-            ],
-          },
-          {
-            // El borrador de una reserva online se emite al aplicarle el cobro.
-            OR: [
-              { status: { in: ['issued', 'overdue'] } },
-              { status: 'draft', issueOnPayment: true },
-            ],
-          },
-        ],
-        deletedAt: null,
-      },
-      select: { id: true, total: true, amountPaid: true, bundledWithInvoiceId: true },
-    });
-    // Cada factura seguida de su fianza, en el orden de la orden.
-    const rank = (d: { id: string; bundledWithInvoiceId: string | null }) => {
-      const main = mains.indexOf(d.id);
-      if (main >= 0) return main * 2;
-      return mains.indexOf(d.bundledWithInvoiceId ?? '') * 2 + 1;
-    };
-    docs.sort((a, b) => rank(a) - rank(b));
-    let remaining = orderRow.amountCents;
-    const parts: { invoiceId: string; cents: number }[] = [];
-    for (const d of docs) {
-      const pendingCents = Math.max(0, toCents(d.total) - toCents(d.amountPaid));
-      const cents = Math.min(remaining, pendingCents);
-      if (cents > 0) parts.push({ invoiceId: d.id, cents });
-      remaining -= cents;
-    }
-    if (remaining > 0 || parts.length === 0) {
-      parts.push({
-        invoiceId: orderRow.invoiceId,
-        cents: remaining > 0 ? remaining : orderRow.amountCents,
-      });
-    }
-    return parts;
   }
 }

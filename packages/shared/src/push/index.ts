@@ -126,6 +126,8 @@ export const STAFF_PUSH_TYPES: Record<string, string> = {
   'invoice.refund_credit_note_failed': 'Falta la rectificativa de un reembolso',
   'payment.overpaid': 'Cobro duplicado',
   'payment.stuck': 'Un cobro lleva demasiado tiempo sin confirmarse',
+  'redsys.notice_mismatch': 'Un cobro de Redsys no coincide con lo que se pidió',
+  'redsys.overpayment_needs_review': 'Cobro de Redsys sin aplicar',
   'payment.dispute_won_unapplied': 'Disputa ganada sin aplicar',
   'reservation.signal_not_issued': 'No se pudo emitir la señal de una reserva',
   'reservation.signal_credit_pending': 'Señal por devolver',

@@ -60,26 +60,30 @@ export const UNSETTLED_DEBIT_ITEM = {
 } satisfies Prisma.SepaRemittanceItemWhereInput;
 
 /**
- * Facturas sin un cobro que aún pueda entrar: ni un pago por pasarela en curso
- * ni un adeudo en una remesa sin confirmar. Es lo que mira anular un documento
+ * Facturas sin un cobro que aún pueda entrar: ni un pago por pasarela en curso,
+ * ni un adeudo en una remesa sin confirmar, ni un pago de Redsys ya aprobado que
+ * se está registrando. Es lo que mira anular un documento
  * (un adeudo cobrado sin aplicar no lo impide: ese dinero se devuelve).
  */
 const NO_INCOMING_PAYMENT = {
   payments: { none: { status: { in: ['pending', 'processing'] } } },
   sepaRemittanceItems: { none: { status: 'pending' } },
+  redsysOrders: { none: { status: 'applying' } },
 } satisfies Prisma.InvoiceWhereInput;
 
 /**
  * Filtro Prisma de facturas que NO tienen un cobro en marcha: ni un pago por
  * pasarela en curso (`pending`/`processing`, p. ej. un adeudo SEPA que liquida
  * en días), ni un adeudo en una remesa SEPA sin confirmar, ni uno que el banco
- * cobró y falta aplicar o resolver. Lo usan el control de
+ * cobró y falta aplicar o resolver, ni un pago de Redsys ya aprobado que se está
+ * registrando. Lo usan el control de
  * impagos y la caducidad de las reservas online para no reclamar, recargar,
  * cortar el acceso ni cancelar algo que el inquilino ya está pagando.
  */
 export const NO_PAYMENT_IN_FLIGHT = {
   payments: { none: { status: { in: ['pending', 'processing'] } } },
   sepaRemittanceItems: { none: { OR: [{ status: 'pending' }, UNAPPLIED_DEBIT_ITEM] } },
+  redsysOrders: { none: { status: 'applying' } },
 } satisfies Prisma.InvoiceWhereInput;
 
 /**

@@ -3,11 +3,13 @@ import { ConfigService } from '@nestjs/config';
 
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 
+import { mismatchReason } from './redsys-review';
 import { RedsysSettingsService } from './redsys-settings.service';
 import {
   encodeMerchantParameters,
   generateRedsysOrder,
   isApprovedDsResponse,
+  notificationMismatch,
   REDSYS_REST_ENDPOINTS,
   REDSYS_SIGNATURE_VERSION,
   signRequest,
@@ -41,6 +43,7 @@ export const REDSYS_UNCERTAIN_REASONS = [
   'redsys_invalid_response',
   'redsys_invalid_signature',
   'redsys_applied_by_notification',
+  'redsys_mismatch',
 ] as const;
 
 /**
@@ -330,6 +333,22 @@ export class RedsysChargeService {
     }
     const dsResponse = response.Ds_Response ?? response.DS_RESPONSE ?? '';
     const approved = isApprovedDsResponse(dsResponse);
+    // El banco ha cobrado algo distinto de lo pedido: el pago sigue en curso (no
+    // se vuelve a cobrar) y el repaso de cobros avisa al equipo.
+    const mismatch = approved ? notificationMismatch(response, args.amountCents, cfg) : null;
+    if (mismatch) {
+      this.logger.error(`[redsys] cobro ${order}: la respuesta no cuadra (${mismatch})`);
+      await this.admin.redsysOrder.updateMany({
+        where: { order, tenantId: args.tenantId, status: 'charging' },
+        data: {
+          status: 'review',
+          paidAt: new Date(),
+          dsResponse,
+          reviewReason: mismatchReason(order, mismatch),
+        },
+      });
+      return { gatewayPaymentId: order, status: 'unknown', failureReason: 'redsys_mismatch' };
+    }
     return this.resolve(
       order,
       approved,
@@ -338,9 +357,19 @@ export class RedsysChargeService {
     );
   }
 
+  /** El cobro ya está aplicado a la factura: la orden queda cerrada. */
+  async markApplied(tenantId: string, order: string): Promise<void> {
+    await this.admin.redsysOrder.updateMany({
+      where: { order, tenantId, status: 'applying' },
+      data: { status: 'paid', applyingAt: null },
+    });
+  }
+
   /**
-   * Cierra la orden con la respuesta del banco. Si la notificación de Redsys
-   * llegó antes y ya la aplicó a la factura, el cobro no se vuelve a sumar.
+   * Anota en la orden la respuesta del banco. Aprobada, queda `applying` hasta
+   * que el cobro está en la factura (`markApplied`): si el proceso se corta
+   * antes, la retoma el repaso de cobros. Si la notificación de Redsys llegó
+   * antes, es ella quien resuelve el pago.
    */
   private async resolve(
     order: string,
@@ -348,18 +377,28 @@ export class RedsysChargeService {
     dsResponse: string,
     failureReason?: string,
   ): Promise<ChargeResult> {
-    const { count } = await this.admin.redsysOrder.updateMany({
-      where: { order, status: 'charging' },
-      data: {
-        status: approved ? 'paid' : 'failed',
-        dsResponse,
-        ...(approved ? { paidAt: new Date() } : {}),
-      },
-    });
+    let count: number;
+    try {
+      ({ count } = await this.admin.redsysOrder.updateMany({
+        where: { order, status: 'charging' },
+        data: {
+          status: approved ? 'applying' : 'failed',
+          dsResponse,
+          ...(approved ? { paidAt: new Date(), applyingAt: new Date() } : {}),
+        },
+      }));
+    } catch (err) {
+      // Sin poder anotar la respuesta, el pago sigue en curso: darlo por fallido
+      // permitiría cobrar otra vez algo que el banco quizá ya cobró.
+      this.logger.error(
+        `[redsys] respuesta del cobro ${order} sin anotar: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return { gatewayPaymentId: order, status: 'unknown', failureReason: 'redsys_unreachable' };
+    }
     if (count === 0) {
       return {
         gatewayPaymentId: order,
-        status: 'failed',
+        status: 'unknown',
         failureReason: 'redsys_applied_by_notification',
       };
     }
