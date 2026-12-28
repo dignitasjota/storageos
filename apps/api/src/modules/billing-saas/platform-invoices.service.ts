@@ -48,6 +48,7 @@ import { buildStripeInvoiceLines, splitGrossCents } from './stripe-invoice-lines
 import { subscriptionDueOf } from './subscription-due.loader';
 import { tenantFiscalDataMissing } from './tenant-fiscal-data';
 
+import type { InvoiceRecipientData } from '../../common/invoice-parties';
 import type { Env } from '../../config/env.schema';
 import type {
   PlatformBillingSettingsDto,
@@ -1328,11 +1329,16 @@ export class PlatformInvoicesService implements OnModuleDestroy {
         rectifiesInvoiceId: true,
         rectificationReason: true,
         correctionMethod: true,
+        customerNameSnapshot: true,
+        customerTaxIdSnapshot: true,
+        customerAddressSnapshot: true,
+        recipientSnapshot: true,
       },
     });
     if (!rect?.rectifiesInvoiceId) return;
     const original = await this.admin.platformInvoice.findUnique({
       where: { invoiceId: rect.rectifiesInvoiceId },
+      include: { tenant: { select: { billingEmail: true } } },
     });
     if (!original) return; // no es una factura de suscripción
     const already = await this.admin.platformInvoice.findUnique({ where: { invoiceId: rect.id } });
@@ -1351,10 +1357,13 @@ export class PlatformInvoicesService implements OnModuleDestroy {
             fullNumber: rect.invoiceNumber,
             invoiceId: rect.id,
             tenantId: original.tenantId,
-            tenantName: original.tenantName,
-            tenantTaxId: original.tenantTaxId,
-            tenantEmail: original.tenantEmail,
-            tenantAddress: original.tenantAddress,
+            // El cliente que dice la factura real (en una sustitutiva, el corregido).
+            ...(recipientOf(rect) ?? {
+              tenantName: original.tenantName,
+              tenantTaxId: original.tenantTaxId,
+              tenantAddress: original.tenantAddress,
+            }),
+            tenantEmail: original.tenant.billingEmail ?? original.tenantEmail,
             planSlug: original.planSlug,
             planName: original.planName,
             concept: original.concept,
@@ -2328,6 +2337,27 @@ export function formatAddress(
   return [address.trim(), cityLine, country && country !== 'ES' ? country : '']
     .filter(Boolean)
     .join('\n');
+}
+
+/**
+ * Cliente de una factura del negocio propio tal como quedó al emitirla, con el
+ * domicilio en el formato de las facturas de suscripción. null si no lo guardó.
+ */
+function recipientOf(inv: {
+  recipientSnapshot: unknown;
+  customerNameSnapshot: string | null;
+  customerTaxIdSnapshot: string | null;
+  customerAddressSnapshot: string | null;
+}): { tenantName: string; tenantTaxId: string | null; tenantAddress: string | null } | null {
+  if (inv.customerNameSnapshot === null) return null;
+  const r = inv.recipientSnapshot as InvoiceRecipientData | null;
+  return {
+    tenantName: inv.customerNameSnapshot,
+    tenantTaxId: inv.customerTaxIdSnapshot,
+    tenantAddress: r
+      ? formatAddress(r.address, r.postalCode, r.city, r.country)
+      : inv.customerAddressSnapshot,
+  };
 }
 
 /** Domicilio de fuera de España (`formatAddress` pone el país en la última línea). */

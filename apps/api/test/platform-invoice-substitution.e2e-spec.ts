@@ -1,11 +1,13 @@
 import request from 'supertest';
 
+import { InvoicePdfService } from '../src/modules/billing/invoice-pdf.service';
 import { InvoicesService } from '../src/modules/billing/invoices.service';
 import { BillingSaasService } from '../src/modules/billing-saas/billing-saas.service';
 import { PlatformInvoicesRepairCron } from '../src/modules/billing-saas/platform-invoices.cron';
 import { PlatformInvoicesService } from '../src/modules/billing-saas/platform-invoices.service';
 import { PlatformOwnTenantInvoicingService } from '../src/modules/billing-saas/platform-own-tenant-invoicing.service';
 import { PrismaAdminService } from '../src/modules/database/prisma-admin.service';
+import { EmailService } from '../src/modules/email/email.service';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { ensureDefaultSeries } from './helpers/billing-fixtures';
@@ -260,6 +262,95 @@ describe('Sustitución de facturas de suscripción (e2e)', () => {
     await expectSubstituted(inv);
     // Y una tercera, ya sustituida, se rechaza.
     expect((await substitute(inv.copyId).expect(400)).body.code).toBe('invoice_not_substitutable');
+  });
+
+  it('la copia lleva los datos corregidos, los mismos que la factura real', async () => {
+    const inv = await paidInvoice();
+    const before = await admin.platformInvoice.findUniqueOrThrow({ where: { id: inv.copyId } });
+    const tenant = await admin.tenant.findUniqueOrThrow({ where: { id: clientId } });
+    await admin.tenant.update({
+      where: { id: clientId },
+      data: {
+        billingLegalName: 'Trasteros Corregidos SL',
+        taxId: 'B58818501',
+        billingAddress: 'Avenida Nueva 7',
+        billingPostalCode: '08001',
+        billingCity: 'Barcelona',
+        billingEmail: 'corregido@psubcli.local',
+      },
+    });
+    try {
+      const email = jest.spyOn(app.get(EmailService), 'sendRendered');
+      const res = await substitute(inv.copyId).expect(200);
+      expect(res.body).toMatchObject({
+        tenantName: 'Trasteros Corregidos SL',
+        tenantTaxId: 'B58818501',
+        missing: [],
+      });
+      const sub = await expectSubstituted(inv);
+      const copy = await admin.platformInvoice.findUniqueOrThrow({ where: { invoiceId: sub.id } });
+      expect(copy).toMatchObject({
+        tenantName: sub.customerNameSnapshot,
+        tenantTaxId: sub.customerTaxIdSnapshot,
+        tenantAddress: 'Avenida Nueva 7\n08001 Barcelona',
+        tenantEmail: 'corregido@psubcli.local',
+      });
+      expect(sub.customerAddressSnapshot).toBe('Avenida Nueva 7, 08001 Barcelona');
+      // La original y su copia siguen con los suyos.
+      expect(
+        await admin.platformInvoice.findUniqueOrThrow({ where: { id: inv.copyId } }),
+      ).toMatchObject({ tenantName: before.tenantName, tenantTaxId: before.tenantTaxId });
+      // El correo de la rectificativa va a la dirección corregida.
+      const sent = email.mock.calls.filter(([a]) => a.subject.includes(sub.invoiceNumber));
+      expect(sent.map(([a]) => a.to)).toEqual(['corregido@psubcli.local']);
+      // El PDF es el de la factura real, y se pinta con esos datos.
+      let html = '';
+      const pdf = app.get(InvoicePdfService) as unknown as {
+        pdfBrowser: { openPage: () => Promise<unknown> };
+      };
+      jest.spyOn(pdf.pdfBrowser, 'openPage').mockResolvedValue({
+        page: {
+          setContent: async (h: string) => {
+            html = h;
+          },
+          pdf: async () => Buffer.from('%PDF-1.4\n%%EOF\n'),
+        },
+        release: async () => undefined,
+      });
+      await platform.ensurePdf(copy.id, true);
+      expect(html).toContain('Trasteros Corregidos SL');
+      expect(html).toContain('B58818501');
+      expect(html).toContain('Avenida Nueva 7');
+      // La exportación para la asesoría la saca una vez, de la factura real.
+      const day = sub.issueDate!.toISOString().slice(0, 10);
+      const exp = await http()
+        .get(`/admin/platform-billing/accountant-export?from=${day}&to=${day}`)
+        .set(auth)
+        .expect(200);
+      const rows = (exp.body.invoices as Record<string, unknown>[]).filter(
+        (r) => r.invoiceNumber === sub.invoiceNumber,
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        source: 'own_business',
+        customerName: 'Trasteros Corregidos SL',
+        customerNif: 'B58818501',
+        customerAddress: 'Avenida Nueva 7, 08001 Barcelona',
+      });
+    } finally {
+      const { billingLegalName, taxId, billingAddress, billingPostalCode, billingCity } = tenant;
+      await admin.tenant.update({
+        where: { id: clientId },
+        data: {
+          billingLegalName,
+          taxId,
+          billingAddress,
+          billingPostalCode,
+          billingCity,
+          billingEmail: tenant.billingEmail,
+        },
+      });
+    }
   });
 
   describe('sustitutiva emitida que no llegó a copiarse', () => {
