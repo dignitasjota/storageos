@@ -60,6 +60,11 @@ export const ADMIN_CRON_INFO: Record<string, AdminCronInfo> = {
     'Cobros sin respuesta',
     'Cierra los cobros que se quedaron en curso porque la pasarela no contestó.',
   ),
+  'payments.review-in-progress': cron(
+    'billing',
+    'Cobros en curso desde hace días',
+    'Pregunta a la pasarela por los cobros que llevan días sin confirmarse y avisa de los atascados.',
+  ),
   'payment-plans.daily': cron(
     'billing',
     'Planes de pago',

@@ -1,11 +1,14 @@
 import { ConflictException, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@storageos/database';
 
+import { literalStartsWith } from '../../../common/insensitive-match';
 import { EVENT_PROCESSING_MS } from '../../../common/webhook-dedup';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { PrismaService } from '../../database/prisma.service';
 
 const RETENTION_DAYS = 30;
+/** Un adeudo se puede devolver semanas después: hasta cuándo se busca su pago. */
+const UNIDENTIFIED_DAYS = 90;
 
 /**
  * Dedup de eventos GoCardless entrantes (mismo patrón que `StripeEventsService`,
@@ -43,6 +46,23 @@ export class GoCardlessEventsService {
       tenantId,
     );
     return payment !== null;
+  }
+
+  /** ¿Hay algún cobro reciente de GoCardless del que no se conozca el id? */
+  async hasUnidentifiedPayment(tenantId: string): Promise<boolean> {
+    const count = await this.prisma.withTenant(
+      (tx) =>
+        tx.payment.count({
+          where: {
+            tenantId,
+            gateway: 'gocardless',
+            OR: [{ gatewayPaymentId: null }, { gatewayPaymentId: literalStartsWith('gc_failed_') }],
+            createdAt: { gte: new Date(Date.now() - UNIDENTIFIED_DAYS * 24 * 60 * 60 * 1000) },
+          },
+        }),
+      tenantId,
+    );
+    return count > 0;
   }
 
   /** Devuelve `false` si el evento ya se procesó (duplicado → descartar). */
