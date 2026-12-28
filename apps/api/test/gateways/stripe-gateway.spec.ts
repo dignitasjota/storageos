@@ -286,15 +286,66 @@ describe('Stripe contra un servidor simulado', () => {
       });
     });
 
+    it('negada por Stripe: fallida', async () => {
+      gateway.reply(
+        stripeError(400, { type: 'invalid_request_error', message: 'already refunded' }),
+      );
+      expect((await refund()).status).toBe('failed');
+      expect(gateway.requests).toHaveLength(1);
+    });
+
     it.each<GatewayReply>([
-      stripeError(400, { type: 'invalid_request_error', message: 'already refunded' }),
       stripeError(500, { type: 'api_error' }),
       { status: 200, text: HTML_ERROR },
+      { status: 200, json: {} },
       'cut',
-    ])('rechazada o sin respuesta (%j): lanza, no se anota nada', async (reply) => {
+    ])('sin respuesta clara (%j): no se sabe si se hizo', async (reply) => {
       gateway.reply(reply);
-      await expect(refund()).rejects.toThrow();
+      expect((await refund()).status).toBe('unknown');
       expect(new Set(keys())).toEqual(new Set(['refund-p1-5000']));
+    });
+
+    describe('repetir una de la que no se supo nada', () => {
+      const repeat = () =>
+        stripe().refund({
+          gatewayPaymentId: 'pi_1',
+          amountCents: 5000,
+          idempotencyKey: 'refund-p1-5000',
+          checkExisting: true,
+        });
+
+      it('estaba hecha: la adopta sin pedir otra', async () => {
+        gateway.reply({
+          status: 200,
+          json: {
+            data: [
+              { id: 're_0', status: 'succeeded', metadata: {} },
+              { id: 're_1', status: 'succeeded', metadata: { refundKey: 'refund-p1-5000' } },
+            ],
+          },
+        });
+        expect(await repeat()).toMatchObject({ gatewayRefundId: 're_1', status: 'succeeded' });
+        expect(gateway.requests.map((r) => r.method)).toEqual(['GET']);
+      });
+
+      it('no estaba hecha: la pide con la misma clave', async () => {
+        gateway.reply((req) =>
+          req.method === 'GET' ? { status: 200, json: { data: [] } } : refunded,
+        );
+        expect((await repeat()).status).toBe('succeeded');
+        const last = gateway.requests.at(-1)!;
+        expect(last.headers['idempotency-key']).toBe('refund-p1-5000');
+        expect(new URLSearchParams(last.body).get('metadata[refundKey]')).toBe('refund-p1-5000');
+      });
+
+      it.each<GatewayReply>([
+        stripeError(401, { type: 'invalid_request_error' }),
+        { status: 200, json: {} },
+      ])('no se puede comprobar (%j): sigue sin saberse y no pide otra', async (reply) => {
+        gateway.reply(reply);
+        expect((await repeat()).status).toBe('unknown');
+        expect(gateway.requests.map((r) => r.method)).toEqual(['GET']);
+      });
     });
   });
 

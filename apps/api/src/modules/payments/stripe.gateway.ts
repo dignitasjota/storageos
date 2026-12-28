@@ -160,21 +160,38 @@ export class StripeGateway extends PaymentGateway {
     }
   }
 
+  /**
+   * `failed` solo si Stripe lo niega; sin una respuesta clara es `unknown`: la
+   * devolución puede haberse hecho.
+   */
   async refund(args: RefundParams): Promise<RefundResult> {
-    const r = await this.stripe.refunds.create(
-      {
-        payment_intent: args.gatewayPaymentId,
-        amount: args.amountCents,
-        ...(args.reason ? { reason: 'requested_by_customer' } : {}),
-        // Stripe Connect: la comisión no se devuelve con `refund_application_fee`
-        // (sería en proporción al cargo entero, fianza incluida) sino aparte,
-        // por el importe exacto que corresponde a lo devuelto.
-        ...(args.stripeAccount ? { refund_application_fee: false } : {}),
-      },
-      requestOptions(args.stripeAccount, args.idempotencyKey),
-    );
+    const calls: Attempts = { sent: 0 };
+    if (args.idempotencyKey) this.attempts.set(args.idempotencyKey, calls);
+    let r: { id: string; status: string | null };
+    try {
+      const existing = args.checkExisting ? await this.findRefund(args) : null;
+      r = existing ?? (await this.createRefund(args));
+      if (!r?.id) return { gatewayRefundId: '', status: 'unknown' };
+    } catch (err) {
+      const uncertain =
+        args.checkExisting && calls.sent === 0
+          ? true // No se ha podido ni comprobar la anterior.
+          : isUncertain(err, calls);
+      if (uncertain) return { gatewayRefundId: '', status: 'unknown' };
+      if (err instanceof StripeSDK.errors.StripeError) {
+        return { gatewayRefundId: '', status: 'failed' };
+      }
+      throw err;
+    } finally {
+      if (args.idempotencyKey) this.attempts.delete(args.idempotencyKey);
+    }
+    // `requires_action` y lo que no conozcamos: pedida y sin terminar.
     const status: RefundResult['status'] =
-      r.status === 'succeeded' ? 'succeeded' : r.status === 'pending' ? 'processing' : 'failed';
+      r.status === 'succeeded'
+        ? 'succeeded'
+        : r.status === 'failed' || r.status === 'canceled'
+          ? 'failed'
+          : 'processing';
     const feeCents = args.applicationFeeRefundCents ?? 0;
     if (!args.stripeAccount || feeCents <= 0 || status === 'failed') {
       return { gatewayRefundId: r.id, status, applicationFeeRefundedCents: 0 };
@@ -211,6 +228,32 @@ export class StripeGateway extends PaymentGateway {
         applicationFeeRefundFailed: true,
       };
     }
+  }
+
+  private createRefund(args: RefundParams) {
+    return this.stripe.refunds.create(
+      {
+        payment_intent: args.gatewayPaymentId,
+        amount: args.amountCents,
+        ...(args.reason ? { reason: 'requested_by_customer' } : {}),
+        // Para encontrarla si se pierde la respuesta (la clave caduca a las 24 h).
+        ...(args.idempotencyKey ? { metadata: { refundKey: args.idempotencyKey } } : {}),
+        // Stripe Connect: la comisión no se devuelve con `refund_application_fee`
+        // (sería en proporción al cargo entero, fianza incluida) sino aparte,
+        // por el importe exacto que corresponde a lo devuelto.
+        ...(args.stripeAccount ? { refund_application_fee: false } : {}),
+      },
+      requestOptions(args.stripeAccount, args.idempotencyKey),
+    );
+  }
+
+  /** La devolución que se pidió con esa misma clave; lanza si no se puede leer. */
+  private async findRefund(args: RefundParams) {
+    const { data } = await this.stripe.refunds.list(
+      { payment_intent: args.gatewayPaymentId, limit: 100 },
+      requestOptions(args.stripeAccount),
+    );
+    return data.find((r) => r.metadata?.refundKey === args.idempotencyKey) ?? null;
   }
 
   async getPaymentMethodDetails(
