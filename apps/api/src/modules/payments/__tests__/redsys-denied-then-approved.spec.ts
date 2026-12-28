@@ -34,7 +34,7 @@ function setup(status: string) {
         return { count: 1 };
       }),
     },
-    payment: { count: async () => 0 },
+    payment: { findMany: async () => [] },
   };
   const prisma = { withTenant: async (fn: (t: unknown) => unknown) => fn(tx) } as never;
   const orders = new RedsysOrdersService(
