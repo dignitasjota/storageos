@@ -4383,6 +4383,8 @@ Rutas de `/admin` con `AdminGuard`; las de lectura admiten soporte y las que cam
 - Asignar un ticket a un comercial: 400 `invalid_assignee`. Operar sobre una invitación sin aceptar: 400 `invitation_pending`.
 - Webhooks: 400 `webhook_url_insecure`, `webhook_limit_reached`, `delivery_data_erased`; 503 `queue_unavailable`.
 - `/webhooks/stripe`, `/webhooks/stripe-connect` y GoCardless: 409 `event_in_progress` si el mismo aviso se está procesando.
+- `/webhooks/stripe`, avisos `customer.subscription.*`: el aviso es solo una señal; se guarda el estado de la suscripción leído de Stripe en ese momento (sin respuesta de Stripe → error y Stripe lo reenvía). Una segunda suscripción viva no sustituye a la guardada: aviso `saas_billing.duplicate_subscription` al super admin.
+- `POST /settings/saas-billing/checkout` caduca el pago que hubiera abierto: 409 `checkout_in_progress` con dos peticiones a la vez, 502 `stripe_api_error` si no se puede cerrar el anterior y 400 `already_subscribed` si ya está pagado.
 
 ## Mejoras de Super admins, Sistema y colas, Estado del servicio y Webhooks (2026-12-12)
 
