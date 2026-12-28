@@ -9,6 +9,7 @@ import { toCents } from '../../common/money';
 import { pendingPriceChanges, priceOn } from '../../common/price-changes';
 import {
   coveringInvoiceWhere,
+  findUnbilledPeriods,
   monthName,
   recurringContractWhere,
 } from '../../common/recurring-billing';
@@ -57,6 +58,8 @@ interface BillingPeriod {
 
 /** El mismo fallo de un contrato se repite cada noche: se avisa cada tres días. */
 const FAILURE_NOTICE_MINUTES = 3 * 24 * 60 - 60;
+/** Un tramo antiguo sin facturar se avisa una sola vez (sigue en «Hoy»). */
+const UNBILLED_NOTICE_MINUTES = 365 * 24 * 60;
 /** Contratos que se nombran en un aviso; el resto, «y N más». */
 const NOTICE_NAMES = 5;
 
@@ -265,6 +268,8 @@ export class BillingJobsService {
       if (!(opts.willRetry && result.retry)) {
         await this.notifyFailed(tenantId, month, result.failed);
       }
+      // Solo en la pasada del mes en curso: lo anterior no se factura solo.
+      if (!data.periodStart) await this.notifyUnbilled(tenantId);
     }
     return result;
   }
@@ -595,6 +600,39 @@ export class BillingJobsService {
       body: `${summary(group)}. Están en borrador: corrige el motivo y emítelas en «Cierre del mes».`,
       link: `/invoices/month-close?month=${month}`,
     }));
+  }
+
+  /**
+   * Tramos de los últimos meses que se quedaron sin factura. No se generan
+   * solos: puede haber un acuerdo con el inquilino, así que lo decide el
+   * negocio desde «Cierre del mes».
+   */
+  private async notifyUnbilled(tenantId: string): Promise<void> {
+    try {
+      const fresh = [];
+      for (const p of await findUnbilledPeriods(this.admin, tenantId, new Date())) {
+        const claimed = await claimAlert(
+          this.admin,
+          'billing.unbilled_period',
+          `${p.contractId}:${p.month}`,
+          UNBILLED_NOTICE_MINUTES,
+        );
+        if (claimed) fresh.push({ ...p, reason: monthName(p.month) });
+      }
+      await this.noticeByFacility(tenantId, fresh, (rows) => ({
+        type: 'invoice.unbilled_period',
+        title:
+          rows.length === 1
+            ? 'Hay un periodo anterior sin facturar'
+            : `Hay ${rows.length} periodos anteriores sin facturar`,
+        body: `${summary(rows)}. Lo de un mes ya pasado no se factura solo: si procede, genera sus facturas en «Cierre del mes».`,
+        link: `/invoices/month-close?month=${rows.map((r) => r.month).sort()[0]!}`,
+      }));
+    } catch (err) {
+      this.logger.warn(
+        `Periodos sin facturar del tenant ${tenantId} sin revisar: ${(err as Error).message}`,
+      );
+    }
   }
 
   /** Un aviso por local, para que cada uno llegue solo a quien lo ve. */

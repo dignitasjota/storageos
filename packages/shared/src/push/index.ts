@@ -120,6 +120,7 @@ export const STAFF_PUSH_TYPES: Record<string, string> = {
   'invoice.first_invoice_failed': 'No se pudo emitir la primera factura',
   'invoice.recurring_failed': 'Contratos sin su factura mensual',
   'invoice.recurring_not_issued': 'Facturas mensuales sin emitir',
+  'invoice.unbilled_period': 'Periodos anteriores sin facturar',
   'invoice.first_invoice_missing_series': 'Falta la serie para emitir la primera factura',
   'invoice.issue_after_payment_failed': 'Cobro recibido sin factura emitida',
   'invoice.refund_credit_note_failed': 'Falta la rectificativa de un reembolso',
