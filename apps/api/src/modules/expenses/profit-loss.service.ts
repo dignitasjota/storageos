@@ -14,10 +14,11 @@ import { zonedDayStart, zonedNextDayStart } from '../../common/format';
 import { resolveAnalyticsScope, type AnalyticsScope } from '../analytics/analytics-scope';
 import {
   INVOICED_SELECT,
-  collectedWhere,
+  collectedFilter,
   invoicedBase,
   invoicedWhere,
 } from '../analytics/business-metrics';
+import { cashEntries, netAmount } from '../analytics/cash-flow';
 import { PrismaService } from '../database/prisma.service';
 
 import {
@@ -153,12 +154,12 @@ export class ProfitLossService {
             })
           : Promise.resolve([]),
         paymentsVisible
-          ? tx.payment.findMany({
+          ? cashEntries(tx, {
+              from: zonedDayStart(from!, tz),
+              to: zonedNextDayStart(to!, tz),
               // La cuenta de resultados mide lo de este sistema: sin saldos anteriores.
-              where: collectedWhere(scope, zonedDayStart(from!, tz), zonedNextDayStart(to!, tz), {
-                invoicesOnly: true,
-              }),
-              select: { amount: true, refundedAmount: true, invoice: { select: FACILITY_OF } },
+              where: collectedFilter(scope, { invoicesOnly: true }),
+              select: { invoice: { select: FACILITY_OF } },
             })
           : Promise.resolve([]),
         tx.expense.findMany({
@@ -190,8 +191,7 @@ export class ProfitLossService {
         acc.set(key, e);
       };
       for (const i of invoices) bump(facilityKey(i), 'invoiced', invoicedBase(i));
-      for (const p of payments)
-        bump(facilityKey(p.invoice), 'collected', num(p.amount) - num(p.refundedAmount));
+      for (const e of payments) bump(facilityKey(e.payment.invoice), 'collected', e.cents / 100);
       for (const ex of expenses) bump(ex.facilityId ?? GENERAL, 'expenses', num(ex.amount));
 
       // Reparto de los generales: pesos con todos los locales de la empresa.
@@ -247,7 +247,7 @@ export class ProfitLossService {
 
       const totals = {
         invoiced: round2(invoices.reduce((s, i) => s + invoicedBase(i), 0)),
-        collected: round2(payments.reduce((s, p) => s + num(p.amount) - num(p.refundedAmount), 0)),
+        collected: netAmount(payments),
         expenses: round2(expenses.reduce((s, e) => s + num(e.amount), 0)),
         net: 0,
       };
@@ -377,19 +377,11 @@ export class ProfitLossService {
             })
           : Promise.resolve([]),
         paymentsVisible
-          ? tx.payment.findMany({
-              where: collectedWhere(
-                scope,
-                zonedDayStart(from!, tz),
-                zonedNextDayStart(periodTo, tz),
-                { invoicesOnly: true },
-              ),
-              select: {
-                amount: true,
-                refundedAmount: true,
-                paidAt: true,
-                invoice: { select: FACILITY_OF },
-              },
+          ? cashEntries(tx, {
+              from: zonedDayStart(from!, tz),
+              to: zonedNextDayStart(periodTo, tz),
+              where: collectedFilter(scope, { invoicesOnly: true }),
+              select: { invoice: { select: FACILITY_OF } },
             })
           : Promise.resolve([]),
         tx.expense.findMany({
@@ -410,11 +402,11 @@ export class ProfitLossService {
         if (!onlyFacility(i) || !i.issueDate) continue;
         acc.get(i.issueDate.toISOString().slice(0, 7))!.invoiced += invoicedBase(i);
       }
-      for (const p of payments) {
-        if (!onlyFacility(p.invoice) || !p.paidAt) continue;
-        const key = monthOfPaid.format(p.paidAt).slice(0, 7);
+      for (const e of payments) {
+        if (!onlyFacility(e.payment.invoice)) continue;
+        const key = monthOfPaid.format(e.at).slice(0, 7);
         const bucket = acc.get(key);
-        if (bucket) bucket.collected += num(p.amount) - num(p.refundedAmount);
+        if (bucket) bucket.collected += e.cents / 100;
       }
       for (const e of expenses) {
         const bucket = acc.get(e.expenseDate.toISOString().slice(0, 7));

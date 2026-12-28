@@ -7,6 +7,7 @@ import { insensitiveContains, insensitiveEquals } from '../../common/insensitive
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { leadScopeWhere } from '../../common/lead-scope';
 import { CASH_METHOD_WHERE } from '../analytics/business-metrics';
+import { cashEntries } from '../analytics/cash-flow';
 import { communicationScopeWhere } from '../communications/communications.service';
 import { reviewScopeWhere } from '../reviews/reviews.service';
 
@@ -1784,21 +1785,21 @@ export class AiBusinessTools {
         },
         select: { total: true, amountPaid: true, status: true, withholdingAmount: true },
       }),
-      tx.payment.findMany({
+      // Como «Cobrado» en el Resumen: sin fianzas ni compensaciones.
+      cashEntries(tx, {
+        from: start,
+        to: end,
         where: {
-          status: { in: ['succeeded', 'partially_refunded', 'refunded'] },
-          paidAt: { gte: start, lt: end },
-          // Como «Cobrado» en el Resumen: sin fianzas ni compensaciones.
           methodType: CASH_METHOD_WHERE,
           invoice: { kind: RECEIVABLE_KIND, ...invoiceScope(ctx.scope) },
         },
-        select: { amount: true, refundedAmount: true, methodType: true },
+        select: { methodType: true },
       }),
     ]);
     const byMethod = new Map<string, number>();
-    for (const p of collected) {
-      const v = Number(p.amount) - Number(p.refundedAmount);
-      byMethod.set(p.methodType, (byMethod.get(p.methodType) ?? 0) + v);
+    for (const e of collected) {
+      const method = e.payment.methodType;
+      byMethod.set(method, (byMethod.get(method) ?? 0) + e.cents / 100);
     }
     const expected = due.reduce((s, i) => s + Number(i.total) - Number(i.withholdingAmount), 0);
     const stillPending = due.reduce((s, i) => s + pending(i), 0);

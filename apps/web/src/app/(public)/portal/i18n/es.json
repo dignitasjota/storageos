@@ -628,6 +628,7 @@
         "noUnits": "Ahora mismo no hay trasteros disponibles en tu local. Puedes dejar una solicitud y te avisaremos cuando haya hueco.",
         "areaSuffix": " · {area} m²",
         "offer": "Oferta: {months, plural, one {# mes gratis} other {# meses gratis}} al contratarlo",
+        "offerNote": "{months, plural, one {El primer mes completo después de este pago sale gratis} other {Los # primeros meses completos después de este pago salen gratis}}.",
         "priceSuffix": " · {price} €/mes (IVA incl.)",
         "bookNow": "Contratar ahora",
         "noMatchTitle": "¿No ves lo que buscas?",

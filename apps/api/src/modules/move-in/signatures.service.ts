@@ -27,7 +27,11 @@ import {
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { todayInTimezone } from '../../common/format';
 import { tenantServerConversionActive } from '../../common/ga4-server-conversion';
-import { BOOKING_HOLD_HOURS } from '../../common/online-booking';
+import {
+  BOOKING_HOLD_HOURS,
+  isSelfService,
+  SELF_SERVICE_EVENTS,
+} from '../../common/online-booking';
 import { paymentDeadlineMax } from '../../common/payment-deadline';
 import { invoiceInActivePlan, planInstallmentDue } from '../../common/payment-plan-guard';
 import { isPendingPreOpening, preOpeningDto } from '../../common/pre-opening';
@@ -185,11 +189,7 @@ export class SignaturesService {
       select: {
         id: true,
         status: true,
-        events: {
-          where: { eventType: 'created', createdByUserId: null },
-          select: { id: true },
-          take: 1,
-        },
+        events: SELF_SERVICE_EVENTS,
         contractNumber: true,
         startDate: true,
         priceMonthly: true,
@@ -715,6 +715,14 @@ export class SignaturesService {
         insurancePlan: { select: { taxRate: true } },
         freeMonthsRemaining: true,
         promotion: { select: { code: true, name: true, durationMonths: true } },
+        events: SELF_SERVICE_EVENTS,
+        // La 1ª factura, si ya está: dice si gastó un mes gratis.
+        invoices: {
+          where: { kind: 'invoice', deletedAt: null },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          take: 1,
+          select: { consumedBenefits: true },
+        },
         couponRedemptions: {
           take: 1,
           select: {
@@ -726,6 +734,16 @@ export class SignaturesService {
       },
     });
     const coupon = c.couponRedemptions[0] ?? null;
+    // Meses gratis que se aplican a ESTE pago: los pendientes o, con la factura
+    // ya hecha, el que gastó ella. En un alta de autoservicio, ninguno: el
+    // gratis va siempre después.
+    const selfService = isSelfService(c);
+    const firstInvoice = c.invoices[0];
+    const usedFreeMonth = (firstInvoice?.consumedBenefits as { freeMonth?: boolean } | null)
+      ?.freeMonth
+      ? 1
+      : 0;
+    const freeMonths = c.freeMonthsRemaining + usedFreeMonth;
     const interval = c.billingIntervalMonths;
     const months = interval > 1 ? interval : c.firstPaymentMonths;
     const monthlyPrice = Number(c.priceMonthly) - Number(c.discountAmount);
@@ -759,6 +777,7 @@ export class SignaturesService {
       prorated: !fullPeriod,
       preOpening,
       firstMonth: plan,
+      promotionFreeMonths: firstInvoice ? usedFreeMonth : selfService ? 0 : freeMonths,
       coupon: coupon
         ? { code: coupon.coupon.code, name: coupon.coupon.name, valid: true, message: null }
         : null,
@@ -775,8 +794,9 @@ export class SignaturesService {
             name: c.promotion.name,
             listPrice: Number(c.priceMonthly),
             monthlyDiscount: Number(c.discountAmount),
-            freeMonths: c.freeMonthsRemaining,
-            durationMonths: c.freeMonthsRemaining > 0 ? null : c.promotion.durationMonths,
+            freeMonths,
+            durationMonths: freeMonths > 0 ? null : c.promotion.durationMonths,
+            freeAfterFirstPayment: freeMonths > 0 && !quote.firstMonth?.freeMonth,
           },
         }
       : quote;

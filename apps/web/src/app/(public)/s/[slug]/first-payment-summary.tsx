@@ -30,6 +30,7 @@ export function FirstPaymentSummary({
   const code = quote.coupon?.valid && !promo ? quote.coupon.code : null;
   const fm = quote.firstMonth;
   const labels = fm ? firstMonthLabels(fm, intlLocaleFor(locale)) : null;
+  const free = (label: string) => (fm?.freeMonth ? `${label} (${t('summaryFree')})` : label);
   const row = (label: string, value: string, strong = false) => (
     <div className="flex items-center justify-between gap-3">
       <span className={strong ? 'font-medium' : 'text-muted-foreground'}>{label}</span>
@@ -42,7 +43,10 @@ export function FirstPaymentSummary({
       {promo && (
         <p className="text-xs text-green-700 dark:text-green-400">
           {promo.freeMonths > 0
-            ? t('summaryPromotionFree', { code: promo.code, count: promo.freeMonths })
+            ? t(
+                promo.freeAfterFirstPayment ? 'summaryPromotionFreeLater' : 'summaryPromotionFree',
+                { code: promo.code, count: promo.freeMonths },
+              )
             : promo.durationMonths
               ? t('summaryPromotionMonths', {
                   code: promo.code,
@@ -63,12 +67,15 @@ export function FirstPaymentSummary({
         <>
           {row(
             fm.days === fm.daysInMonth
-              ? t('summaryRent', { count: 1 })
+              ? free(t('summaryRent', { count: 1 }))
               : t('summaryDays', { from: labels.from, to: labels.to, count: fm.days }),
             money(fm.firstMonthRent, locale),
           )}
           {fm.includesNextMonth &&
-            row(t('summaryMonth', { month: labels.nextMonth }), money(fm.nextMonthRent, locale))}
+            row(
+              free(t('summaryMonth', { month: labels.nextMonth })),
+              money(fm.nextMonthRent, locale),
+            )}
         </>
       ) : (
         row(t('summaryRent', { count: quote.months }), money(quote.rentSubtotal, locale))

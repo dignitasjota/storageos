@@ -22,6 +22,7 @@ import {
 } from '../../common/first-payment';
 import { invoiceDownloadKey, invoiceDownloadUrl } from '../../common/invoice-download-token';
 import { loadInvoicePaymentHint, manualPaymentHint } from '../../common/invoice-payment-hint';
+import { addMonthsUtc } from '../../common/months';
 import { isPendingOnlineBookingInvoice } from '../../common/online-booking';
 import { withWildcardSubdomains } from '../../common/platform-subdomains';
 import { tenantBookingUrl, tenantPortalLoginUrl } from '../../common/portal-url';
@@ -494,16 +495,7 @@ export class CustomerEmailsService {
       // Con renovación automática: aviso de que se prorroga y hasta cuándo puede irse.
       if (c.autoRenew) {
         const months = c.termMonths ?? termMonths(c.startDate, c.endDate);
-        const newEnd = new Date(c.endDate);
-        const day = newEnd.getUTCDate();
-        newEnd.setUTCDate(1);
-        newEnd.setUTCMonth(newEnd.getUTCMonth() + months);
-        newEnd.setUTCDate(
-          Math.min(
-            day,
-            new Date(Date.UTC(newEnd.getUTCFullYear(), newEnd.getUTCMonth() + 1, 0)).getUTCDate(),
-          ),
-        );
+        const newEnd = addMonthsUtc(c.endDate, months);
         await this.send(p.tenantId, 'contract_auto_renewal_notice', null, c.customerId, {
           data: {
             kind: 'contract_auto_renewal_notice',

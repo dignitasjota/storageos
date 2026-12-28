@@ -79,7 +79,9 @@ export function publicBusinessContextLines(args: {
           ? `${p.discountValue} % de descuento`
           : p.discountType === 'fixed'
             ? `${p.discountValue} € de descuento`
-            : `${p.discountValue} meses gratis`;
+            : p.kind === 'coupon'
+              ? `${p.discountValue} ${p.discountValue === 1 ? 'mes gratis' : 'meses gratis'}`
+              : `${p.discountValue} ${p.discountValue === 1 ? 'mes gratis (el primer mes completo' : 'meses gratis (los primeros meses completos'} después del primer pago, que se paga entero)`;
       // Un cupón descuenta solo el primer pago; una promoción, las cuotas.
       const scope =
         p.kind === 'coupon'

@@ -15,7 +15,6 @@ import {
   type ExpectedVia,
   type MonthCollectionsDto,
   type MonthCollectionsItemDto,
-  NON_CASH_PAYMENT_METHODS,
   type PaymentPlanStatus,
 } from '@storageos/shared';
 
@@ -31,6 +30,8 @@ import {
   isPausedLegacyBalance,
   UNAPPLIED_DEBIT_ITEM,
 } from '../../common/sepa-remittance-guard';
+import { CASH_METHOD_WHERE } from '../analytics/business-metrics';
+import { cashEntries, countCollected } from '../analytics/cash-flow';
 import { InvoicesService } from '../billing/invoices.service';
 import { REMINDER_SOURCES, SUMMARY_REMINDER_SOURCES } from '../billing/reminder-summary';
 import { PrismaService } from '../database/prisma.service';
@@ -212,12 +213,11 @@ export class CollectionsOpsService {
       total: { gt: 0 },
       dueDate: { gte: new Date(a), lt: new Date(b) },
     });
-    const paidIn = (a: Date, b: Date): Prisma.PaymentWhereInput => ({
+    // La misma definición que «Cobrado» en el Resumen.
+    const cashWhere: Prisma.PaymentWhereInput = {
       invoice: invoiceOnly,
-      status: { in: ['succeeded', 'partially_refunded', 'refunded'] },
-      paidAt: { gte: a, lt: b },
-      methodType: { notIn: [...NON_CASH_PAYMENT_METHODS] },
-    });
+      methodType: CASH_METHOD_WHERE,
+    };
 
     return this.prisma.withTenant(async (tx) => {
       const [
@@ -246,10 +246,7 @@ export class CollectionsOpsService {
             customer: { select: NAME_SELECT },
           },
         }),
-        tx.payment.findMany({
-          where: paidIn(from, to),
-          select: { amount: true, refundedAmount: true, methodType: true, paidAt: true },
-        }),
+        cashEntries(tx, { from, to, where: cashWhere, select: { methodType: true } }),
         tx.payment.findMany({
           where: failedWhere,
           select: itemSelect,
@@ -282,9 +279,11 @@ export class CollectionsOpsService {
             dueDate: true,
           },
         }),
-        tx.payment.findMany({
-          where: paidIn(zonedDayStart(prevBounds.first, tz), from),
-          select: { amount: true, refundedAmount: true },
+        cashEntries(tx, {
+          from: zonedDayStart(prevBounds.first, tz),
+          to: from,
+          where: cashWhere,
+          select: {},
         }),
       ]);
 
@@ -372,14 +371,13 @@ export class CollectionsOpsService {
 
       const byMethodCents: Record<string, number> = {};
       let collectedCents = 0;
-      for (const p of collected) {
-        // Neto de lo devuelto: la misma cifra que «Cobrado» en el Resumen.
-        const net = toCents(p.amount) - toCents(p.refundedAmount);
-        collectedCents += net;
-        byMethodCents[p.methodType] = (byMethodCents[p.methodType] ?? 0) + net;
-        const day = todayInTimezone(tz, p.paidAt!).toISOString().slice(0, 10);
+      for (const e of collected) {
+        collectedCents += e.cents;
+        const method = e.payment.methodType;
+        byMethodCents[method] = (byMethodCents[method] ?? 0) + e.cents;
+        const day = todayInTimezone(tz, e.at).toISOString().slice(0, 10);
         const w = weekOf(day);
-        if (w >= 0) weekCents[w]!.collected += net;
+        if (w >= 0) weekCents[w]!.collected += e.cents;
       }
 
       const item = (p: (typeof failed)[number], date: Date): MonthCollectionsItemDto => ({
@@ -413,10 +411,7 @@ export class CollectionsOpsService {
           prevDuePending += pending;
         }
       }
-      const prevCollectedCents = prevCollected.reduce(
-        (sum, p) => sum + toCents(p.amount) - toCents(p.refundedAmount),
-        0,
-      );
+      const prevCollectedCents = prevCollected.reduce((sum, e) => sum + e.cents, 0);
 
       return {
         month: m,
@@ -437,11 +432,11 @@ export class CollectionsOpsService {
           month: prev,
           expected: bucket(prevExpected),
           outstanding: bucket(prevOutstanding),
-          collected: { count: prevCollected.length, amount: prevCollectedCents / 100 },
+          collected: { count: countCollected(prevCollected), amount: prevCollectedCents / 100 },
           collectionRate: rateOf(prevDue, prevDuePending),
         },
         collected: {
-          count: collected.length,
+          count: countCollected(collected),
           amount: collectedCents / 100,
           byMethod: Object.fromEntries(Object.entries(byMethodCents).map(([k, v]) => [k, v / 100])),
         },

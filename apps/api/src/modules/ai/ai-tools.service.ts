@@ -18,6 +18,7 @@ import {
   zonedMonthKey,
   zonedMonthStart,
 } from '../analytics/business-metrics';
+import { cashEntries } from '../analytics/cash-flow';
 import { PrismaService } from '../database/prisma.service';
 import { HelpMissesService } from '../help-topics/help-misses.service';
 import { HelpTopicsService } from '../help-topics/help-topics.service';
@@ -697,15 +698,16 @@ export class AiToolsService {
           },
           select: INVOICED_SELECT,
         }),
-        tx.payment.findMany({
+        // Como «Cobrado» en el Resumen: también saldos anteriores y neto.
+        cashEntries(tx, {
+          from: zonedMonthStart(year, month - months + 1, tz),
+          to: zonedMonthStart(year, month + 1, tz),
           where: {
             tenantId,
-            status: { in: ['succeeded', 'partially_refunded', 'refunded'] }, // neto de reembolsos
-            paidAt: { gte: zonedMonthStart(year, month - months + 1, tz) },
-            invoice: { kind: 'invoice', ...invoiceScope(scope) },
+            invoice: { kind: RECEIVABLE_KIND, ...invoiceScope(scope) },
             methodType: CASH_METHOD_WHERE, // sin compensaciones ni fianzas aplicadas
           },
-          select: { paidAt: true, amount: true, refundedAmount: true },
+          select: {},
         }),
       ]);
       const buckets = new Map(keys.map((k) => [k, { invoiced: 0, collected: 0 }]));
@@ -714,9 +716,9 @@ export class AiToolsService {
         // Una factura que sustituye a otra cuenta solo la diferencia.
         if (b) b.invoiced += invoicedAmount(inv);
       }
-      for (const p of payments) {
-        const b = p.paidAt ? buckets.get(zonedMonthKey(p.paidAt, tz)) : undefined;
-        if (b) b.collected += Number(p.amount) - Number(p.refundedAmount);
+      for (const e of payments) {
+        const b = buckets.get(zonedMonthKey(e.at, tz));
+        if (b) b.collected += e.cents / 100;
       }
       return {
         currency: 'EUR',

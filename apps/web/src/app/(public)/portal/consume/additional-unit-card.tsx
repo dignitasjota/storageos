@@ -439,6 +439,8 @@ export function AdditionalUnitCard({
               {target?.offer && (
                 <span className="mt-1 block font-medium text-emerald-700 dark:text-emerald-400">
                   {t('offer', { months: target.offer.freeMonths })}
+                  {'. '}
+                  {t('offerNote', { months: target.offer.freeMonths })}
                 </span>
               )}
             </DialogDescription>

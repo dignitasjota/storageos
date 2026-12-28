@@ -25,6 +25,7 @@ import { Job, Queue } from 'bullmq';
 import { addBusinessHours } from '../../common/business-hours';
 import { TtlCache } from '../../common/cache/ttl-cache';
 import { todayInTimezone } from '../../common/format';
+import { addMonthsUtc } from '../../common/months';
 import { supportDueAt } from '../../common/support/due';
 import { ticketActivity, waitingSinceOf } from '../../common/support-waiting';
 import { withTimeout } from '../../common/with-timeout';
@@ -95,17 +96,6 @@ import type {
   TodayFailedJobsInput,
   TodaySnoozeKind,
 } from '@storageos/shared';
-
-/** Suma N meses conservando el fin de mes (evita desbordes de día). */
-function addMonths(date: Date, months: number): Date {
-  const d = new Date(date);
-  const day = d.getDate();
-  d.setDate(1);
-  d.setMonth(d.getMonth() + months);
-  const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-  d.setDate(Math.min(day, last));
-  return d;
-}
 
 /** Un tenant dado de baja ya no tiene a quién contestar; uno suspendido sí. */
 const LIVE_TENANT_FOR_TICKETS = { deletedAt: null, status: { not: 'cancelled' as const } };
@@ -1531,7 +1521,7 @@ export class AdminTodayService {
       }
     }
     // Reserva el cobro: de dos clics o dos personas, solo pasa uno.
-    const next = addMonths(due, 1);
+    const next = addMonthsUtc(due, 1);
     const claimed = await this.admin.tenantSubscriptionAddon.updateMany({
       where: { id: tenantAddonId, nextChargeAt: due },
       data: { nextChargeAt: next },

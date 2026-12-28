@@ -19,6 +19,7 @@ import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { addAmounts, subtractAmounts, toCents } from '../../common/money';
 import { ownerStatementKey, ownerStatementPdfUrl } from '../../common/owner-statement-token';
 import { escapeHtml, tenantEmailShell } from '../../common/tenant-email-layout';
+import { cashEntries, netAmount } from '../analytics/cash-flow';
 import { AuditService } from '../auth/audit.service';
 import { CommunicationsService } from '../communications/communications.service';
 import { PrismaService } from '../database/prisma.service';
@@ -106,23 +107,16 @@ export class OwnerStatementsService {
     const ownerInvoice = { ownerId, kind: RECEIVABLE_KIND, deletedAt: null };
     const notCash = { notIn: [...NON_CASH_PAYMENT_METHODS] };
 
-    const [paid, refunds, returned, expenses, withheld, pendingRows] = await this.prisma.withTenant(
+    const [entries, expenses, withheld, pendingRows] = await this.prisma.withTenant(
       (tx) =>
         Promise.all([
-          tx.payment.findMany({
-            where: {
-              status: { in: ['succeeded', 'partially_refunded', 'refunded'] },
-              methodType: notCash,
-              paidAt: { gte: startAt, lt: endAtExclusive },
-              invoice: ownerInvoice,
-            },
-            orderBy: { paidAt: 'asc' },
+          // Cobros del periodo y devoluciones hechas en él (también las de
+          // cobros de periodos anteriores, que ya se liquidaron).
+          cashEntries(tx, {
+            from: startAt,
+            to: endAtExclusive,
+            where: { methodType: notCash, invoice: ownerInvoice },
             select: {
-              id: true,
-              amount: true,
-              paidAt: true,
-              refundedAmount: true,
-              refundedAt: true,
               invoice: {
                 select: {
                   invoiceNumber: true,
@@ -138,27 +132,6 @@ export class OwnerStatementsService {
                 },
               },
             },
-          }),
-          tx.payment.findMany({
-            where: {
-              methodType: notCash,
-              refundedAt: { gte: startAt, lt: endAtExclusive },
-              refundedAmount: { gt: 0 },
-              invoice: ownerInvoice,
-            },
-            select: { id: true, refundedAmount: true },
-          }),
-          // Devueltos por el banco (o contracargo) en el periodo de cobros de
-          // periodos anteriores: ya se liquidaron y ahora hay que descontarlos.
-          // (Los cobrados y devueltos dentro del periodo ya no cuentan como cobro.)
-          tx.payment.findMany({
-            where: {
-              methodType: notCash,
-              returnedAt: { gte: startAt, lt: endAtExclusive },
-              paidAt: { lt: startAt },
-              invoice: ownerInvoice,
-            },
-            select: { amount: true },
           }),
           tx.expense.findMany({
             where: {
@@ -189,11 +162,16 @@ export class OwnerStatementsService {
       tenantId,
     );
 
-    const refundedById = new Map(refunds.map((r) => [r.id, Number(r.refundedAmount)]));
-    const payments: OwnerStatementPaymentLine[] = paid.map((p) => {
+    const paid = entries.filter((e) => e.kind === 'collected');
+    const refunds = entries.filter((e) => e.kind !== 'collected');
+    const refundedById = new Map<string, number>();
+    for (const r of refunds) {
+      refundedById.set(r.payment.id, (refundedById.get(r.payment.id) ?? 0) - r.cents);
+    }
+    const payments: OwnerStatementPaymentLine[] = paid.map(({ payment: p, at, cents }) => {
       const c = p.invoice?.customer;
       return {
-        date: dayAt(p.paidAt ?? startAt),
+        date: dayAt(at),
         invoiceNumber: p.invoice?.invoiceNumber ?? null,
         customerName: c
           ? c.customerType === 'business'
@@ -201,15 +179,12 @@ export class OwnerStatementsService {
             : [c.firstName, c.lastName].filter(Boolean).join(' ')
           : 'Cliente',
         unitCode: p.invoice?.contract?.unit.code ?? null,
-        amount: Number(p.amount),
-        refunded: refundedById.get(p.id) ?? 0,
+        amount: cents / 100,
+        refunded: (refundedById.get(p.id) ?? 0) / 100,
       };
     });
-    const collected = sum(paid.map((p) => Number(p.amount)));
-    const refunded = round2(
-      sum(refunds.map((r) => Number(r.refundedAmount))) +
-        sum(returned.map((r) => Number(r.amount))),
-    );
+    const collected = netAmount(paid);
+    const refunded = -netAmount(refunds) || 0;
     const collectedNet = subtractAmounts(collected, refunded);
     const feeType = owner.feeType === 'fixed' ? 'fixed' : 'percentage';
     const fee = ownerFee(feeType, Number(owner.feeValue), collectedNet, monthsInPeriod(from, to));

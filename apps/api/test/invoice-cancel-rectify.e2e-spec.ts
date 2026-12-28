@@ -56,6 +56,36 @@ describe('Anular factura emitida → rectificativa de abono (e2e)', () => {
     expect(res.body.rectifiedBy).toEqual([]);
   });
 
+  it('con cantidades o precios con decimales, el abono compensa la factura al céntimo', async () => {
+    const lines = [
+      { quantity: 0.25, unitPrice: 19.9 },
+      { quantity: 0.75, unitPrice: 33.3 },
+      { quantity: 1.5, unitPrice: 0.35 },
+      { quantity: 3, unitPrice: 3.335 },
+      { quantity: 2, unitPrice: 12.4 },
+    ];
+    for (const line of lines) {
+      const id = await createDraftInvoice(app, token, customerId, line);
+      await http().post(`/invoices/${id}/issue`).set(auth()).expect(200);
+      const res = await http().post(`/invoices/${id}/cancel`).set(auth()).send({}).expect(200);
+      const amounts = async (invoiceId: string) => {
+        const inv = await admin.invoice.findUniqueOrThrow({
+          where: { id: invoiceId },
+          include: { items: true },
+        });
+        const item = inv.items[0]!;
+        return [inv.subtotal, inv.taxAmount, inv.total, item.taxAmount, item.total].map(Number);
+      };
+      const original = await amounts(id);
+      expect(await amounts(res.body.rectifiedBy[0].id)).toEqual(original.map((n) => -n));
+      const credit = await admin.invoiceItem.findFirstOrThrow({
+        where: { invoiceId: res.body.rectifiedBy[0].id },
+      });
+      // Lo impreso también cuadra: cantidad × precio = base.
+      expect(Number(credit.quantity) * Number(credit.unitPrice)).toBeCloseTo(-original[0]!, 6);
+    }
+  });
+
   it('una emitida se anula con una rectificativa de abono emitida y compensada', async () => {
     const id = await issued(100);
     const original = await admin.invoice.findUniqueOrThrow({ where: { id } });

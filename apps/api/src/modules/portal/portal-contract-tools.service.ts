@@ -188,16 +188,18 @@ export class PortalContractToolsService implements OnModuleDestroy {
     );
     const today = todayInTimezone(c.unit.facility.timezone);
     let covered = billed;
+    let freeMonthsRemaining = c.freeMonthsRemaining;
     let upcoming = 0;
     for (let i = 0; i < 24; i += 1) {
       const next = nextContractCharge(
-        { ...c, endDate, coveredUntil: covered },
+        { ...c, endDate, coveredUntil: covered, freeMonthsRemaining },
         { rent, insurance },
         today,
       );
       if (!next) break;
       upcoming += next.amount;
       covered = next.periodEnd;
+      if (next.freeMonth) freeMonthsRemaining -= 1;
     }
     const prepaidCredit = await this.contracts.prepaidCreditPreview(tenantId, contractId, endDate);
     return {

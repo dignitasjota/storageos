@@ -50,7 +50,7 @@ import { anonymizeWhatsappConversations } from '../../common/whatsapp-anonymize'
 import { ALL_FACILITIES, LIVE_CONTRACT_WHERE } from '../analytics/analytics-scope';
 import {
   collectedBetween,
-  collectedWhere,
+  collectedFilter,
   currentYearMonth,
   invoicedAmount,
   INVOICED_SELECT,
@@ -59,6 +59,7 @@ import {
   zonedMonthKey,
   zonedMonthStart,
 } from '../analytics/business-metrics';
+import { cashEntries } from '../analytics/cash-flow';
 import { AuditService } from '../auth/audit.service';
 import { startAddonCharges } from '../billing-saas/addon-charge-start';
 import { billableUnits } from '../billing-saas/billable-units';
@@ -1307,9 +1308,11 @@ export class AdminTenantsService {
           select: INVOICED_SELECT,
         }),
         collectedBetween(tx, ALL_FACILITIES, epoch, farFuture),
-        tx.payment.findMany({
-          where: collectedWhere(ALL_FACILITIES, first.zonedStart, farFuture),
-          select: { paidAt: true, amount: true, refundedAmount: true },
+        cashEntries(tx, {
+          from: first.zonedStart,
+          to: farFuture,
+          where: collectedFilter(ALL_FACILITIES),
+          select: {},
         }),
         receivables(tx, ALL_FACILITIES, now),
       ]);
@@ -1324,13 +1327,9 @@ export class AdminTenantsService {
       invoicedByKey.set(key, (invoicedByKey.get(key) ?? 0) + invoicedAmount(inv));
     }
     const collectedByKey = new Map<string, number>();
-    for (const p of data.payments) {
-      if (!p.paidAt) continue;
-      const key = zonedMonthKey(p.paidAt, tz);
-      collectedByKey.set(
-        key,
-        (collectedByKey.get(key) ?? 0) + Number(p.amount) - Number(p.refundedAmount),
-      );
+    for (const e of data.payments) {
+      const key = zonedMonthKey(e.at, tz);
+      collectedByKey.set(key, (collectedByKey.get(key) ?? 0) + e.cents / 100);
     }
 
     const totalInvoiced = data.all.reduce((sum, r) => sum + invoicedAmount(r), 0);
@@ -1695,8 +1694,7 @@ export class AdminTenantsService {
               'Paga por Stripe: perdona la factura desde Stripe o pásalo antes a pago manual.',
           });
         }
-        const next = new Date(sub.currentPeriodEnd);
-        next.setUTCMonth(next.getUTCMonth() + 1);
+        const next = addMonthsUtc(sub.currentPeriodEnd, 1);
         const newEnd = next.getTime() > Date.now() ? next : new Date(Date.now() + 30 * 86_400_000);
         await this.admin.tenantSubscription.update({
           where: { tenantId },

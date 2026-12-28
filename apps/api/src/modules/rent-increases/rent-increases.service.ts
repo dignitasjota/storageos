@@ -32,6 +32,7 @@ import {
 
 import { assertAllFacilities } from '../../common/facility-scope';
 import { formatDateLong, todayInTimezone } from '../../common/format';
+import { addMonthsUtc, renewalDay } from '../../common/months';
 import { STARTED_CONTRACT_WHERE } from '../../common/pre-opening';
 import { afterId, sweep } from '../../common/sweep';
 import { AuditService } from '../auth/audit.service';
@@ -54,16 +55,6 @@ function customerName(c: {
 }): string {
   if (c.customerType === 'business') return c.companyName ?? 'Empresa';
   return [c.firstName, c.lastName].filter(Boolean).join(' ').trim() || 'Cliente';
-}
-
-function addMonths(d: Date, months: number): Date {
-  const out = new Date(d);
-  const day = out.getUTCDate();
-  out.setUTCDate(1);
-  out.setUTCMonth(out.getUTCMonth() + months);
-  const last = new Date(Date.UTC(out.getUTCFullYear(), out.getUTCMonth() + 1, 0)).getUTCDate();
-  out.setUTCDate(Math.min(day, last));
-  return out;
 }
 
 const addDays = (d: Date, days: number) => new Date(d.getTime() + days * 86_400_000);
@@ -204,7 +195,7 @@ export class RentIncreasesService {
     const { scope } = args;
     const now = new Date();
     const signedCutoff =
-      scope.minMonthsSinceSigned > 0 ? addMonths(now, -scope.minMonthsSinceSigned) : null;
+      scope.minMonthsSinceSigned > 0 ? addMonthsUtc(now, -scope.minMonthsSinceSigned) : null;
     const contracts = await tx.contract.findMany({
       where: {
         tenantId,
@@ -271,7 +262,7 @@ export class RentIncreasesService {
         where: {
           contractId: { in: ids },
           eventType: 'price_changed',
-          occurredAt: { gte: addMonths(now, -windowMonths) },
+          occurredAt: { gte: addMonthsUtc(now, -windowMonths) },
         },
         select: { contractId: true, payload: true, occurredAt: true },
         orderBy: { occurredAt: 'asc' },
@@ -308,9 +299,9 @@ export class RentIncreasesService {
       }
     }
 
-    const yearAgo = addMonths(now, -12);
+    const yearAgo = addMonthsUtc(now, -12);
     const raiseCutoff =
-      policy.minMonthsBetween > 0 ? addMonths(now, -policy.minMonthsBetween) : null;
+      policy.minMonthsBetween > 0 ? addMonthsUtc(now, -policy.minMonthsBetween) : null;
     const excluded = new Map<RentIncreaseExclusion, number>();
     const exclude = (r: RentIncreaseExclusion) => excluded.set(r, (excluded.get(r) ?? 0) + 1);
     const affected: AffectedRow[] = [];
@@ -374,7 +365,11 @@ export class RentIncreasesService {
         let next = paidEnd ? addDays(paidEnd, 1) : (c.billingStartsOn ?? c.startDate);
         let guard = 0;
         while (next < args.effectiveDate && guard < 240) {
-          next = addMonths(next, c.billingIntervalMonths);
+          next = addMonthsUtc(
+            next,
+            c.billingIntervalMonths,
+            renewalDay(next, c.billingStartsOn ?? c.startDate),
+          );
           guard += 1;
         }
         effectiveDate = next;
