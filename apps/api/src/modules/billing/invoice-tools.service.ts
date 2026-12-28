@@ -12,6 +12,7 @@ import { assertCashDayOpen, invoiceFacilityId } from '../../common/cash-day';
 import { todayInTimezone } from '../../common/format';
 import { auditActorName } from '../../common/impersonation/support-session';
 import { toCents } from '../../common/money';
+import { recurringContractWhere } from '../../common/recurring-billing';
 import { CHARGEABLE_MANDATE_WHERE, hasPaymentInFlight } from '../../common/sepa-remittance-guard';
 import { tenantFiscalDataMissing } from '../../common/tenant-readiness';
 import { AuditService } from '../auth/audit.service';
@@ -19,7 +20,7 @@ import { CustomerEmailsService } from '../customer-emails/customer-emails.servic
 import { overdueInvoiceWhere } from '../dashboard/today-filters';
 import { PrismaService } from '../database/prisma.service';
 
-import { BillingJobsService } from './billing-jobs.service';
+import { BillingJobsService, type RecurringFailure } from './billing-jobs.service';
 import {
   INVOICE_PDF_REQUESTED,
   InvoicesService,
@@ -904,12 +905,12 @@ export class InvoiceToolsService {
       // Contratos vivos sin factura que toque este mes (la recurrente los generaría).
       const missingContracts = await tx.contract.count({
         where: {
-          deletedAt: null,
-          status: { in: ['active', 'ending'] },
           signedAt: { not: null },
           startDate: { lte: end },
           OR: [{ endDate: null }, { endDate: { gte: start } }],
           AND: [
+            // Los mismos que factura la mensual.
+            recurringContractWhere(tenantId),
             { OR: [{ billingStartsOn: null }, { billingStartsOn: { lte: end } }] },
             ...(facilityScope ? [{ unit: { facilityId: { in: facilityScope } } }] : []),
           ],
@@ -942,6 +943,7 @@ export class InvoiceToolsService {
     userId: string,
     month: string,
     meta: RequestMeta,
+    facilityScope: string[] | null = null,
   ): Promise<MonthCloseGenerateResultDto> {
     const tenant = await this.prisma.withTenant(
       (tx) => tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { timezone: true } }),
@@ -955,22 +957,34 @@ export class InvoiceToolsService {
       });
     }
     const { start, end } = monthRange(month);
-    const result = await this.billingJobs.processGenerateRecurring({
-      tenantId,
-      periodStart: start.toISOString().slice(0, 10),
-      periodEnd: end.toISOString().slice(0, 10),
-    });
+    const result = await this.billingJobs.processGenerateRecurring(
+      {
+        tenantId,
+        periodStart: start.toISOString().slice(0, 10),
+        periodEnd: end.toISOString().slice(0, 10),
+      },
+      // Los fallos se enseñan en la pantalla.
+      { silent: true },
+    );
     await this.audit.write({
       tenantId,
       userId,
       action: 'invoice.month_generated',
       entityType: 'Tenant',
       entityId: tenantId,
-      changes: { month, created: result.created },
+      changes: { month, created: result.created, failed: result.failed.length },
       ipAddress: meta.ipAddress ?? null,
       userAgent: meta.userAgent ?? null,
     });
-    return { created: result.created };
+    const visible = (rows: RecurringFailure[]) =>
+      rows
+        .filter((f) => !facilityScope || facilityScope.includes(f.facilityId))
+        .map(({ contractId, contractNumber, reason }) => ({ contractId, contractNumber, reason }));
+    return {
+      created: result.created,
+      failed: visible(result.failed),
+      notIssued: visible(result.notIssued),
+    };
   }
 
   // -------------------------------------------------------------------------
