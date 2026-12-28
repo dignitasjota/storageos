@@ -41,7 +41,11 @@ import {
   renderMandateHtml,
 } from '../../common/sepa-mandate/sepa-mandate-html';
 import { SepaMandatePdfService } from '../../common/sepa-mandate/sepa-mandate-pdf.service';
-import { UNSETTLED_DEBIT_ITEM } from '../../common/sepa-remittance-guard';
+import {
+  isPausedLegacyBalance,
+  PAUSED_LEGACY_BALANCE,
+  UNSETTLED_DEBIT_ITEM,
+} from '../../common/sepa-remittance-guard';
 import { settingsChanges } from '../../common/settings-audit';
 import { AuditService } from '../auth/audit.service';
 import { DOMAIN_EVENTS, type SepaRemittanceCreatedPayload } from '../automations/domain-events';
@@ -936,6 +940,7 @@ export class SepaService {
             id: true,
             invoiceNumber: true,
             kind: true,
+            dunningPaused: true,
             legacyNumber: true,
             legacySource: true,
             total: true,
@@ -973,8 +978,11 @@ export class SepaService {
     const unsigned = new Set(
       live.filter((m) => !mandateIsSigned(m.signatureStatus)).map((m) => m.customerId),
     );
+    const outOfPlan = invoices.filter((i) => !inPlan.has(i.id));
     return {
-      invoices: invoices.filter((i) => !inPlan.has(i.id)),
+      invoices: outOfPlan.filter((i) => !isPausedLegacyBalance(i)),
+      // Se enseñan aparte: no se domicilian hasta que el negocio los active.
+      paused: outOfPlan.filter(isPausedLegacyBalance),
       byCustomer,
       unsigned,
       expiredCustomers,
@@ -982,7 +990,8 @@ export class SepaService {
   }
 
   async previewRemittance(tenantId: string): Promise<RemittancePreviewDto> {
-    const { invoices, byCustomer, unsigned, expiredCustomers } = await this.eligible(tenantId);
+    const { invoices, paused, byCustomer, unsigned, expiredCustomers } =
+      await this.eligible(tenantId);
     const eligible: RemittanceEligibleInvoiceDto[] = [];
     const withoutMandate: RemittancePreviewDto['withoutMandate'] = [];
     const usedMandates: SepaMandate[] = [];
@@ -1027,6 +1036,20 @@ export class SepaService {
       eligible,
       total,
       withoutMandate,
+      paused: paused.flatMap((inv) => {
+        const amount = Math.max(0, subtractAmounts(inv.total, inv.amountPaid));
+        // Sin mandato tampoco entraría al activarlo.
+        if (amount <= 0 || !inv.customerId || !byCustomer.has(inv.customerId)) return [];
+        return [
+          {
+            invoiceId: inv.id,
+            invoiceNumber: inv.invoiceNumber,
+            customerId: inv.customerId,
+            customerName: inv.customer ? customerName(inv.customer) : 'Cliente',
+            amount,
+          },
+        ];
+      }),
       prenoticeDays: requiredPrenoticeDays(settings?.prenoticeDays ?? 14, usedMandates),
     };
   }
@@ -1064,7 +1087,7 @@ export class SepaService {
       });
     }
     assertCollectionDate(input.collectionDate);
-    const { invoices, byCustomer } = await this.eligible(tenantId);
+    const { invoices, paused, byCustomer } = await this.eligible(tenantId);
     const selected = input.invoiceIds
       ? invoices.filter((i) => input.invoiceIds!.includes(i.id))
       : invoices;
@@ -1081,12 +1104,14 @@ export class SepaService {
             }),
           tenantId,
         );
+        const pausedIds = new Set(paused.map((i) => i.id));
         for (const r of rows) {
           omitted.push({
             invoiceId: r.id,
             invoiceNumber: r.invoiceNumber,
-            reason:
-              'Ya no se puede domiciliar: está pagada, en otra remesa (o cobrada por el banco sin aplicar), en un plan de pagos o con un cobro en curso.',
+            reason: pausedIds.has(r.id)
+              ? 'Es un saldo del programa anterior con la reclamación pausada: actívala para domiciliarlo.'
+              : 'Ya no se puede domiciliar: está pagada, en otra remesa (o cobrada por el banco sin aplicar), en un plan de pagos o con un cobro en curso.',
           });
         }
       }
@@ -1127,6 +1152,7 @@ export class SepaService {
             id: { in: ids },
             status: { in: ['issued', 'overdue'] },
             deletedAt: null,
+            NOT: PAUSED_LEGACY_BALANCE,
             sepaRemittanceItems: { none: UNSETTLED_DEBIT_ITEM },
             payments: { none: { status: { in: ['pending', 'processing'] } } },
           },

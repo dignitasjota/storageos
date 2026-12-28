@@ -43,7 +43,13 @@ export function shouldReceiveNotice(
     const scope = user.role === 'owner' ? [] : (user.facilities ?? []);
     if (scope.length > 0 && !scope.some((f) => f.facilityId === notice.facilityId)) return false;
   }
-  return wantsNotice(user.notificationPrefs, channel, notice.type, staffPermissions(user));
+  return wantsNotice(
+    user.notificationPrefs,
+    channel,
+    notice.type,
+    staffPermissions(user),
+    user.role === 'owner',
+  );
 }
 
 /**

@@ -117,7 +117,7 @@ ${args.records.join('\n')}
       : '';
     const invoiceNumber = escapeXml(invoice.invoiceNumber);
     const issueDate = formatSpanishDate(invoice.issueDate);
-    const description = escapeXml(invoice.description);
+    const description = escapeXml(clip(invoice.description, 500));
     const invoiceType = escapeXml(invoice.invoiceType);
     // Alta de subsanación: corrige un registro anterior de la misma factura.
     // Con `X`, la AEAT no la tiene (el alta anterior se rechazó); con `S`, la
@@ -132,21 +132,23 @@ ${args.records.join('\n')}
           }`
       : '';
 
-    // F2 sin destinatario: AEAT define el flag
-    // `<FacturaSinIdentifDestinatarioArt61d>S</...>` para indicar que
-    // estamos emitiendo una simplificada sin identificacion del cliente.
-    // El bloque `<Destinatarios>` se omite por completo en ese caso.
-    const isSimplifiedWithoutRecipient = invoice.invoiceType === 'F2' && !recipient;
-    const destinatariosBlock = isSimplifiedWithoutRecipient
-      ? `          <sum1:FacturaSinIdentifDestinatarioArt61d>S</sum1:FacturaSinIdentifDestinatarioArt61d>`
-      : recipient
-        ? `          <sum1:Destinatarios>
+    // Simplificadas (F2) y sus rectificativas (R5): la AEAT no admite el bloque
+    // `<Destinatarios>`, tampoco con un cliente identificado, y sí el indicador
+    // `<FacturaSinIdentifDestinatarioArt61d>`, que solo vale en ellas. En las
+    // demás, sin una identificación que poner no va ni lo uno ni lo otro
+    // (nunca un `<IDOtro>` vacío).
+    const destinatariosBlock = isSimplifiedInvoice(invoice.invoiceType)
+      ? `
+          <sum1:FacturaSinIdentifDestinatarioArt61d>S</sum1:FacturaSinIdentifDestinatarioArt61d>`
+      : recipient && hasRecipientId(recipient)
+        ? `
+          <sum1:Destinatarios>
             <sum1:IDDestinatario>
               <sum1:NombreRazon>${escapeXml(clip(recipient.name, 120))}</sum1:NombreRazon>
 ${recipientIdBlock(recipient)}
             </sum1:IDDestinatario>
           </sum1:Destinatarios>`
-        : `          <sum1:FacturaSinIdentifDestinatarioArt61d>S</sum1:FacturaSinIdentifDestinatarioArt61d>`;
+        : '';
 
     const taxAmount = invoice.taxAmount.toFixed(2);
     const total = invoice.total.toFixed(2);
@@ -189,8 +191,7 @@ ${recipientIdBlock(recipient)}
           </sum1:IDFactura>${refExterna}
           <sum1:NombreRazonEmisor>${tenantName}</sum1:NombreRazonEmisor>${subsanacionBlock}
           <sum1:TipoFactura>${invoiceType}</sum1:TipoFactura>${rectificationBlocks}
-          <sum1:DescripcionOperacion>${description}</sum1:DescripcionOperacion>
-${destinatariosBlock}
+          <sum1:DescripcionOperacion>${description}</sum1:DescripcionOperacion>${destinatariosBlock}
           <sum1:Desglose>
 ${desglose}
           </sum1:Desglose>
@@ -501,11 +502,9 @@ export interface BuildRegistroAltaArgs {
     rechazoPrevio?: 'S' | 'X' | null;
   };
   /**
-   * Destinatario de la factura. Obligatorio para F1 y R1-R5; opcional en
-   * F2 (factura simplificada sin destinatario identificado). Cuando se
-   * omite y el tipo es F2, el XML emite el flag
-   * `<FacturaSinIdentifDestinatarioArt61d>S</...>` y omite el bloque
-   * `<Destinatarios>`.
+   * Destinatario de la factura. Obligatorio para F1 y R1-R4. En F2 y R5 la
+   * AEAT no lo admite: aunque venga, no se emite y va el indicador
+   * `<FacturaSinIdentifDestinatarioArt61d>S</...>`.
    */
   recipient?: {
     name: string;
@@ -546,6 +545,15 @@ function sistemaInformatico(system: BuildRegistroAltaArgs['system']): string {
             <sum1:TipoUsoPosibleMultiOT>S</sum1:TipoUsoPosibleMultiOT>
             <sum1:IndicadorMultiplesOT>${system.multipleTaxpayers ? 'S' : 'N'}</sum1:IndicadorMultiplesOT>
           </sum1:SistemaInformatico>`;
+}
+
+/** Factura simplificada (F2) o rectificativa de una (R5). */
+export function isSimplifiedInvoice(invoiceType: string): boolean {
+  return invoiceType === 'F2' || invoiceType === 'R5';
+}
+
+function hasRecipientId(r: NonNullable<BuildRegistroAltaArgs['recipient']>): boolean {
+  return Boolean(r.taxId?.trim() || r.otherId?.id.trim());
 }
 
 /** `<NIF>` o `<IDOtro>` del destinatario. */
@@ -720,11 +728,22 @@ export function formatTimestampWithMadridTimezone(d: Date): string {
  */
 function clip(s: string, max: number): string {
   const t = s.trim();
-  return t.length > max ? t.slice(0, max).trimEnd() : t;
+  if (t.length <= max) return t;
+  // Sin dejar medio carácter (un emoji ocupa dos posiciones).
+  return t
+    .slice(0, max)
+    .replace(/[\uD800-\uDBFF]$/, '')
+    .trimEnd();
 }
+
+// Caracteres de control que XML 1.0 no admite ni escapados: uno solo (pegado
+// desde otro programa en una descripción) deja ilegible el envío entero.
+// eslint-disable-next-line no-control-regex
+const XML_FORBIDDEN = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
 
 export function escapeXml(s: string): string {
   return s
+    .replace(XML_FORBIDDEN, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')

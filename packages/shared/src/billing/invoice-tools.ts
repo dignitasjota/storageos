@@ -238,6 +238,8 @@ export interface InvoiceRefundOptionsDto {
   last4: string | null;
   /** Hay contrato: se puede dejar como saldo para su próxima factura. */
   creditAvailable: boolean;
+  /** Devolución ya pedida a la pasarela de la que no se sabe si se hizo. */
+  unconfirmed: { amount: number; since: string } | null;
 }
 
 // ============================================================================

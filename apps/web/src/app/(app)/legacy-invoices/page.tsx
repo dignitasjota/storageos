@@ -58,7 +58,7 @@ export default function LegacyInvoicesPage() {
     const n = withoutBalance(b);
     const ok = await ask({
       title: '¿Crear los saldos pendientes?',
-      description: `Las ${plural(n, 'factura pendiente', 'facturas pendientes')} de esta importación sin saldo pasan a ser deuda que se cobra aquí (Deudores, remesas, área de clientes), sin recordatorios automáticos. Si alguna ya tiene su saldo importado aparte, solo se enlaza.`,
+      description: `Las ${plural(n, 'factura pendiente', 'facturas pendientes')} de esta importación sin saldo pasan a ser deuda que se cobra aquí (Deudores, área de clientes), en pausa: sin recordatorios ni remesas SEPA hasta que los actives. Si alguna ya tiene su saldo importado aparte, solo se enlaza.`,
       confirmLabel: 'Crear saldos',
     });
     if (!ok) return;

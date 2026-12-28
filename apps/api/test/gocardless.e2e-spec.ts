@@ -421,7 +421,32 @@ describe('GoCardless settings + webhook (e2e)', () => {
     expect(refund.body.status).toBe('partially_refunded');
     expect(Number(refund.body.amountRefunded)).toBe(40);
 
-    // Reembolso del resto (81 €) → total 121, factura totalmente reembolsada.
+    // El resto (81 €) se pide y GoCardless no contesta: no se sabe si se hizo.
+    const client = app.get(GoCardlessClient);
+    const create = jest.spyOn(client, 'createRefund').mockRejectedValueOnce(new Error('cortado'));
+    const send = (body: object) =>
+      request(app.getHttpServer()).post(`/invoices/${invoiceId}/refund`).set(auth).send(body);
+    const lost = await send({ amount: 81 });
+    expect(lost.status).toBe(409);
+    expect(lost.body.code).toBe('refund_unconfirmed');
+    const key = create.mock.calls[0]![2].idempotencyKey;
+    const options = await request(app.getHttpServer())
+      .get(`/invoices/${invoiceId}/refund-options`)
+      .set(auth);
+    expect(options.body.unconfirmed).toMatchObject({ amount: 81 });
+    // Por otro importe o como saldo a favor podría devolverse dos veces.
+    for (const other of [{ amount: 10 }, { amount: 81, method: 'credit' }]) {
+      const res = await send(other);
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe('refund_unconfirmed_pending');
+    }
+    expect(create).toHaveBeenCalledTimes(1);
+
+    // Repetida por el mismo importe: se busca, estaba hecha y no se pide otra.
+    // Total 121, factura totalmente reembolsada.
+    const list = jest
+      .spyOn(client, 'listRefunds')
+      .mockResolvedValueOnce([{ id: 'RF-1', status: 'submitted', metadata: { refundKey: key } }]);
     const rest = await request(app.getHttpServer())
       .post(`/invoices/${invoiceId}/refund`)
       .set(auth)
@@ -429,6 +454,9 @@ describe('GoCardless settings + webhook (e2e)', () => {
     expect(rest.status).toBe(200);
     expect(rest.body.status).toBe('refunded');
     expect(Number(rest.body.amountRefunded)).toBe(121);
+    expect(create).toHaveBeenCalledTimes(1);
+    create.mockRestore();
+    list.mockRestore();
   });
 
   it('adeudo rechazado (webhook failed) → aviso de cobro rechazado al inquilino', async () => {

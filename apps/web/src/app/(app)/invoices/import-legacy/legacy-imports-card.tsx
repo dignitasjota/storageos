@@ -53,15 +53,15 @@ export function LegacyImportsCard() {
 
   async function handleReminders(id: string, count: number): Promise<void> {
     const ok = await ask({
-      title: `¿Activar los recordatorios de ${count} saldos?`,
+      title: `¿Activar los cobros y recordatorios de ${count} saldos?`,
       description:
-        'El escalado de impagos los tratará como una deuda más (recordatorios y, según tus ajustes, corte del acceso y expediente), contando desde hoy y sin recargo por mora.',
+        'Entrarán en las remesas SEPA los de inquilinos con la cuenta domiciliada, y el escalado de impagos los tratará como una deuda más (recordatorios y, según tus ajustes, corte del acceso y expediente), contando desde hoy y sin recargo por mora.',
       confirmLabel: 'Activar',
     });
     if (!ok) return;
     try {
       const r = await reminders.mutateAsync({ importId: id, enabled: true });
-      toast.success(`Recordatorios activados en ${r.updated} saldos.`);
+      toast.success(`Cobros y recordatorios activados en ${r.updated} saldos.`);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se han podido activar.');
     }
@@ -105,7 +105,8 @@ export function LegacyImportsCard() {
                 </p>
                 {r.remindersPaused > 0 && (
                   <p className="text-xs text-muted-foreground">
-                    {r.remindersPaused} sin recordatorios automáticos
+                    {r.remindersPaused} en pausa: sin recordatorios ni cobros automáticos, y fuera
+                    de las remesas SEPA
                   </p>
                 )}
               </div>
@@ -118,7 +119,7 @@ export function LegacyImportsCard() {
                       disabled={reminders.isPending}
                       onClick={() => void handleReminders(r.id, r.remindersPaused)}
                     >
-                      <BellRing className="mr-1 size-4" /> Activar recordatorios
+                      <BellRing className="mr-1 size-4" /> Activar cobros y recordatorios
                     </Button>
                   )}
                   <Button

@@ -156,7 +156,7 @@ describe('Redsys contra un servidor simulado', () => {
   describe.each([
     ['TPV de un negocio', tenantClient],
     ['TPV de la plataforma', platformClient],
-  ])('%s: cobro con la tarjeta guardada', (name, makeClient) => {
+  ])('%s: cobro con la tarjeta guardada', (_name, makeClient) => {
     it('aprobado: petición firmada, sin el cliente delante y con el pedido ya anotado', async () => {
       const client = makeClient();
       let statusOnArrival: string | undefined;
@@ -252,10 +252,7 @@ describe('Redsys contra un servidor simulado', () => {
       expect(a).not.toBe(b);
     });
 
-    // Fallo conocido solo en el TPV de los negocios: estas respuestas cuentan
-    // como «fallido» sin que el banco lo haya dicho. La plataforma lo hace bien.
-    const known = name === 'TPV de un negocio' ? it.failing : it;
-    known.each<[string, GatewayReply | ((req: GatewayRequest) => GatewayReply)]>([
+    it.each<[string, GatewayReply | ((req: GatewayRequest) => GatewayReply)]>([
       ['respuesta firmada sin código', bank({})],
       ['200 con null', { status: 200, json: null }],
       [

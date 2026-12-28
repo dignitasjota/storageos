@@ -287,7 +287,7 @@ export class RedsysChargeService {
       Ds_MerchantParameters: merchantParameters,
       Ds_Signature: signRequest(merchantParameters, order, cfg.secretKey),
     };
-    let json: Record<string, string>;
+    let json: Record<string, string> | null;
     try {
       const res = await fetch(REDSYS_REST_ENDPOINTS[cfg.environment], {
         method: 'POST',
@@ -304,25 +304,29 @@ export class RedsysChargeService {
       // notificación lo aplica; si no llega, el repaso de cobros lo cierra.
       return { gatewayPaymentId: order, status: 'unknown', failureReason: 'redsys_unreachable' };
     }
-    if (json.errorCode) {
+    if (json?.errorCode) {
       return {
         gatewayPaymentId: order,
         status: 'failed',
         failureReason: `Redsys ${json.errorCode}`,
       };
     }
-    if (!json.Ds_MerchantParameters || !json.Ds_Signature) {
-      return {
-        gatewayPaymentId: order,
-        status: 'unknown',
-        failureReason: 'redsys_invalid_response',
-      };
+    // Sin una respuesta que se pueda leer no se sabe si el banco cobró: la orden
+    // queda `charging`, igual que sin respuesta.
+    const invalidResponse: ChargeResult = {
+      gatewayPaymentId: order,
+      status: 'unknown',
+      failureReason: 'redsys_invalid_response',
+    };
+    if (!json?.Ds_MerchantParameters || !json.Ds_Signature) return invalidResponse;
+    let verified: ReturnType<typeof verifyNotification>;
+    try {
+      verified = verifyNotification(json.Ds_MerchantParameters, json.Ds_Signature, cfg.secretKey);
+    } catch {
+      this.logger.error(`[redsys] respuesta ilegible del cobro ${order}`);
+      return invalidResponse;
     }
-    const { valid, params: response } = verifyNotification(
-      json.Ds_MerchantParameters,
-      json.Ds_Signature,
-      cfg.secretKey,
-    );
+    const { valid, params: response } = verified;
     if (!valid) {
       this.logger.error(`[redsys] firma inválida en la respuesta del cobro ${order}`);
       return {
@@ -332,6 +336,8 @@ export class RedsysChargeService {
       };
     }
     const dsResponse = response.Ds_Response ?? response.DS_RESPONSE ?? '';
+    // Sin un código de 4 cifras el banco no ha dicho ni que sí ni que no.
+    if (!/^\d{4}$/.test(dsResponse)) return invalidResponse;
     const approved = isApprovedDsResponse(dsResponse);
     // El banco ha cobrado algo distinto de lo pedido: el pago sigue en curso (no
     // se vuelve a cobrar) y el repaso de cobros avisa al equipo.

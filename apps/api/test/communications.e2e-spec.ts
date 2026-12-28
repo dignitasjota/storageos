@@ -1,7 +1,12 @@
 import { PrismaClient } from '@storageos/database';
 import request from 'supertest';
 
+import { WhatsappUncertainError } from '../src/common/whatsapp-uncertain';
 import { CommunicationsService } from '../src/modules/communications/communications.service';
+import {
+  WHATSAPP_PROVIDER,
+  type WhatsAppProvider,
+} from '../src/modules/communications/providers/whatsapp-provider';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { deleteAllMessages } from './helpers/mailpit';
@@ -106,6 +111,35 @@ describe('Communications + Templates + Automations + Leads + Widget (e2e)', () =
       .set('Authorization', `Bearer ${owner.accessToken}`);
     expect(detail.status).toBe(200);
     expect(['sent', 'processing', 'pending']).toContain(detail.body.status);
+  });
+
+  it('un WhatsApp que pudo llegar no se reintenta solo; uno rechazado, sí', async () => {
+    const owner = await registerVerifiedUser(app, 'comms-wa');
+    const provider = app.get<WhatsAppProvider>(WHATSAPP_PROVIDER);
+    const service = app.get(CommunicationsService);
+    const create = () =>
+      adminClient.communication.create({
+        data: {
+          tenantId: owner.tenantId,
+          channel: 'whatsapp',
+          recipient: '+34600111222',
+          bodyText: 'Hola',
+        },
+      });
+    const send = jest.spyOn(provider, 'send');
+
+    send.mockRejectedValueOnce(new WhatsappUncertainError());
+    const lost = await create();
+    // Sin error para la cola: no hay reintento automático.
+    await service.dispatch(owner.tenantId, lost.id);
+    expect(
+      await adminClient.communication.findUniqueOrThrow({ where: { id: lost.id } }),
+    ).toMatchObject({ status: 'failed', errorMessage: expect.stringContaining('haya llegado') });
+
+    send.mockRejectedValueOnce(new Error('número no válido'));
+    const rejected = await create();
+    await expect(service.dispatch(owner.tenantId, rejected.id)).rejects.toThrow('no válido');
+    send.mockRestore();
   });
 
   it('plantilla system no es editable (409)', async () => {

@@ -298,18 +298,26 @@ describe('VerifactuXmlBuilder', () => {
       expect(xml).not.toContain('<sum1:IDDestinatario>');
     });
 
-    it('F2 con destinatario emite el bloque Destinatarios normalmente', () => {
-      const builder = new VerifactuXmlBuilder();
+    it.each(['F2', 'R5'] as const)(
+      '%s con un cliente identificado: tampoco lleva Destinatarios (la AEAT no lo admite)',
+      (invoiceType) => {
+        const args = baseArgs();
+        args.invoice.invoiceType = invoiceType;
+        const xml = new VerifactuXmlBuilder().buildRegistroAlta(args);
+        assertWellFormedXml(xml);
+        expect(xml).not.toContain('<sum1:Destinatarios>');
+        expect(xml).toContain('<sum1:FacturaSinIdentifDestinatarioArt61d>S<');
+      },
+    );
+
+    it('una completa sin identificación del cliente no lleva un IDOtro vacío ni el indicador de simplificada', () => {
       const args = baseArgs();
-      args.invoice.invoiceType = 'F2';
-      // Mantenemos `recipient` del baseArgs.
-
-      const xml = builder.buildRegistroAlta(args);
+      args.recipient = { name: 'Ana', otherId: { country: 'ES', idType: '06', id: ' ' } };
+      const xml = new VerifactuXmlBuilder().buildRegistroAlta(args);
       assertWellFormedXml(xml);
-
-      expect(xml).toContain('<sum1:TipoFactura>F2</sum1:TipoFactura>');
-      expect(xml).toContain('<sum1:Destinatarios>');
-      expect(xml).not.toContain('<sum1:FacturaSinIdentifDestinatarioArt61d>');
+      expect(xml).not.toContain('IDOtro');
+      expect(xml).not.toContain('<sum1:Destinatarios>');
+      expect(xml).not.toContain('FacturaSinIdentifDestinatarioArt61d');
     });
 
     it('rectificativa por sustitucion emite ImporteRectificacion con totales originales', () => {

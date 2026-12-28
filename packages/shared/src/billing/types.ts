@@ -418,6 +418,8 @@ export interface PortalInvoiceDto {
   hasPdf: boolean;
   /** Hay un cobro en curso (SEPA/GoCardless `processing`) sobre esta factura. */
   paymentInProgress: boolean;
+  /** Saldo del programa anterior en pausa: no va en la remesa, se paga aquí. */
+  collectionPaused: boolean;
   /**
    * Primer pago de un contrato sin las condiciones generales aceptadas: hay que
    * marcar la casilla antes de pagar (null si no hace falta).

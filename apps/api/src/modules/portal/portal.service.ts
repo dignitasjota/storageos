@@ -41,7 +41,7 @@ import { applyMarketingOptOutByEmail } from '../../common/marketing/opt-out';
 import { planInstallmentDue, type PlanInstallmentDue } from '../../common/payment-plan-guard';
 import { withWildcardSubdomains } from '../../common/platform-subdomains';
 import { respondThenRun } from '../../common/security/respond-then-run';
-import { UNAPPLIED_DEBIT_ITEM } from '../../common/sepa-remittance-guard';
+import { isPausedLegacyBalance, UNAPPLIED_DEBIT_ITEM } from '../../common/sepa-remittance-guard';
 import { escapeHtml, tenantEmailShell } from '../../common/tenant-email-layout';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { tenantPublicUrl } from '../../common/tenant-web-origin';
@@ -1797,6 +1797,7 @@ export class PortalService {
           (r.status !== 'draft' && r.status !== 'cancelled') ||
           (r.status === 'draft' && r.issueOnPayment),
         paymentInProgress: inFlightIds.has(r.id),
+        collectionPaused: isPausedLegacyBalance(r),
         generalTerms:
           terms && r.contractId && termsPending.has(r.contractId) && pendingOf(r) > 0
             ? {
