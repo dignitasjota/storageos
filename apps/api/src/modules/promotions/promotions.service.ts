@@ -312,8 +312,8 @@ export class PromotionsService {
       return fail('duration_too_short');
     }
 
-    // free_months: no es un descuento mensual; son las primeras N facturas
-    // gratis. El precio mensual queda intacto y se informa `freeMonths`.
+    // free_months: no es un descuento mensual; son los primeros N meses
+    // completos gratis. El precio mensual queda intacto y se informa `freeMonths`.
     if (promo.discountType === 'free_months') {
       return {
         valid: true,

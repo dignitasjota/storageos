@@ -240,7 +240,13 @@ export function buildContractTermsText(t: ContractTermsInput): string {
     );
   }
   if (t.freeMonths && t.freeMonths > 0) {
-    header.push(`Promoción: ${t.freeMonths} ${t.freeMonths === 1 ? 'mes gratis' : 'meses gratis'}`);
+    const one = t.freeMonths === 1;
+    const later = !!t.preOpening || (t.firstPaymentMonths ?? 1) > 1;
+    header.push(
+      `Promoción: ${t.freeMonths} ${one ? 'mes gratis' : 'meses gratis'} (${
+        one ? 'el primer mes completo' : `los ${t.freeMonths} primeros meses completos`
+      }${later ? ' después del primer pago' : ''}; los días sueltos de un mes se cobran en proporción)`,
+    );
   }
   if (t.billingIntervalMonths && t.billingIntervalMonths > 1) {
     header.push(

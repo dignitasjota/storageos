@@ -53,7 +53,8 @@ function addDays(d: Date, days: number): Date {
  * - Mensual sin cupón: desde el alta hasta fin de mes, prorrateada (encaja con
  *   la recurrente del mes natural). Desde el día que fije el negocio
  *   (`firstPaymentNextMonthFromDay`, 20 por defecto), incluye también el mes
- *   siguiente completo y la recurrente empieza el mes después.
+ *   siguiente completo y la recurrente empieza el mes después. Con meses
+ *   gratis de una promoción, el mes completo de este pago sale a 0 €.
  * - Prepago semestral/anual, primer pago de varios meses o con cupón: cubre
  *   los meses completos desde el alta. Con cupón se descuenta lo que se paga
  *   ahora (los meses gratis salen en una línea a 0 €); después la recurrente
@@ -166,6 +167,8 @@ export class FirstInvoiceService {
       // Desde cuándo factura la recurrente tras esta factura. Se guarda con
       // ella: si no se crea, la recurrente sigue facturando esos meses.
       let billingStartsOn: Date | null = null;
+      // Gasta uno de los meses gratis de la promoción del contrato.
+      let freeMonth = false;
       // Líneas de alquiler sobre las que se descuenta el saldo a favor.
       let rentLineCount = 1;
       const line = (description: string, quantity: number, unitPrice: number) => ({
@@ -292,7 +295,9 @@ export class FirstInvoiceService {
           select: { firstPaymentNextMonthFromDay: true },
         });
         const plan = firstMonthPlan(ymd(start), tenant?.firstPaymentNextMonthFromDay ?? null);
-        const rentCents = firstMonthCents(toCents(fullPrice), plan);
+        const rentCents = firstMonthCents(toCents(fullPrice), plan, contract.freeMonthsRemaining);
+        freeMonth = rentCents.freeMonth;
+        const freeLabel = freeMonth ? ' — mes gratis (promoción)' : '';
         periodStart = new Date(`${plan.periodStart}T00:00:00Z`);
         periodEnd = new Date(`${plan.periodEnd}T00:00:00Z`);
         const firstMonthEnd = new Date(
@@ -301,7 +306,7 @@ export class FirstInvoiceService {
         items.push({
           ...line(
             plan.fullFirstMonth
-              ? `Alquiler ${contract.contractNumber} (${plan.periodStart.slice(0, 7)})`
+              ? `Alquiler ${contract.contractNumber} (${plan.periodStart.slice(0, 7)})${freeLabel}`
               : `Alquiler ${contract.contractNumber} (${plan.periodStart}–${ymd(
                   firstMonthEnd,
                 )}, prorrateado ${plan.days}/${plan.daysInMonth} d)`,
@@ -313,7 +318,7 @@ export class FirstInvoiceService {
         if (plan.includesNextMonth && plan.nextMonthStart) {
           items.push({
             ...line(
-              `Alquiler ${contract.contractNumber} (${plan.nextMonthStart.slice(0, 7)})`,
+              `Alquiler ${contract.contractNumber} (${plan.nextMonthStart.slice(0, 7)})${freeLabel}`,
               1,
               rentCents.nextMonth / 100,
             ),
@@ -365,6 +370,7 @@ export class FirstInvoiceService {
           if (remaining <= 0) break;
           const lineCents = toCents(rentLine.unitPrice) * rentLine.quantity;
           const applied = Math.min(lineCents, remaining);
+          if (applied <= 0) continue; // el mes gratis
           remaining -= applied;
           rentLine.unitPrice = (lineCents - applied) / 100;
           rentLine.quantity = 1;
@@ -404,9 +410,16 @@ export class FirstInvoiceService {
             verifactuMode: 'verifactu',
           },
           meta: {},
-          // Si se cancela, la señal descontada vuelve al contrato.
-          ...(credit && credit.cents > 0
-            ? { consumedBenefits: { creditCents: credit.cents, creditReason: credit.reason } }
+          // Si se cancela, el mes gratis y la señal descontada vuelven al contrato.
+          ...(freeMonth || (credit && credit.cents > 0)
+            ? {
+                consumedBenefits: {
+                  ...(freeMonth ? { freeMonth: true } : {}),
+                  ...(credit && credit.cents > 0
+                    ? { creditCents: credit.cents, creditReason: credit.reason }
+                    : {}),
+                },
+              }
             : {}),
           ...(onPayment ? { issueOnPayment: true } : {}),
           guard: async (tx) => {
@@ -415,6 +428,14 @@ export class FirstInvoiceService {
               where: firstInvoiceWhere(tenantId, contractId),
             });
             if (taken > 0) throw new AlreadyInvoicedError();
+            if (freeMonth) {
+              // Con el contrato bloqueado: un mes gratis no se gasta dos veces.
+              const spent = await tx.contract.updateMany({
+                where: { id: contractId, freeMonthsRemaining: { gt: 0 } },
+                data: { freeMonthsRemaining: { decrement: 1 } },
+              });
+              if (spent.count === 0) throw new Error('El mes gratis del contrato ya se ha usado');
+            }
           },
           onCreated: async (tx, draft) => {
             if (billingStartsOn) {

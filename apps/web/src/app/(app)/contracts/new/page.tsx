@@ -2,7 +2,10 @@
 
 import {
   buildFirstPaymentQuote,
+  DEFAULT_FIRST_PAYMENT_NEXT_MONTH_FROM_DAY,
   FIRST_PAYMENT_MONTHS,
+  firstMonthCents,
+  firstMonthPlan,
   rentTax,
   type CouponQuoteDto,
   type CreateContractInput,
@@ -32,6 +35,7 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { ApiError } from '@/lib/auth/api';
+import { useHasPermission } from '@/lib/auth/hooks';
 import { useValidateCoupon } from '@/lib/coupons/hooks';
 import { useCreateContract, useCustomer, useReservation } from '@/lib/customers/hooks';
 import { localDateString } from '@/lib/dates';
@@ -40,6 +44,7 @@ import { formatDate, formatEur, formatNumber } from '@/lib/format';
 import { useInsurancePlans } from '@/lib/insurance/hooks';
 import { useDebouncedSearch, usePagedList } from '@/lib/pagination';
 import { useUnitOffers, useValidatePromotion } from '@/lib/promotions/hooks';
+import { useTenantBillingSettings } from '@/lib/tenant-settings/hooks';
 
 type Step = 1 | 2 | 3 | 4;
 
@@ -71,6 +76,7 @@ export default function NewContractWizardPage() {
   const [discountAmount, setDiscountAmount] = useState(0);
   const [discountReason, setDiscountReason] = useState('');
   const [promotionCode, setPromotionCode] = useState('');
+  const [promotionFreeMonths, setPromotionFreeMonths] = useState(0);
   const [depositAmount, setDepositAmount] = useState(0);
   const [depositPaymentMethod, setDepositPaymentMethod] = useState<'online' | 'cash'>('online');
   const [insurancePlanId, setInsurancePlanId] = useState('');
@@ -315,7 +321,10 @@ export default function NewContractWizardPage() {
             if (p.priceMonthly !== undefined) setPriceMonthly(p.priceMonthly);
             if (p.discountAmount !== undefined) setDiscountAmount(p.discountAmount);
             if (p.discountReason !== undefined) setDiscountReason(p.discountReason);
-            if (p.promotionCode !== undefined) setPromotionCode(p.promotionCode);
+            if (p.promotionCode !== undefined) {
+              setPromotionCode(p.promotionCode);
+              setPromotionFreeMonths(p.promotionFreeMonths ?? 0);
+            }
             if (p.depositAmount !== undefined) setDepositAmount(p.depositAmount);
             if (p.depositPaymentMethod !== undefined)
               setDepositPaymentMethod(p.depositPaymentMethod);
@@ -343,6 +352,8 @@ export default function NewContractWizardPage() {
           endDate={endDate || null}
           priceMonthly={priceMonthly}
           discountAmount={discountAmount}
+          promotionFreeMonths={promotionCode ? promotionFreeMonths : 0}
+          preOpening={facilities.data?.find((f) => f.id === unit.facilityId)?.preOpening ?? false}
           depositAmount={customer.depositExempt ? 0 : depositAmount}
           depositPaymentMethod={depositPaymentMethod}
           billingIntervalMonths={billingIntervalMonths}
@@ -545,6 +556,8 @@ function StepEconomics(props: {
       discountAmount: number;
       discountReason: string;
       promotionCode: string;
+      /** Meses gratis del código (va siempre con `promotionCode`). */
+      promotionFreeMonths: number;
       depositAmount: number;
       depositPaymentMethod: 'online' | 'cash';
       insurancePlanId: string;
@@ -623,6 +636,7 @@ function StepEconomics(props: {
       }
       props.onChange({
         promotionCode: code,
+        promotionFreeMonths: res.freeMonths ?? 0,
         discountAmount: res.discountAmount,
         discountReason: `Promoción ${res.code}`,
       });
@@ -634,7 +648,7 @@ function StepEconomics(props: {
         );
       } else if (res.freeMonths && res.freeMonths > 0) {
         toast.success(
-          `${res.freeMonths} ${res.freeMonths === 1 ? 'mes' : 'meses'} gratis: las primeras facturas saldrán a 0 €.`,
+          `${res.freeMonths === 1 ? 'El primer mes completo saldrá' : `Los ${res.freeMonths} primeros meses completos saldrán`} a 0 €; los días sueltos se cobran.`,
         );
       } else {
         toast.success(`Descuento aplicado: ${formatEur(res.discountAmount)}/mes.`);
@@ -1044,6 +1058,8 @@ function StepReview(props: {
   endDate: string | null;
   priceMonthly: number;
   discountAmount: number;
+  promotionFreeMonths: number;
+  preOpening: boolean;
   depositAmount: number;
   depositPaymentMethod: 'online' | 'cash';
   billingIntervalMonths: 1 | 6 | 12;
@@ -1188,6 +1204,8 @@ function FirstPaymentBox(props: {
   startDate: string;
   priceMonthly: number;
   discountAmount: number;
+  promotionFreeMonths: number;
+  preOpening: boolean;
   depositAmount: number;
   depositPaymentMethod: 'online' | 'cash';
   billingIntervalMonths: 1 | 6 | 12;
@@ -1197,13 +1215,27 @@ function FirstPaymentBox(props: {
   vatRate: number;
   insuranceMonthly: { monthlyPrice: number; taxRate: number } | null;
 }) {
-  const months = props.firstPaymentMonths;
+  const canRead = useHasPermission('settings:read');
+  const settings = useTenantBillingSettings(canRead);
+  // El mismo cálculo que la primera factura: con un mes, los días que quedan del
+  // de entrada y, desde el día que fije el negocio, también el mes siguiente.
+  const nextMonthFromDay = settings.data
+    ? settings.data.firstPaymentNextMonthFromDay
+    : DEFAULT_FIRST_PAYMENT_NEXT_MONTH_FROM_DAY;
+  const months = props.preOpening ? 1 : props.firstPaymentMonths;
+  const prorated =
+    !props.preOpening && !props.coupon?.valid && props.billingIntervalMonths === 1 && months === 1;
+  const plan =
+    prorated && props.startDate ? firstMonthPlan(props.startDate, nextMonthFromDay) : null;
   const monthly = Math.max(0, props.priceMonthly - props.discountAmount);
   const prepay =
     props.billingIntervalMonths > 1 ? (monthly * months * props.prepayDiscountPct) / 100 : 0;
-  const insuranceWithVat = props.insuranceMonthly
-    ? props.insuranceMonthly.monthlyPrice * (1 + props.insuranceMonthly.taxRate / 100) * months
-    : 0;
+  const insuranceCents = Math.round((props.insuranceMonthly?.monthlyPrice ?? 0) * 100);
+  const insuranceBase = plan
+    ? firstMonthCents(insuranceCents, plan).total
+    : insuranceCents * months;
+  const insuranceWithVat =
+    Math.round(insuranceBase * (1 + (props.insuranceMonthly?.taxRate ?? 0) / 100)) / 100;
   const quote = buildFirstPaymentQuote({
     monthlyPrice: monthly,
     months,
@@ -1212,16 +1244,22 @@ function FirstPaymentBox(props: {
     freeMonths: props.coupon?.valid ? props.coupon.freeMonths : 0,
     deposit: props.depositPaymentMethod === 'online' ? props.depositAmount : 0,
     insuranceWithVat,
-    prorated: !props.coupon?.valid && props.billingIntervalMonths === 1 && months === 1,
+    prorated,
+    preOpening: props.preOpening,
+    firstMonth: plan,
+    promotionFreeMonths: props.promotionFreeMonths,
     coupon: null,
   });
+  const fm = quote.firstMonth;
   return (
     <div className="rounded-md border bg-muted/30 p-3 text-sm">
       <p className="font-medium">Primer pago</p>
       <dl className="mt-1 space-y-0.5">
         <div className="flex justify-between">
           <dt className="text-muted-foreground">
-            Alquiler de {months} {months === 1 ? 'mes' : 'meses'} (IVA incl.)
+            {fm && fm.days < fm.daysInMonth
+              ? `Alquiler del ${formatDate(fm.periodStart)} al ${formatDate(fm.periodEnd)} (IVA incl.)`
+              : `Alquiler de ${months} ${months === 1 ? 'mes' : 'meses'} (IVA incl.)`}
           </dt>
           <dd className="tabular-nums">{formatEur(quote.rentTotalWithVat)}</dd>
         </div>
@@ -1244,9 +1282,21 @@ function FirstPaymentBox(props: {
           <dd className="tabular-nums">{formatEur(quote.totalToPay)}</dd>
         </div>
       </dl>
-      {quote.prorated && (
+      {fm && fm.days < fm.daysInMonth && (
         <p className="mt-1 text-xs text-muted-foreground">
-          Con un mes, la primera factura se ajusta a los días que quedan del mes de entrada.
+          Los {fm.days} {fm.days === 1 ? 'día' : 'días'} que quedan del mes de entrada, en
+          proporción{fm.includesNextMonth ? ', más el mes siguiente completo' : ''}.
+        </p>
+      )}
+      {props.promotionFreeMonths > 0 && (
+        <p className="mt-1 text-xs text-muted-foreground">
+          {fm?.freeMonth
+            ? 'El mes completo de este pago sale gratis por la promoción.'
+            : `${
+                props.promotionFreeMonths === 1
+                  ? 'El primer mes completo'
+                  : `Los ${props.promotionFreeMonths} primeros meses completos`
+              }${fm ? '' : ' después de este pago'} (en las facturas siguientes), gratis.`}
         </p>
       )}
     </div>

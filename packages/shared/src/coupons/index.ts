@@ -286,12 +286,14 @@ export interface FirstPaymentQuoteDto {
     includesNextMonth: boolean;
     firstMonthRent: number;
     nextMonthRent: number;
+    /** El mes completo de este pago sale gratis por la promoción (su importe es 0). */
+    freeMonth: boolean;
   } | null;
   /** Cupón indicado: si vale y, si no, por qué. */
   coupon: { code: string; name: string | null; valid: boolean; message: string | null } | null;
   /**
-   * Promoción del contrato (descuento en todas las cuotas o cuotas gratis tras
-   * el primer pago): `monthlyPrice` ya la lleva descontada.
+   * Promoción del contrato (descuento en todas las cuotas o los primeros meses
+   * completos gratis): `monthlyPrice` ya la lleva descontada.
    */
   promotion?: WebPromotionDto | null;
   /** El descuento es por venir recomendado por otro inquilino. */
@@ -555,13 +557,15 @@ export function buildFirstPaymentQuote(args: {
   /** Fecha de entrada conocida: el primer pago mensual se calcula exacto. */
   firstMonth?: FirstMonthPlan | null;
   coupon: FirstPaymentQuoteDto['coupon'];
+  /** Meses gratis de una promoción (o de la oferta del trastero). */
+  promotionFreeMonths?: number;
   /** Reserva antes de la apertura: la primera mensualidad completa, sin prorrateo. */
   preOpening?: boolean;
 }): FirstPaymentQuoteDto {
   const monthCents = Math.round(args.monthlyPrice * 100);
   const plan =
     !args.preOpening && args.prorated && args.months === 1 ? (args.firstMonth ?? null) : null;
-  const split = plan ? firstMonthCents(monthCents, plan) : null;
+  const split = plan ? firstMonthCents(monthCents, plan, args.promotionFreeMonths) : null;
   const subtotal = split ? split.total : monthCents * args.months;
   const discount = Math.min(Math.max(0, Math.round(args.discountAmount * 100)), subtotal);
   const rentTotal = subtotal - discount;
@@ -594,6 +598,7 @@ export function buildFirstPaymentQuote(args: {
             includesNextMonth: plan.includesNextMonth,
             firstMonthRent: split.firstMonth / 100,
             nextMonthRent: split.nextMonth / 100,
+            freeMonth: split.freeMonth,
           }
         : null,
     coupon: args.coupon,

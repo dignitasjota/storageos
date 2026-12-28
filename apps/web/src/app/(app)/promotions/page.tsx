@@ -502,7 +502,7 @@ function PromotionDialog({
           </div>
           <p className="text-xs text-muted-foreground">
             {freeMonths
-              ? `${valueNumber === 1 ? 'La primera factura mensual sale' : `Las ${valueNumber} primeras facturas mensuales salen`} a 0 €. No se puede combinar con el pago semestral o anual.`
+              ? `${valueNumber === 1 ? 'El alquiler del primer mes completo sale' : `El alquiler de los ${valueNumber} primeros meses completos sale`} a 0 €; los días sueltos del mes de entrada se cobran en proporción. Si el inquilino paga varios meses al entrar, se aplica después de ese pago. No se puede combinar con el pago semestral o anual.`
               : durationNumber > 0
                 ? `Descuenta ${amountText} de la cuota ${durationNumber === 1 ? 'el primer mes' : `los ${durationNumber} primeros meses`}; después el contrato vuelve solo a su precio.`
                 : `Descuenta ${amountText} de todas las cuotas mientras dure el contrato.`}

@@ -715,6 +715,13 @@ export class SignaturesService {
         insurancePlan: { select: { taxRate: true } },
         freeMonthsRemaining: true,
         promotion: { select: { code: true, name: true, durationMonths: true } },
+        // La 1ª factura, si ya está: dice si gastó un mes gratis.
+        invoices: {
+          where: { kind: 'invoice', deletedAt: null },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          take: 1,
+          select: { consumedBenefits: true },
+        },
         couponRedemptions: {
           take: 1,
           select: {
@@ -726,6 +733,14 @@ export class SignaturesService {
       },
     });
     const coupon = c.couponRedemptions[0] ?? null;
+    // Meses gratis que se aplican a ESTE pago: los pendientes o, con la factura
+    // ya hecha, el que gastó ella.
+    const firstInvoice = c.invoices[0];
+    const usedFreeMonth = (firstInvoice?.consumedBenefits as { freeMonth?: boolean } | null)
+      ?.freeMonth
+      ? 1
+      : 0;
+    const freeMonths = c.freeMonthsRemaining + usedFreeMonth;
     const interval = c.billingIntervalMonths;
     const months = interval > 1 ? interval : c.firstPaymentMonths;
     const monthlyPrice = Number(c.priceMonthly) - Number(c.discountAmount);
@@ -759,6 +774,7 @@ export class SignaturesService {
       prorated: !fullPeriod,
       preOpening,
       firstMonth: plan,
+      promotionFreeMonths: firstInvoice ? usedFreeMonth : freeMonths,
       coupon: coupon
         ? { code: coupon.coupon.code, name: coupon.coupon.name, valid: true, message: null }
         : null,
@@ -775,8 +791,8 @@ export class SignaturesService {
             name: c.promotion.name,
             listPrice: Number(c.priceMonthly),
             monthlyDiscount: Number(c.discountAmount),
-            freeMonths: c.freeMonthsRemaining,
-            durationMonths: c.freeMonthsRemaining > 0 ? null : c.promotion.durationMonths,
+            freeMonths,
+            durationMonths: freeMonths > 0 ? null : c.promotion.durationMonths,
           },
         }
       : quote;
@@ -1040,6 +1056,14 @@ export class SignaturesService {
    * pago), emite la 1ª factura y devuelve los ids para pagar online. El acceso
    * se emite al pagar la 1ª factura (mismo flujo que el booking público).
    */
+  /** Oferta de meses gratis de ese trastero que aún se puede usar. */
+  private async activeUnitOffer(tenantId: string, unitId: string) {
+    const promos = await this.admin.promotion.findMany({
+      where: { tenantId, isActive: true, discountType: 'free_months' },
+    });
+    return promos.map((p) => toActiveUnitOffer(p)).find((o) => o?.unitId === unitId) ?? null;
+  }
+
   /** Portal: resumen del pago al contratar un trastero (meses, cupón, IVA y fianza). */
   async quoteForExistingCustomer(args: {
     tenantId: string;
@@ -1087,6 +1111,7 @@ export class SignaturesService {
       where: { id: unit.facilityId },
       select: { timezone: true },
     });
+    const offer = await this.activeUnitOffer(args.tenantId, args.unitId);
     const quote = await this.coupons.quoteFirstPayment(args.tenantId, {
       monthlyPrice: Number(unit.basePriceMonthly),
       months: args.months,
@@ -1095,6 +1120,7 @@ export class SignaturesService {
       propertyKind: unit.unitType.propertyKind,
       deposit: customer?.depositExempt ? 0 : Number(unit.unitType.defaultDepositAmount ?? 0),
       couponCode: args.couponCode,
+      promotionFreeMonths: offer?.freeMonths ?? 0,
       isNewCustomer: await this.coupons.isNewCustomer(args.tenantId, args.customerId),
       customerId: args.customerId,
       preOpening: unit.facility.preOpening,
@@ -1318,10 +1344,7 @@ export class SignaturesService {
 
     // Si el staff creó una oferta para este trastero (y se le muestra al
     // inquilino en el portal), se aplica al contratarlo.
-    const promos = await this.admin.promotion.findMany({
-      where: { tenantId, isActive: true, discountType: 'free_months' },
-    });
-    const offer = promos.map((p) => toActiveUnitOffer(p)).find((o) => o?.unitId === unitId);
+    const offer = await this.activeUnitOffer(tenantId, unitId);
     if (offer && couponCode) {
       await release();
       throw new BadRequestException({

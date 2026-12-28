@@ -393,10 +393,11 @@ export class BillingJobsService {
       return 'no_series';
     }
 
-    // Promoción `free_months`: las primeras N facturas salen con el alquiler
-    // a 0 (el seguro/extras se siguen cobrando). Se decrementa con la factura.
-    // (No aplica a prepago: los meses gratis son un concepto mensual.)
-    const isFreeMonth = interval === 1 && c.freeMonthsRemaining > 0;
+    // Promoción `free_months`: los primeros N meses COMPLETOS salen con el
+    // alquiler a 0 (el seguro/extras se siguen cobrando). Unos días sueltos
+    // (entrada o baja a mitad de mes) se cobran y no gastan el mes gratis. Se
+    // decrementa con la factura. (No aplica a prepago: es un concepto mensual.)
+    const isFreeMonth = interval === 1 && !prorated && c.freeMonthsRemaining > 0;
     const rentMonth = cStart.toISOString().slice(0, 7);
     // Alquiler del periodo: prepago = cuota × N meses × (1 − descuento prepago).
     const prepayPct = interval > 1 ? Number(c.prepayDiscountPct) : 0;
