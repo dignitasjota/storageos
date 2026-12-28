@@ -110,6 +110,18 @@ describe('PushService.sendToStaff', () => {
     expect(to()).toEqual(['https://push.example.com/conPagos']);
   });
 
+  it('un cobro de Redsys sin colocar llega al propietario sin haber elegido nada', async () => {
+    const owner = sub('dueno', []);
+    owner.user.role = 'owner';
+    const muted = sub('duenoSinFacturacion', [], { push: { billing: false } });
+    muted.user.role = 'owner';
+    const { service } = makeService([owner, muted, sub('gestor', [])]);
+    await service.sendToStaff('t1', { type: 'redsys.notice_mismatch', title: 'No coincide' });
+    await service.sendToStaff('t1', { type: 'payment.overpaid', title: 'Duplicado' });
+    const endpoints = send.mock.calls.map((c) => (c[0] as { endpoint: string }).endpoint);
+    expect(endpoints).toEqual(['https://push.example.com/dueno']);
+  });
+
   it('al propietario le llega aunque le queden locales asignados de antes', async () => {
     const owner = sub('dueno', ['F2']);
     owner.user.role = 'owner';

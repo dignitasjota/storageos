@@ -84,6 +84,50 @@ describe('Silencio, agrupado, pruebas y /hoy (e2e)', () => {
     return { owner, auth, chat };
   }
 
+  it('los cobros de Redsys sin colocar llegan al propietario; el resto de facturación, no', async () => {
+    const { owner, auth, chat } = await connectedOwner('nplaced');
+    const manager = await scopedUser(app, owner, { role: 'manager', facilityIds: [], tag: 'npm' });
+    const managerId = (await http().get('/auth/me').set(manager).expect(200)).body.user
+      .id as string;
+    const managerChat = randomChat();
+    await db.telegramChat.create({
+      data: { tenantId: owner.tenantId, userId: managerId, chatId: String(managerChat) },
+    });
+    const notices = app.get(NotificationsService);
+    const send = (type: string, title: string) => notices.create(owner.tenantId, { type, title });
+
+    await send('payment.overpaid', 'Otro de facturación');
+    await send('redsys.notice_mismatch', 'No coincide Uno');
+    await send('redsys.overpayment_needs_review', 'Sin aplicar Uno');
+    expect(await received(chat, 'No coincide Uno')).toHaveLength(1);
+    expect(await received(chat, 'Sin aplicar Uno')).toHaveLength(1);
+    expect(await received(chat, 'Otro de facturación', false)).toHaveLength(0);
+    expect(await received(managerChat, 'Uno', false)).toHaveLength(0);
+
+    const channels = async (as: Record<string, string>, key: string) => {
+      const res = await http().get('/me/notification-prefs').set(as).expect(200);
+      const group = (res.body as MyNoticePrefsDto).groups.find((g) => g.key === key);
+      return { push: group?.push, telegram: group?.telegram };
+    };
+    const on = { push: true, telegram: true };
+    const off = { push: false, telegram: false };
+    expect(await channels(auth, 'unplaced_payments')).toEqual(on);
+    expect(await channels(auth, 'billing')).toEqual(off);
+    expect(await channels(manager, 'unplaced_payments')).toEqual(off);
+
+    // Quien ya apagó «Problemas de facturación» sigue sin recibirlos.
+    const patch = (telegram: Record<string, boolean>) =>
+      http().patch('/me/notification-prefs').set(auth).send({ telegram }).expect(200);
+    await patch({ billing: false });
+    await send('redsys.notice_mismatch', 'No coincide Dos');
+    await pause(500);
+    expect(await received(chat, 'No coincide Dos', false)).toHaveLength(0);
+    // Hasta que elige en el grupo nuevo.
+    await patch({ unplaced_payments: true });
+    await send('redsys.notice_mismatch', 'No coincide Tres');
+    expect(await received(chat, 'No coincide Tres')).toHaveLength(1);
+  }, 60_000);
+
   it('agrupa las tandas y respeta las horas de silencio', async () => {
     const { owner, auth, chat } = await connectedOwner('ndlv');
     const notices = app.get(NotificationsService);
