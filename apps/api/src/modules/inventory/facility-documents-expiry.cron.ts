@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 
 import { todayInTimezone } from '../../common/format';
+import { afterId, sweep } from '../../common/sweep';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { NotificationsService } from '../notifications/notifications.service';
 
@@ -27,50 +28,59 @@ export class FacilityDocumentsExpiryCron {
   async run(now = new Date()): Promise<{ notified: number }> {
     const limit = new Date(now.getTime() + FACILITY_DOCUMENT_NOTICE_DAYS * 86_400_000);
     const today = todayInTimezone('Europe/Madrid', now);
-    const due = await this.admin.facilityDocument.findMany({
-      where: {
-        facility: { deletedAt: null },
-        OR: [
-          { expiresOn: { not: null, lte: limit }, expiryNotifiedAt: null },
-          { expiresOn: { not: null, lt: today }, expiredNotifiedAt: null },
-        ],
-      },
-      select: {
-        id: true,
-        tenantId: true,
-        facilityId: true,
-        name: true,
-        expiresOn: true,
-        facility: { select: { name: true } },
-      },
-      take: 500,
-    });
     let notified = 0;
-    for (const d of due) {
-      const expired = d.expiresOn! < today;
-      // Reserva atómica: con varias réplicas, solo una avisa.
-      const claimed = await this.admin.facilityDocument.updateMany({
-        where: {
-          id: d.id,
-          ...(expired ? { expiredNotifiedAt: null } : { expiryNotifiedAt: null }),
-        },
-        data: { expiryNotifiedAt: now, ...(expired ? { expiredNotifiedAt: now } : {}) },
-      });
-      if (claimed.count === 0) continue;
-      const when = d.expiresOn!.toLocaleDateString('es-ES', { timeZone: 'UTC' });
-      await this.notifications
-        .create(d.tenantId, {
-          type: 'facility.document_expiring',
-          title: expired
-            ? `Caducado: ${d.name} (${d.facility.name})`
-            : `Caduca el ${when}: ${d.name} (${d.facility.name})`,
-          body: 'Renueva el documento y sube la versión nueva en la pestaña Documentos del local.',
-          link: `/facilities/${d.facilityId}?tab=documents`,
-          facilityId: d.facilityId,
-        })
-        .catch(() => undefined);
-      notified += 1;
-    }
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'documentos que caducan',
+        page: (after, take) =>
+          this.admin.facilityDocument.findMany({
+            where: {
+              ...afterId(after),
+              facility: { deletedAt: null },
+              OR: [
+                { expiresOn: { not: null, lte: limit }, expiryNotifiedAt: null },
+                { expiresOn: { not: null, lt: today }, expiredNotifiedAt: null },
+              ],
+            },
+            select: {
+              id: true,
+              tenantId: true,
+              facilityId: true,
+              name: true,
+              expiresOn: true,
+              facility: { select: { name: true } },
+            },
+            orderBy: { id: 'asc' },
+            take,
+          }),
+      },
+      async (d) => {
+        const expired = d.expiresOn! < today;
+        // Reserva atómica: con varias réplicas, solo una avisa.
+        const claimed = await this.admin.facilityDocument.updateMany({
+          where: {
+            id: d.id,
+            ...(expired ? { expiredNotifiedAt: null } : { expiryNotifiedAt: null }),
+          },
+          data: { expiryNotifiedAt: now, ...(expired ? { expiredNotifiedAt: now } : {}) },
+        });
+        if (claimed.count === 0) return;
+        const when = d.expiresOn!.toLocaleDateString('es-ES', { timeZone: 'UTC' });
+        await this.notifications
+          .create(d.tenantId, {
+            type: 'facility.document_expiring',
+            title: expired
+              ? `Caducado: ${d.name} (${d.facility.name})`
+              : `Caduca el ${when}: ${d.name} (${d.facility.name})`,
+            body: 'Renueva el documento y sube la versión nueva en la pestaña Documentos del local.',
+            link: `/facilities/${d.facilityId}?tab=documents`,
+            facilityId: d.facilityId,
+          })
+          .catch(() => undefined);
+        notified += 1;
+      },
+    );
     if (notified > 0) this.logger.log(`[facility-documents] ${notified} aviso(s) de caducidad`);
     return { notified };
   }

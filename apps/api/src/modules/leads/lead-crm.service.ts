@@ -15,6 +15,7 @@ import { assertTeamMember, followupUpdateData } from '../../common/followup-upda
 import { anonymizeLeadsTx } from '../../common/lead-anonymize';
 import { leadScopeWhere } from '../../common/lead-scope';
 import { anonymizePlatformEmailsAbout } from '../../common/platform-email-anonymize';
+import { afterId, sweepPages } from '../../common/sweep';
 import { AuditService } from '../auth/audit.service';
 import { DOMAIN_EVENTS } from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -938,36 +939,51 @@ export class LeadCrmService {
     for (const t of tenants) {
       const limit = new Date(now);
       limit.setUTCMonth(limit.getUTCMonth() - t.leadRetentionMonths);
-      const stale = await this.admin.lead.findMany({
-        where: {
-          tenantId: t.id,
-          deletedAt: null,
-          status: 'lost',
-          lostAt: { lt: limit },
-          updatedAt: { lt: limit },
-          activities: { none: { occurredAt: { gte: limit } } },
-          communications: { none: { createdAt: { gte: limit } } },
-        },
-        select: { id: true },
-        take: 500,
-      });
-      if (stale.length === 0) continue;
-      const { count, mediaKeys } = await this.prisma.withTenant(
-        (tx) =>
-          anonymizeLeadsTx(
-            tx,
-            stale.map((l) => l.id),
-          ),
-        t.id,
-      );
-      await anonymizePlatformEmailsAbout(this.admin, {
-        tenantId: t.id,
-        leadIds: stale.map((l) => l.id),
-      });
-      if (mediaKeys.length > 0) {
-        await this.files.deleteObjects('uploads', mediaKeys).catch(() => undefined);
+      try {
+        await sweepPages(
+          {
+            logger: this.logger,
+            task: 'contactos perdidos',
+            maxMs: 10 * 60_000,
+            page: (after, take) =>
+              this.admin.lead.findMany({
+                where: {
+                  ...afterId(after),
+                  tenantId: t.id,
+                  deletedAt: null,
+                  status: 'lost',
+                  lostAt: { lt: limit },
+                  updatedAt: { lt: limit },
+                  activities: { none: { occurredAt: { gte: limit } } },
+                  communications: { none: { createdAt: { gte: limit } } },
+                },
+                select: { id: true },
+                orderBy: { id: 'asc' },
+                take,
+              }),
+          },
+          async (stale) => {
+            const { count, mediaKeys } = await this.prisma.withTenant(
+              (tx) =>
+                anonymizeLeadsTx(
+                  tx,
+                  stale.map((l) => l.id),
+                ),
+              t.id,
+            );
+            await anonymizePlatformEmailsAbout(this.admin, {
+              tenantId: t.id,
+              leadIds: stale.map((l) => l.id),
+            });
+            if (mediaKeys.length > 0) {
+              await this.files.deleteObjects('uploads', mediaKeys).catch(() => undefined);
+            }
+            total += count;
+          },
+        );
+      } catch (err) {
+        this.logger.error(`Retención de contactos del negocio ${t.id}: ${(err as Error).message}`);
       }
-      total += count;
     }
     return total;
   }

@@ -8,6 +8,7 @@ import {
 
 import { claimDailyCronRun } from '../../common/cron-claim';
 import { formatDateLong, formatEur, todayInTimezone } from '../../common/format';
+import { afterId, sweep } from '../../common/sweep';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { NotificationsService } from '../notifications/notifications.service';
 
@@ -154,28 +155,41 @@ export class SepaAutomationService {
    */
   async notifyStale(now = new Date()): Promise<{ notified: number }> {
     const limit = new Date(`${day(new Date(now.getTime() - STALE_AFTER_DAYS * DAY_MS))}T00:00:00Z`);
-    const stale = await this.admin.sepaRemittance.findMany({
-      where: { status: 'generated', staleNotifiedAt: null, collectionDate: { lt: limit } },
-      select: { id: true, tenantId: true, name: true, collectionDate: true },
-      take: 500,
-    });
     let notified = 0;
-    for (const r of stale) {
-      const { count } = await this.admin.sepaRemittance.updateMany({
-        where: { id: r.id, staleNotifiedAt: null },
-        data: { staleNotifiedAt: now },
-      });
-      if (count === 0) continue;
-      notified++;
-      await this.notifications
-        .create(r.tenantId, {
-          type: 'sepa.remittance_unconfirmed',
-          title: `La remesa «${r.name}» sigue sin registrar`,
-          body: `Se cobraba el ${formatDateLong(r.collectionDate, 'UTC')}. Si el banco la cobró, registra el resultado (o sube su respuesta); si no se presentó, cancélala para volver a domiciliar esas facturas.`,
-          link: `/sepa-remittances/${r.id}`,
-        })
-        .catch(() => undefined);
-    }
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'remesas sin registrar',
+        page: (after, take) =>
+          this.admin.sepaRemittance.findMany({
+            where: {
+              ...afterId(after),
+              status: 'generated',
+              staleNotifiedAt: null,
+              collectionDate: { lt: limit },
+            },
+            select: { id: true, tenantId: true, name: true, collectionDate: true },
+            orderBy: { id: 'asc' },
+            take,
+          }),
+      },
+      async (r) => {
+        const { count } = await this.admin.sepaRemittance.updateMany({
+          where: { id: r.id, staleNotifiedAt: null },
+          data: { staleNotifiedAt: now },
+        });
+        if (count === 0) return;
+        notified++;
+        await this.notifications
+          .create(r.tenantId, {
+            type: 'sepa.remittance_unconfirmed',
+            title: `La remesa «${r.name}» sigue sin registrar`,
+            body: `Se cobraba el ${formatDateLong(r.collectionDate, 'UTC')}. Si el banco la cobró, registra el resultado (o sube su respuesta); si no se presentó, cancélala para volver a domiciliar esas facturas.`,
+            link: `/sepa-remittances/${r.id}`,
+          })
+          .catch(() => undefined);
+      },
+    );
     return { notified: notified + (await this.notifyIncomplete(now)) };
   }
 
@@ -189,34 +203,42 @@ export class SepaAutomationService {
       // El aviso anterior a registrarla era por seguir sin confirmar: no cuenta.
       OR: [{ staleNotifiedAt: null }, { staleNotifiedAt: { lt: confirmedAt } }],
     } satisfies Prisma.SepaRemittanceWhereInput;
-    const rows = await this.admin.sepaRemittance.findMany({
-      where,
-      select: {
-        id: true,
-        tenantId: true,
-        name: true,
-        _count: { select: { items: { where: { status: 'pending' } } } },
-      },
-      take: 500,
-    });
     let notified = 0;
-    for (const r of rows) {
-      const { count } = await this.admin.sepaRemittance.updateMany({
-        where: { id: r.id, tenantId: r.tenantId, ...where },
-        data: { staleNotifiedAt: now },
-      });
-      if (count === 0) continue;
-      notified++;
-      const n = r._count.items;
-      await this.notifications
-        .create(r.tenantId, {
-          type: 'sepa.remittance_incomplete',
-          title: `La remesa «${r.name}» se registró a medias`,
-          body: `${n} ${plural(n, 'adeudo sigue', 'adeudos siguen')} por registrar y sus facturas no se reclaman ni entran en otra remesa. Ábrela y pulsa «Terminar de registrar».`,
-          link: `/sepa-remittances/${r.id}`,
-        })
-        .catch(() => undefined);
-    }
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'remesas registradas a medias',
+        page: (after, take) =>
+          this.admin.sepaRemittance.findMany({
+            where: { ...where, ...afterId(after) },
+            select: {
+              id: true,
+              tenantId: true,
+              name: true,
+              _count: { select: { items: { where: { status: 'pending' } } } },
+            },
+            orderBy: { id: 'asc' },
+            take,
+          }),
+      },
+      async (r) => {
+        const { count } = await this.admin.sepaRemittance.updateMany({
+          where: { id: r.id, tenantId: r.tenantId, ...where },
+          data: { staleNotifiedAt: now },
+        });
+        if (count === 0) return;
+        notified++;
+        const n = r._count.items;
+        await this.notifications
+          .create(r.tenantId, {
+            type: 'sepa.remittance_incomplete',
+            title: `La remesa «${r.name}» se registró a medias`,
+            body: `${n} ${plural(n, 'adeudo sigue', 'adeudos siguen')} por registrar y sus facturas no se reclaman ni entran en otra remesa. Ábrela y pulsa «Terminar de registrar».`,
+            link: `/sepa-remittances/${r.id}`,
+          })
+          .catch(() => undefined);
+      },
+    );
     return notified;
   }
 

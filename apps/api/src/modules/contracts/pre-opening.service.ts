@@ -6,6 +6,7 @@ import { assertFacilityAllowed } from '../../common/facility-scope';
 import { formatDateLong, formatEur, todayInTimezone } from '../../common/format';
 import { subtractAmounts } from '../../common/money';
 import { isPendingPreOpening, preOpeningDeadlinePassed } from '../../common/pre-opening';
+import { afterId, sweep } from '../../common/sweep';
 import { AuditService } from '../auth/audit.service';
 import { DOMAIN_EVENTS } from '../automations/domain-events';
 import { InvoicesService } from '../billing/invoices.service';
@@ -232,69 +233,79 @@ export class PreOpeningService {
    * puede cancelar y recuperar todo. Se le avisa (y al equipo) una vez.
    */
   private async notifyExpiredDeadlines(): Promise<number> {
-    const rows = await this.admin.contract.findMany({
-      where: {
-        preOpening: true,
-        preOpeningStartedAt: null,
-        preOpeningDeadlineNotifiedAt: null,
-        // Prefiltro: ninguna zona va más de un día por delante de UTC, así que un
-        // plazo vencido en la hora del local es, como mucho, de hoy en UTC. Lo
-        // que decide es `preOpeningDeadlinePassed` con la zona de cada local.
-        preOpeningDeadline: { lte: todayInTimezone('UTC') },
-        status: { in: ['active', 'ending'] },
-        deletedAt: null,
-      },
-      orderBy: { preOpeningDeadline: 'asc' },
-      select: {
-        id: true,
-        tenantId: true,
-        contractNumber: true,
-        customerId: true,
-        preOpeningDeadline: true,
-        unit: {
-          select: {
-            code: true,
-            facilityId: true,
-            facility: { select: { name: true, timezone: true } },
-          },
-        },
-        customer: { select: { email: true, firstName: true, companyName: true } },
-      },
-      take: 200,
-    });
     let sent = 0;
-    for (const c of rows) {
-      if (
-        !c.preOpeningDeadline ||
-        !preOpeningDeadlinePassed(c.preOpeningDeadline, c.unit.facility.timezone)
-      ) {
-        continue;
-      }
-      const claim = await this.admin.contract.updateMany({
-        where: { id: c.id, preOpeningDeadlineNotifiedAt: null },
-        data: { preOpeningDeadlineNotifiedAt: new Date() },
-      });
-      if (claim.count === 0) continue;
-      const deadline = dayLabel(c.preOpeningDeadline);
-      await this.notify(c.tenantId, c, {
-        subject: `Tu reserva del trastero ${c.unit.code}: el local aún no ha abierto`,
-        body: `El local ${c.unit.facility.name} no ha abierto antes del ${deadline}, el plazo que acordamos al reservar. Puedes cancelar la reserva desde tu área de clientes y te devolveremos todo lo pagado (la primera mensualidad y la fianza), o seguir esperando: tu reserva y su precio se mantienen.`,
-        source: 'pre_opening.deadline_passed',
-      });
-      await this.admin.notification
-        .create({
-          data: {
-            tenantId: c.tenantId,
-            facilityId: c.unit.facilityId,
-            type: 'contract.pre_opening_deadline_passed',
-            title: `Plazo de apertura vencido — ${c.contractNumber}`,
-            body: `El local ${c.unit.facility.name} no ha abierto antes del ${deadline}. El inquilino puede cancelar la reserva y recuperar todo lo pagado.`,
-            link: `/contracts/${c.id}`,
-          },
-        })
-        .catch(() => undefined);
-      sent += 1;
-    }
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'plazos de apertura vencidos',
+        maxMs: 20 * 60_000,
+        page: (after, take) =>
+          this.admin.contract.findMany({
+            where: {
+              ...afterId(after),
+              preOpening: true,
+              preOpeningStartedAt: null,
+              preOpeningDeadlineNotifiedAt: null,
+              // Prefiltro: ninguna zona va más de un día por delante de UTC, así que un
+              // plazo vencido en la hora del local es, como mucho, de hoy en UTC. Lo
+              // que decide es `preOpeningDeadlinePassed` con la zona de cada local.
+              preOpeningDeadline: { lte: todayInTimezone('UTC') },
+              status: { in: ['active', 'ending'] },
+              deletedAt: null,
+            },
+
+            select: {
+              id: true,
+              tenantId: true,
+              contractNumber: true,
+              customerId: true,
+              preOpeningDeadline: true,
+              unit: {
+                select: {
+                  code: true,
+                  facilityId: true,
+                  facility: { select: { name: true, timezone: true } },
+                },
+              },
+              customer: { select: { email: true, firstName: true, companyName: true } },
+            },
+            orderBy: { id: 'asc' },
+            take,
+          }),
+      },
+      async (c) => {
+        if (
+          !c.preOpeningDeadline ||
+          !preOpeningDeadlinePassed(c.preOpeningDeadline, c.unit.facility.timezone)
+        ) {
+          return;
+        }
+        const claim = await this.admin.contract.updateMany({
+          where: { id: c.id, preOpeningDeadlineNotifiedAt: null },
+          data: { preOpeningDeadlineNotifiedAt: new Date() },
+        });
+        if (claim.count === 0) return;
+        const deadline = dayLabel(c.preOpeningDeadline);
+        await this.notify(c.tenantId, c, {
+          subject: `Tu reserva del trastero ${c.unit.code}: el local aún no ha abierto`,
+          body: `El local ${c.unit.facility.name} no ha abierto antes del ${deadline}, el plazo que acordamos al reservar. Puedes cancelar la reserva desde tu área de clientes y te devolveremos todo lo pagado (la primera mensualidad y la fianza), o seguir esperando: tu reserva y su precio se mantienen.`,
+          source: 'pre_opening.deadline_passed',
+        });
+        await this.admin.notification
+          .create({
+            data: {
+              tenantId: c.tenantId,
+              facilityId: c.unit.facilityId,
+              type: 'contract.pre_opening_deadline_passed',
+              title: `Plazo de apertura vencido — ${c.contractNumber}`,
+              body: `El local ${c.unit.facility.name} no ha abierto antes del ${deadline}. El inquilino puede cancelar la reserva y recuperar todo lo pagado.`,
+              link: `/contracts/${c.id}`,
+            },
+          })
+          .catch(() => undefined);
+        sent += 1;
+      },
+    );
     return sent;
   }
 

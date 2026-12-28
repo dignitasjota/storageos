@@ -15,6 +15,7 @@ import {
 
 import { CryptoService } from '../../../common/crypto/crypto.service';
 import { toCents } from '../../../common/money';
+import { sweep } from '../../../common/sweep';
 import { claimAlert } from '../../admin/alert-state';
 import { SuperAdminAuditService } from '../../admin/super-admin-audit.service';
 import { AuditService } from '../../auth/audit.service';
@@ -1686,35 +1687,46 @@ export class PlatformRedsysService {
    * solos; los resuelve él («Se cobró» / «No se cobró»).
    */
   async notifyUnanswered(now = new Date()): Promise<number> {
-    const rows = await this.admin.platformRedsysOrder.findMany({
-      where: {
-        status: 'charging',
-        unansweredNotifiedAt: null,
-        createdAt: { lte: new Date(now.getTime() - REDSYS_UNANSWERED_AFTER_MS) },
-      },
-      include: { tenant: { select: { name: true } } },
-      take: 100,
-    });
     let sent = 0;
-    for (const row of rows) {
-      // Una vez por orden (aunque corran dos réplicas).
-      const claimed = await this.admin.platformRedsysOrder.updateMany({
-        where: { order: row.order, status: 'charging', unansweredNotifiedAt: null },
-        data: { unansweredNotifiedAt: now },
-      });
-      if (claimed.count === 0) continue;
-      await this.admin.superAdminNotification
-        .create({
-          data: {
-            type: 'platform_redsys.charge_unanswered',
-            title: `Cobro con tarjeta sin respuesta: ${row.tenant.name}`,
-            body: `El cobro automático de ${(row.amountCents / 100).toFixed(2)} € (pedido ${row.order}) lleva 48 h sin respuesta del banco. Compruébalo en el panel del banco y márcalo en «Hoy» como «Se cobró» o «No se cobró». No se vuelve a cobrar hasta entonces.`,
-            link: '/admin/today',
-          },
-        })
-        .catch(() => undefined);
-      sent++;
-    }
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'cobros con tarjeta sin respuesta',
+        maxMs: 20 * 60_000,
+        page: (after, take) =>
+          this.admin.platformRedsysOrder.findMany({
+            where: {
+              ...(after ? { order: { gt: after } } : {}),
+              status: 'charging',
+              unansweredNotifiedAt: null,
+              createdAt: { lte: new Date(now.getTime() - REDSYS_UNANSWERED_AFTER_MS) },
+            },
+            include: { tenant: { select: { name: true } } },
+            orderBy: { order: 'asc' },
+            take,
+          }),
+        key: (o) => o.order,
+      },
+      async (row) => {
+        // Una vez por orden (aunque corran dos réplicas).
+        const claimed = await this.admin.platformRedsysOrder.updateMany({
+          where: { order: row.order, status: 'charging', unansweredNotifiedAt: null },
+          data: { unansweredNotifiedAt: now },
+        });
+        if (claimed.count === 0) return;
+        await this.admin.superAdminNotification
+          .create({
+            data: {
+              type: 'platform_redsys.charge_unanswered',
+              title: `Cobro con tarjeta sin respuesta: ${row.tenant.name}`,
+              body: `El cobro automático de ${(row.amountCents / 100).toFixed(2)} € (pedido ${row.order}) lleva 48 h sin respuesta del banco. Compruébalo en el panel del banco y márcalo en «Hoy» como «Se cobró» o «No se cobró». No se vuelve a cobrar hasta entonces.`,
+              link: '/admin/today',
+            },
+          })
+          .catch(() => undefined);
+        sent++;
+      },
+    );
     return sent;
   }
 
@@ -1785,21 +1797,31 @@ export class PlatformRedsysService {
   async retryUnregistered(now = new Date()): Promise<number> {
     // Una réplica cada vez (dos a la vez podrían registrar el mismo pago).
     if (!(await claimAlert(this.admin, 'platform_redsys_retry_register', 'all', 30))) return 0;
-    const rows = await this.admin.platformRedsysOrder.findMany({
-      where: {
-        status: 'paid',
-        paymentId: null,
-        paidAt: { lte: new Date(now.getTime() - REGISTER_RETRY_AFTER_MS) },
-        OR: [{ registerError: null }, { registerError: { not: 'tenant_cancelled' } }],
-        tenant: { deletedAt: null, status: { not: 'cancelled' } },
-      },
-      orderBy: { paidAt: 'asc' },
-      take: 50,
-    });
     let done = 0;
-    for (const row of rows) {
-      if (await this.recordPayment(row)) done++;
-    }
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'cobros sin registrar',
+        maxMs: 20 * 60_000,
+        page: (after, take) =>
+          this.admin.platformRedsysOrder.findMany({
+            where: {
+              ...(after ? { order: { gt: after } } : {}),
+              status: 'paid',
+              paymentId: null,
+              paidAt: { lte: new Date(now.getTime() - REGISTER_RETRY_AFTER_MS) },
+              OR: [{ registerError: null }, { registerError: { not: 'tenant_cancelled' } }],
+              tenant: { deletedAt: null, status: { not: 'cancelled' } },
+            },
+            orderBy: { order: 'asc' },
+            take,
+          }),
+        key: (o) => o.order,
+      },
+      async (row) => {
+        if (await this.recordPayment(row)) done++;
+      },
+    );
     return done;
   }
 

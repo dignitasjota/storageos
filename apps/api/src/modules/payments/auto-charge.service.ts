@@ -6,6 +6,7 @@ import { Queue } from 'bullmq';
 
 import { impersonationContext } from '../../common/async-context/impersonation-context';
 import { invoiceInActivePlan } from '../../common/payment-plan-guard';
+import { afterId, sweepPages } from '../../common/sweep';
 import { RELEASABLE_TENANT } from '../../common/tenant-suspension';
 import { DOMAIN_EVENTS, type DomainEventPayload } from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -198,24 +199,44 @@ export class AutoChargeService {
    * atómica para no encolarla dos veces entre réplicas.
    */
   async releaseHeld(): Promise<number> {
-    const held = await this.admin.invoice.findMany({
-      where: { chargeHeldAt: { not: null }, tenant: RELEASABLE_TENANT },
-      select: { id: true, tenantId: true },
-      take: 500,
-    });
     let released = 0;
-    for (const inv of held) {
-      const claimed = await this.admin.invoice.updateMany({
-        where: { id: inv.id, chargeHeldAt: { not: null } },
-        data: { chargeHeldAt: null },
-      });
-      if (claimed.count === 0) continue;
-      await this.queue.add(JOB_PAYMENTS_AUTO_CHARGE, {
-        tenantId: inv.tenantId,
-        invoiceId: inv.id,
-      } satisfies AutoChargeJobData);
-      released += 1;
-    }
+    await sweepPages(
+      {
+        logger: this.logger,
+        task: 'cobros retenidos',
+        maxMs: 30 * 60_000,
+        page: (after, take) =>
+          this.admin.invoice.findMany({
+            where: { ...afterId(after), chargeHeldAt: { not: null }, tenant: RELEASABLE_TENANT },
+            select: { id: true, tenantId: true, chargeHeldAt: true },
+            orderBy: { id: 'asc' },
+            take,
+          }),
+      },
+      async (held) => {
+        for (const inv of held) {
+          const claimed = await this.admin.invoice.updateMany({
+            where: { id: inv.id, chargeHeldAt: { not: null } },
+            data: { chargeHeldAt: null },
+          });
+          if (claimed.count === 0) continue;
+          try {
+            await this.queue.add(JOB_PAYMENTS_AUTO_CHARGE, {
+              tenantId: inv.tenantId,
+              invoiceId: inv.id,
+            } satisfies AutoChargeJobData);
+          } catch (err) {
+            // Sin cola no hay cobro: vuelve a quedar retenida y se corta el repaso.
+            await this.admin.invoice.updateMany({
+              where: { id: inv.id, chargeHeldAt: null },
+              data: { chargeHeldAt: inv.chargeHeldAt },
+            });
+            throw err;
+          }
+          released += 1;
+        }
+      },
+    );
     return released;
   }
 

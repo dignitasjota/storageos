@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 
+import { afterId, sweep } from '../../common/sweep';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { PENDING_RECORD_WHERE, VerifactuDispatcher } from './verifactu-dispatcher.service';
@@ -33,11 +34,9 @@ export class VerifactuStatusPollerCron {
   /** No re-consultamos AEAT durante los primeros 5 min tras el ultimo envio. */
   private static readonly COOLDOWN_MS = 5 * 60_000;
 
-  /** Batch maximo de facturas por tick para acotar la carga. */
+  /** Registros por página, y lo que puede durar una vuelta (corre cada 15 minutos). */
   private static readonly BATCH_SIZE = 50;
-
-  /** Emisores que se vuelven a programar como mucho en cada vuelta. */
-  private static readonly EMITTERS_PER_TICK = 200;
+  private static readonly MAX_MS = 10 * 60_000;
 
   constructor(
     private readonly verifactu: VerifactuService,
@@ -57,8 +56,6 @@ export class VerifactuStatusPollerCron {
     const stalled = await this.admin.verifactuRecord.groupBy({
       by: ['tenantId', 'ownerId'],
       where: { ...PENDING_RECORD_WHERE, updatedAt: { lt: cutoff } },
-      orderBy: [{ tenantId: 'asc' }, { ownerId: 'asc' }],
-      take: VerifactuStatusPollerCron.EMITTERS_PER_TICK,
     });
     for (const e of stalled) {
       try {
@@ -76,27 +73,36 @@ export class VerifactuStatusPollerCron {
   @Cron('*/15 * * * *', { name: 'verifactu-status.poll-orphans' })
   async pollOrphans(): Promise<void> {
     const cutoff = new Date(Date.now() - VerifactuStatusPollerCron.COOLDOWN_MS);
-    const pending = await this.admin.verifactuRecord.findMany({
-      where: { status: 'pending', sentAt: { lt: cutoff } },
-      select: { invoiceId: true, tenantId: true },
-      distinct: ['invoiceId'],
-      take: VerifactuStatusPollerCron.BATCH_SIZE,
-    });
+    const asked = new Set<string>();
 
-    if (pending.length === 0) return;
-
-    this.logger.debug(`[verifactu-status.poll] ${pending.length} pendiente(s) a consultar`);
-
-    for (const rec of pending) {
-      try {
-        await this.verifactu.refreshStatus(rec.invoiceId, rec.tenantId);
-      } catch (err) {
-        this.logger.warn(
-          `[verifactu-status.poll] error consultando invoice ${rec.invoiceId}: ${
-            err instanceof Error ? err.message : String(err)
-          }`,
-        );
-      }
-    }
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'facturas sin respuesta de la AEAT',
+        maxMs: VerifactuStatusPollerCron.MAX_MS,
+        batch: VerifactuStatusPollerCron.BATCH_SIZE,
+        page: (after, take) =>
+          this.admin.verifactuRecord.findMany({
+            where: { ...afterId(after), status: 'pending', sentAt: { lt: cutoff } },
+            select: { id: true, invoiceId: true, tenantId: true },
+            orderBy: { id: 'asc' },
+            take,
+          }),
+      },
+      async (rec) => {
+        // Alta y anulación de la misma factura: se pregunta una vez.
+        if (asked.has(rec.invoiceId)) return;
+        asked.add(rec.invoiceId);
+        try {
+          await this.verifactu.refreshStatus(rec.invoiceId, rec.tenantId);
+        } catch (err) {
+          this.logger.warn(
+            `[verifactu-status.poll] error consultando invoice ${rec.invoiceId}: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+        }
+      },
+    );
   }
 }
