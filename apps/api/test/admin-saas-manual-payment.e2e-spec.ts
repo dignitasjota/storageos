@@ -220,9 +220,10 @@ describe('Admin SaaS manual payment (e2e)', () => {
 
     // El acumulador solo aplica a tenants que YA pagan por Stripe (para que el
     // webhook sume el crédito por encima); se lo vinculamos antes del pago manual.
+    const stripeSubscriptionId = `sub_acc_${Date.now()}`;
     await adminClient.tenantSubscription.update({
       where: { tenantId: owner.tenantId },
-      data: { stripeSubscriptionId: `sub_acc_pre_${Date.now()}` },
+      data: { stripeSubscriptionId },
     });
 
     // Pago manual de 1 mes → acumula sus días en manual_extension_days
@@ -243,7 +244,7 @@ describe('Admin SaaS manual payment (e2e)', () => {
     const nowSec = Math.floor(Date.now() / 1000);
     const stripeEndSec = nowSec + 90 * 24 * 3600;
     await svc.syncSubscriptionFromStripe({
-      stripeSubscriptionId: `sub_acc_${Date.now()}`,
+      stripeSubscriptionId,
       stripeCustomerId: `cus_acc_${Date.now()}`,
       tenantIdHint: owner.tenantId,
       status: 'active',

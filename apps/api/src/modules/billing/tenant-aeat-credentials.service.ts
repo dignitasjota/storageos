@@ -154,6 +154,63 @@ export function pickCertificateForKey(
   return certs[0]!.cert;
 }
 
+/** Certificados y claves privadas de un PKCS#12, en el orden del fichero. */
+export function readPkcs12(p12: forge.pkcs12.Pkcs12Pfx): {
+  certs: CertCandidate[];
+  keys: KeyCandidate[];
+} {
+  const certs: CertCandidate[] = [];
+  const keys: KeyCandidate[] = [];
+  for (const safeContent of p12.safeContents) {
+    for (const safeBag of safeContent.safeBags) {
+      if (safeBag.type === forge.pki.oids.certBag && safeBag.cert) {
+        certs.push({ cert: safeBag.cert, localKeyId: localKeyIdOf(safeBag) });
+      }
+      if (
+        (safeBag.type === forge.pki.oids.keyBag ||
+          safeBag.type === forge.pki.oids.pkcs8ShroudedKeyBag) &&
+        safeBag.key
+      ) {
+        keys.push({ key: safeBag.key, localKeyId: localKeyIdOf(safeBag) });
+      }
+    }
+  }
+  return { certs, keys };
+}
+
+/**
+ * El certificado del titular (`pickCertificateForKey`), su clave privada y la
+ * cadena de la entidad emisora ordenada desde él hacia la raíz. Es lo que se
+ * presenta a la AEAT: el mismo certificado que se validó al subir el fichero.
+ */
+export function clientIdentity(p12: forge.pkcs12.Pkcs12Pfx): {
+  cert: forge.pki.Certificate;
+  key: forge.pki.PrivateKey;
+  chain: forge.pki.Certificate[];
+} {
+  const { certs, keys } = readPkcs12(p12);
+  const cert = pickCertificateForKey(certs, keys);
+  if (!cert) throw new Error('certificate_missing');
+  if (keys.length === 0) throw new Error('private_key_missing');
+  const modulus = rsaModulus(cert.publicKey);
+  const localKeyId = certs.find((c) => c.cert === cert)?.localKeyId ?? null;
+  const key =
+    keys.find((k) => modulus !== null && rsaModulus(k.key) === modulus) ??
+    keys.find((k) => localKeyId !== null && k.localKeyId === localKeyId) ??
+    keys[0]!;
+
+  const rest = certs.map((c) => c.cert).filter((c) => c !== cert);
+  const chain: forge.pki.Certificate[] = [];
+  for (let current = cert; ; ) {
+    const i = rest.findIndex((c) => current.isIssuer(c));
+    if (i < 0) break;
+    current = rest.splice(i, 1)[0]!;
+    chain.push(current);
+  }
+  // Lo que no encadena se sigue mandando, al final.
+  return { cert, key: key.key, chain: [...chain, ...rest] };
+}
+
 @Injectable()
 export class TenantAeatCredentialsService {
   private readonly logger = new Logger(TenantAeatCredentialsService.name);
@@ -204,22 +261,7 @@ export class TenantAeatCredentialsService {
 
     // 2. Certificado y clave privada (el certificado que casa con la clave,
     //    no el primero: el fichero puede traer la cadena de la emisora).
-    const certs: CertCandidate[] = [];
-    const keys: KeyCandidate[] = [];
-    for (const safeContent of p12.safeContents) {
-      for (const safeBag of safeContent.safeBags) {
-        if (safeBag.type === forge.pki.oids.certBag && safeBag.cert) {
-          certs.push({ cert: safeBag.cert, localKeyId: localKeyIdOf(safeBag) });
-        }
-        if (
-          (safeBag.type === forge.pki.oids.keyBag ||
-            safeBag.type === forge.pki.oids.pkcs8ShroudedKeyBag) &&
-          safeBag.key
-        ) {
-          keys.push({ key: safeBag.key, localKeyId: localKeyIdOf(safeBag) });
-        }
-      }
-    }
+    const { certs, keys } = readPkcs12(p12);
     const cert = pickCertificateForKey(certs, keys);
     const hasPrivateKey = keys.length > 0;
     if (!cert) {

@@ -364,7 +364,12 @@ export class VerifactuSettingsService {
    * hay nada pendiente o alguno puede salir ya.
    */
   private nextSendAt(
-    emitters: { ownerId: string | null; nextSendAt: Date | null; retryAt: Date | null }[],
+    emitters: {
+      ownerId: string | null;
+      nextSendAt: Date | null;
+      retryAt: Date | null;
+      isolatingSince: Date | null;
+    }[],
     pending: { ownerId: string | null; _count: { _all: number } | true | undefined }[],
   ): string | null {
     const now = Date.now();
@@ -372,7 +377,7 @@ export class VerifactuSettingsService {
     for (const group of pending) {
       const count = typeof group._count === 'object' ? group._count._all : 0;
       const state = emitters.find((e) => e.ownerId === group.ownerId);
-      const at = state ? sendableAt(state, count) : null;
+      const at = state ? sendableAt(state, state.isolatingSince ? 1 : count) : null;
       if (!at || at.getTime() <= now) return null;
       next = next === null ? at.getTime() : Math.min(next, at.getTime());
     }

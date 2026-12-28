@@ -28,6 +28,7 @@ import { StripeEventsService } from './stripe-events.service';
 import { usableWebhookSecret } from './webhook-secret';
 
 import type { Env } from '../../config/env.schema';
+import type { StripeSubscriptionLike } from '../billing-saas/stripe-subscription';
 import type { Request } from 'express';
 
 /**
@@ -241,20 +242,7 @@ export class StripeWebhookController {
       case 'customer.subscription.updated':
       case 'customer.subscription.deleted': {
         const sub = (event.data as { object: StripeSubscriptionLike }).object;
-        const { periodStart, periodEnd } = extractSubscriptionPeriod(sub);
-        await this.saasBilling.syncSubscriptionFromStripe({
-          stripeSubscriptionId: sub.id,
-          stripeCustomerId:
-            typeof sub.customer === 'string' ? sub.customer : (sub.customer?.id ?? ''),
-          tenantIdHint: sub.metadata?.tenantId ?? null,
-          status: sub.status,
-          currentPeriodStart: periodStart,
-          currentPeriodEnd: periodEnd,
-          cancelAtPeriodEnd: Boolean(sub.cancel_at_period_end),
-          planIdHint: sub.metadata?.planId ?? null,
-          couponIdHint: sub.metadata?.couponId ?? null,
-          billingCycleHint: sub.metadata?.billingCycle ?? null,
-        });
+        await this.saasBilling.handleStripeSubscriptionEvent(sub);
         break;
       }
       case 'invoice.payment_succeeded': {
@@ -320,25 +308,6 @@ export class StripeWebhookController {
 // campos que nos interesan.
 // ---------------------------------------------------------------------------
 
-interface StripeSubscriptionLike {
-  id: string;
-  customer: string | { id: string };
-  status: string;
-  cancel_at_period_end?: boolean;
-  metadata?: Record<string, string>;
-  // En Stripe API 2025+ `current_period_*` ya no esta top-level: vive en cada
-  // item de `items.data[]`. Conservamos los top-level como fallback por si la
-  // cuenta esta en una version antigua.
-  current_period_start?: number;
-  current_period_end?: number;
-  items?: {
-    data?: Array<{
-      current_period_start?: number;
-      current_period_end?: number;
-    }>;
-  };
-}
-
 interface StripeDisputeLike {
   id: string;
   payment_intent: string | { id: string } | null;
@@ -362,26 +331,6 @@ interface StripeInvoiceLike {
   id: string;
   customer: string | { id: string } | null;
   metadata?: Record<string, string>;
-}
-
-function extractSubscriptionPeriod(sub: StripeSubscriptionLike): {
-  periodStart: number;
-  periodEnd: number;
-} {
-  // La fuente actual de la API es cada `items.data[].current_period_*`. Con
-  // add-ons en modo Stripe hay VARIOS items (plan + add-ons); todos comparten el
-  // ciclo de la suscripción, pero no dependemos de `data[0]`: tomamos el item con
-  // el `current_period_end` mayor (el ciclo completo del plan).
-  const items = sub.items?.data ?? [];
-  let periodStart = sub.current_period_start ?? 0;
-  let periodEnd = sub.current_period_end ?? 0;
-  for (const item of items) {
-    if ((item.current_period_end ?? 0) >= periodEnd) {
-      periodEnd = item.current_period_end ?? periodEnd;
-      periodStart = item.current_period_start ?? periodStart;
-    }
-  }
-  return { periodStart, periodEnd };
 }
 
 function stringId(value: string | { id: string } | null | undefined): string | null {
