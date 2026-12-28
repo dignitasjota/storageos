@@ -11,7 +11,11 @@ import { ModuleRef } from '@nestjs/core';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 
 import { assertFacilityAllowed, invoiceFacilityWhere } from '../../common/facility-scope';
-import { insensitiveContains } from '../../common/insensitive-match';
+import {
+  insensitiveContains,
+  literalContains,
+  literalStartsWith,
+} from '../../common/insensitive-match';
 import { addAmounts, isAtLeast, isGreaterThan, subtractAmounts, toCents } from '../../common/money';
 import { pageArgs, type PageRequest } from '../../common/pagination';
 import {
@@ -495,6 +499,9 @@ export class PaymentsService {
                 amountCents: toCents(chargeAmount),
                 currency: invoice.currency,
                 description: `Factura ${invoice.invoiceNumber}`,
+                idempotencyKey: `charge-${reserved.paymentId}`,
+                // GoCardless admite tres claves: son las que permiten encontrar
+                // el cobro si se pierde su respuesta.
                 metadata: {
                   invoiceId: invoice.id,
                   tenantId: args.tenantId,
@@ -895,6 +902,79 @@ export class PaymentsService {
         message: 'Ya hay un pago en curso para esta factura. Espera a que se confirme.',
       });
     }
+  }
+
+  /**
+   * Anota el id de GoCardless en un pago nuestro que no lo tiene (se perdió la
+   * respuesta) y en el justificante de fianza que iba en el mismo cargo.
+   * `duplicated`: el pago se había dado por no hecho y la factura ya tiene otro
+   * cobro vivo; no se toca nada, hay que devolver uno.
+   */
+  async adoptGoCardlessPayment(args: {
+    tenantId: string;
+    paymentId: string;
+    gatewayPaymentId: string;
+  }): Promise<'adopted' | 'duplicated' | null> {
+    return this.prisma.withTenant(async (tx) => {
+      const main = await tx.payment.findFirst({
+        where: {
+          tenantId: args.tenantId,
+          id: args.paymentId,
+          gateway: 'gocardless',
+          OR: WITHOUT_GATEWAY_ID,
+        },
+        select: { id: true, invoiceId: true, createdAt: true, status: true },
+      });
+      if (!main) return null;
+      if (main.status === 'failed' && main.invoiceId) {
+        const live = await tx.payment.count({
+          where: {
+            tenantId: args.tenantId,
+            invoiceId: main.invoiceId,
+            gateway: { in: ['stripe', 'gocardless', 'redsys'] },
+            status: { in: ['pending', 'processing', 'succeeded'] },
+          },
+        });
+        if (live > 0) return 'duplicated';
+      }
+      const ids = [
+        main.id,
+        ...(await bundledPaymentSiblings(tx, args.tenantId, 'gocardless', main)),
+      ];
+      const { count } = await tx.payment.updateMany({
+        where: { tenantId: args.tenantId, id: { in: ids }, OR: WITHOUT_GATEWAY_ID },
+        data: { gatewayPaymentId: args.gatewayPaymentId },
+      });
+      return count > 0 ? 'adopted' : null;
+    }, args.tenantId);
+  }
+
+  /** GoCardless ha cobrado algo que figuraba como no hecho y ya se volvió a cobrar. */
+  async noticeDuplicatedCharge(
+    tenantId: string,
+    paymentId: string,
+    gatewayPaymentId: string,
+  ): Promise<void> {
+    const found = await this.prisma.withTenant(async (tx) => {
+      const already = await tx.notification.findFirst({
+        where: { tenantId, type: 'payment.overpaid', body: literalContains(gatewayPaymentId) },
+        select: { id: true },
+      });
+      if (already) return null;
+      return tx.payment.findFirst({
+        where: { tenantId, id: paymentId },
+        select: { invoiceId: true },
+      });
+    }, tenantId);
+    if (!found?.invoiceId) return;
+    await this.events.emitAsync(DOMAIN_EVENTS.staff_notice, {
+      tenantId,
+      type: 'payment.overpaid',
+      title: 'Cobro duplicado en GoCardless',
+      body: `GoCardless ha cobrado ${gatewayPaymentId}, un cobro que figuraba como no hecho, y la factura tiene otro cobro. Compruébalo en GoCardless y devuelve el que sobre.`,
+      link: `/invoices/${found.invoiceId}`,
+      invoiceId: found.invoiceId,
+    } satisfies StaffNoticePayload);
   }
 
   /**
@@ -1417,6 +1497,38 @@ export class PaymentsService {
       createdAt: row.createdAt.toISOString(),
     };
   }
+}
+
+/** Sin id de la pasarela (incluidos los inventados de antes en GoCardless). */
+const WITHOUT_GATEWAY_ID: Prisma.PaymentWhereInput[] = [
+  { gatewayPaymentId: null },
+  { gatewayPaymentId: literalStartsWith('gc_failed_') },
+];
+
+/**
+ * Justificantes de fianza que iban en el mismo cargo que un pago: se crean a la
+ * vez que él, sobre el justificante enlazado a su factura.
+ */
+export async function bundledPaymentSiblings(
+  db: Pick<Prisma.TransactionClient, 'payment'>,
+  tenantId: string,
+  gateway: 'stripe' | 'gocardless',
+  main: { invoiceId: string | null; createdAt: Date },
+): Promise<string[]> {
+  if (!main.invoiceId) return [];
+  const rows = await db.payment.findMany({
+    where: {
+      tenantId,
+      gateway,
+      invoice: { kind: 'deposit_receipt', bundledWithInvoiceId: main.invoiceId },
+      createdAt: {
+        gte: new Date(main.createdAt.getTime() - 60_000),
+        lte: new Date(main.createdAt.getTime() + 60_000),
+      },
+    },
+    select: { id: true },
+  });
+  return rows.map((r) => r.id);
 }
 
 /** Motivo de rechazo legible para el inquilino (códigos de Stripe/GoCardless). */
