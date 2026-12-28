@@ -6,6 +6,7 @@ import { rentTax } from '@storageos/shared';
 import { assertFacilityAllowed } from '../../common/facility-scope';
 import { addMonthsUtc } from '../../common/months';
 import { endDateAfterCancellingMoveOut } from '../../common/move-out';
+import { afterId, sweep } from '../../common/sweep';
 import { AuditService } from '../auth/audit.service';
 import { DOMAIN_EVENTS } from '../automations/domain-events';
 import { CommunicationsService } from '../communications/communications.service';
@@ -339,60 +340,70 @@ export class RetentionService {
    */
   async revertExpiredDiscounts(): Promise<{ reverted: number }> {
     const now = new Date();
-    const due = await this.admin.contract.findMany({
-      where: {
-        deletedAt: null,
-        discountExpiresAt: { not: null, lte: now },
-        discountAmount: { gt: 0 },
-      },
-      select: {
-        id: true,
-        tenantId: true,
-        discountAmount: true,
-        promotionId: true,
-        discountBeforeRetention: true,
-      },
-    });
     let reverted = 0;
-    for (const c of due) {
-      await this.prisma.withTenant(async (tx) => {
-        // Re-check dentro de la tx (evita revertir dos veces si dos réplicas del
-        // cron corren a la vez): solo si sigue con descuento y expirado.
-        const fresh = await tx.contract.findFirst({
-          where: {
-            id: c.id,
-            discountExpiresAt: { not: null, lte: now },
-            discountAmount: { gt: 0 },
-          },
-          select: { id: true, discountAmount: true },
-        });
-        if (!fresh) return;
-        const before = previousDiscount(c.discountBeforeRetention, now);
-        await tx.contract.update({
-          where: { id: c.id },
-          data: {
-            discountAmount: before?.amount ?? 0,
-            discountReason: before?.reason ?? null,
-            discountExpiresAt: before?.expiresAt ?? null,
-            discountBeforeRetention: Prisma.DbNull,
-          },
-        });
-        await tx.contractEvent.create({
-          data: {
-            tenantId: c.tenantId,
-            contractId: c.id,
-            eventType: 'price_changed',
-            payload: {
-              // También caducan así las promociones con duración.
-              reason: c.promotionId ? 'promotion_discount_expired' : 'retention_discount_expired',
-              previousDiscount: Number(fresh.discountAmount),
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'descuentos caducados',
+        page: (after, take) =>
+          this.admin.contract.findMany({
+            where: {
+              ...afterId(after),
+              deletedAt: null,
+              discountExpiresAt: { not: null, lte: now },
+              discountAmount: { gt: 0 },
             },
-            createdByUserId: null,
-          },
-        });
-        reverted += 1;
-      }, c.tenantId);
-    }
+            select: {
+              id: true,
+              tenantId: true,
+              discountAmount: true,
+              promotionId: true,
+              discountBeforeRetention: true,
+            },
+            orderBy: { id: 'asc' },
+            take,
+          }),
+      },
+      async (c) => {
+        await this.prisma.withTenant(async (tx) => {
+          // Re-check dentro de la tx (evita revertir dos veces si dos réplicas del
+          // cron corren a la vez): solo si sigue con descuento y expirado.
+          const fresh = await tx.contract.findFirst({
+            where: {
+              id: c.id,
+              discountExpiresAt: { not: null, lte: now },
+              discountAmount: { gt: 0 },
+            },
+            select: { id: true, discountAmount: true },
+          });
+          if (!fresh) return;
+          const before = previousDiscount(c.discountBeforeRetention, now);
+          await tx.contract.update({
+            where: { id: c.id },
+            data: {
+              discountAmount: before?.amount ?? 0,
+              discountReason: before?.reason ?? null,
+              discountExpiresAt: before?.expiresAt ?? null,
+              discountBeforeRetention: Prisma.DbNull,
+            },
+          });
+          await tx.contractEvent.create({
+            data: {
+              tenantId: c.tenantId,
+              contractId: c.id,
+              eventType: 'price_changed',
+              payload: {
+                // También caducan así las promociones con duración.
+                reason: c.promotionId ? 'promotion_discount_expired' : 'retention_discount_expired',
+                previousDiscount: Number(fresh.discountAmount),
+              },
+              createdByUserId: null,
+            },
+          });
+          reverted += 1;
+        }, c.tenantId);
+      },
+    );
     return { reverted };
   }
 

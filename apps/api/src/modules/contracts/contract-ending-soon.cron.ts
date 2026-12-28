@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Cron } from '@nestjs/schedule';
 
+import { afterId, sweep } from '../../common/sweep';
 import { DOMAIN_EVENTS, type DomainEventPayload } from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
@@ -41,68 +42,75 @@ export class ContractEndingSoonCron {
     const now = new Date();
     const until = new Date(now.getTime() + WINDOW_DAYS * 86_400_000);
 
-    const contracts = await this.admin.contract.findMany({
-      where: {
-        status: { in: ['active', 'ending'] },
-        deletedAt: null,
-        endingSoonNotifiedAt: null,
-        endDate: { not: null, gte: now, lte: until },
-      },
-      include: {
-        customer: {
-          select: {
-            firstName: true,
-            lastName: true,
-            companyName: true,
-            customerType: true,
-            email: true,
-            phone: true,
-          },
-        },
-        unit: { select: { code: true, facility: { select: { name: true } } } },
-        tenant: { select: { name: true } },
-      },
-      take: 200,
-      orderBy: { endDate: 'asc' },
-    });
-
     let notified = 0;
-    for (const c of contracts) {
-      const name = displayName(c.customer);
-      const payload: DomainEventPayload = {
-        tenantId: c.tenantId,
-        entityType: 'contract',
-        entityId: c.id,
-        recipientEmail: c.customer.email ?? null,
-        recipientPhone: c.customer.phone ?? null,
-        customerId: c.customerId,
-        scope: {
-          customer: {
-            firstName: c.customer.firstName ?? '',
-            displayName: name,
-            email: c.customer.email ?? '',
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'contratos que vencen pronto',
+        page: (after, take) =>
+          this.admin.contract.findMany({
+            where: {
+              ...afterId(after),
+              status: { in: ['active', 'ending'] },
+              deletedAt: null,
+              endingSoonNotifiedAt: null,
+              endDate: { not: null, gte: now, lte: until },
+            },
+            include: {
+              customer: {
+                select: {
+                  firstName: true,
+                  lastName: true,
+                  companyName: true,
+                  customerType: true,
+                  email: true,
+                  phone: true,
+                },
+              },
+              unit: { select: { code: true, facility: { select: { name: true } } } },
+              tenant: { select: { name: true } },
+            },
+            orderBy: { id: 'asc' },
+            take,
+          }),
+      },
+      async (c) => {
+        const name = displayName(c.customer);
+        const payload: DomainEventPayload = {
+          tenantId: c.tenantId,
+          entityType: 'contract',
+          entityId: c.id,
+          recipientEmail: c.customer.email ?? null,
+          recipientPhone: c.customer.phone ?? null,
+          customerId: c.customerId,
+          scope: {
+            customer: {
+              firstName: c.customer.firstName ?? '',
+              displayName: name,
+              email: c.customer.email ?? '',
+            },
+            contract: {
+              number: c.contractNumber,
+              endDate: c.endDate?.toISOString().slice(0, 10) ?? '',
+              priceMonthly: Number(c.priceMonthly).toFixed(2),
+              // Para el push al inquilino: solo tiene sentido si no hay baja
+              // pedida ni renovación automática.
+              status: c.status,
+              autoRenew: c.autoRenew,
+            },
+            unit: { code: c.unit.code },
+            facility: { name: c.unit.facility.name },
+            tenant: { name: c.tenant.name },
           },
-          contract: {
-            number: c.contractNumber,
-            endDate: c.endDate?.toISOString().slice(0, 10) ?? '',
-            priceMonthly: Number(c.priceMonthly).toFixed(2),
-            // Para el push al inquilino: solo tiene sentido si no hay baja
-            // pedida ni renovación automática.
-            status: c.status,
-            autoRenew: c.autoRenew,
-          },
-          unit: { code: c.unit.code },
-          facility: { name: c.unit.facility.name },
-          tenant: { name: c.tenant.name },
-        },
-      };
-      this.events.emit(DOMAIN_EVENTS.contract_ending_soon, payload);
-      await this.admin.contract.update({
-        where: { id: c.id },
-        data: { endingSoonNotifiedAt: now },
-      });
-      notified += 1;
-    }
+        };
+        this.events.emit(DOMAIN_EVENTS.contract_ending_soon, payload);
+        await this.admin.contract.update({
+          where: { id: c.id },
+          data: { endingSoonNotifiedAt: now },
+        });
+        notified += 1;
+      },
+    );
     if (notified > 0) this.logger.log(`[contracts] ${notified} avisos de "vence pronto" emitidos`);
     return { notified };
   }

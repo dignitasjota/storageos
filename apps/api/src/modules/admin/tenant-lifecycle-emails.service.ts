@@ -234,7 +234,6 @@ export class TenantLifecycleEmailsService {
           },
         },
       },
-      take: 500,
     });
     let ended = 0;
     for (const t of tenants) {
@@ -358,7 +357,6 @@ export class TenantLifecycleEmailsService {
         subscription: { planId: free.id },
       },
       select: { id: true, name: true, freePlanEndsAt: true },
-      take: 500,
     });
     let moved = 0;
     for (const t of tenants) {
@@ -484,7 +482,6 @@ export class TenantLifecycleEmailsService {
         ...(billing?.ownTenantId ? { tenantId: { not: billing.ownTenantId } } : {}),
       },
       select: { tenantId: true, billingMode: true, tenant: { select: { name: true } } },
-      take: 500,
     });
     if (subs.length === 0) return 0;
     // Ya está pagando: orden de domiciliación firmada (la remesa aún no se ha
@@ -731,7 +728,6 @@ export class TenantLifecycleEmailsService {
         churnReason: 'nonpayment',
       },
       select: { id: true, name: true, canceledAt: true, updatedAt: true },
-      take: 500,
     });
     let count = 0;
     // Con una promesa de pago vigente no se le escribe por la suspensión.
@@ -1132,7 +1128,6 @@ export class TenantLifecycleEmailsService {
           },
         },
       },
-      take: 500,
     });
     const steps = [
       { type: 'activation_facility', after: 3, missing: (c: Counts) => c.facilities === 0 },
@@ -1303,7 +1298,6 @@ export class TenantLifecycleEmailsService {
         tenantLifecycleEmails: { select: { type: true } },
         users: { where: { role: 'owner', isActive: true }, select: { id: true }, take: 1 },
       },
-      take: 500,
     });
     let count = 0;
     for (const t of tenants) {
@@ -1362,7 +1356,6 @@ export class TenantLifecycleEmailsService {
         },
       },
       select: { id: true, slug: true },
-      take: 100,
     });
     let count = 0;
     for (const { id: tenantId, slug } of tenants) {
@@ -1418,7 +1411,6 @@ export class TenantLifecycleEmailsService {
         subscription: { select: { plan: { select: { name: true } } } },
         tenantLifecycleEmails: { select: { type: true, sentAt: true } },
       },
-      take: 500,
     });
     let count = 0;
     for (const t of tenants) {

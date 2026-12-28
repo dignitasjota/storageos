@@ -30,6 +30,7 @@ import {
   buildUnsubscribeToken,
   unsubscribeKey,
 } from '../../common/marketing/unsubscribe-token';
+import { afterId, sweepPages } from '../../common/sweep';
 import {
   extractBody,
   TENANT_SHELL_MARK,
@@ -406,39 +407,54 @@ export class CommunicationsService {
    * más de 30 días se omiten (una «nueva factura» de hace dos meses confunde).
    */
   async releaseHeld(): Promise<{ released: number; expired: number }> {
-    const held = await this.admin.communication.findMany({
-      where: { heldAt: { not: null }, status: 'pending', tenant: RELEASABLE_TENANT },
-      select: { id: true, tenantId: true, createdAt: true },
-      orderBy: { createdAt: 'asc' },
-      take: 500,
-    });
     let released = 0;
     let expired = 0;
     const cutoff = Date.now() - HELD_COMMUNICATION_MAX_AGE_MS;
-    for (const c of held) {
-      if (c.createdAt.getTime() < cutoff) {
-        const r = await this.admin.communication.updateMany({
-          where: { id: c.id, heldAt: { not: null }, status: 'pending' },
-          data: {
-            heldAt: null,
-            status: 'skipped',
-            errorMessage: 'No se envió: la cuenta estuvo suspendida más de 30 días',
-          },
-        });
-        expired += r.count;
-        continue;
-      }
-      const r = await this.admin.communication.updateMany({
-        where: { id: c.id, heldAt: { not: null }, status: 'pending' },
-        data: { heldAt: null },
-      });
-      if (r.count === 0) continue;
-      await this.queue.add(JOB_COMMUNICATIONS_DISPATCH, {
-        tenantId: c.tenantId,
-        communicationId: c.id,
-      } satisfies DispatchJobData);
-      released += 1;
-    }
+    await sweepPages(
+      {
+        logger: this.logger,
+        task: 'envíos retenidos',
+        maxMs: 30 * 60_000,
+        page: (after, take) =>
+          this.admin.communication.findMany({
+            where: {
+              ...afterId(after),
+              heldAt: { not: null },
+              status: 'pending',
+              tenant: RELEASABLE_TENANT,
+            },
+            select: { id: true, tenantId: true, createdAt: true },
+            orderBy: { id: 'asc' },
+            take,
+          }),
+      },
+      async (held) => {
+        for (const c of held) {
+          if (c.createdAt.getTime() < cutoff) {
+            const r = await this.admin.communication.updateMany({
+              where: { id: c.id, heldAt: { not: null }, status: 'pending' },
+              data: {
+                heldAt: null,
+                status: 'skipped',
+                errorMessage: 'No se envió: la cuenta estuvo suspendida más de 30 días',
+              },
+            });
+            expired += r.count;
+            continue;
+          }
+          const r = await this.admin.communication.updateMany({
+            where: { id: c.id, heldAt: { not: null }, status: 'pending' },
+            data: { heldAt: null },
+          });
+          if (r.count === 0) continue;
+          await this.queue.add(JOB_COMMUNICATIONS_DISPATCH, {
+            tenantId: c.tenantId,
+            communicationId: c.id,
+          } satisfies DispatchJobData);
+          released += 1;
+        }
+      },
+    );
     return { released, expired };
   }
 

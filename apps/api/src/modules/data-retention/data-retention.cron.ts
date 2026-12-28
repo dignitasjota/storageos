@@ -20,23 +20,29 @@ export class DataRetentionCron {
 
   @Cron('0 4 * * *', { name: 'data-retention.cleanup' })
   async dailyCleanup(): Promise<void> {
-    try {
-      await this.service.runCleanup();
-      await this.service.cleanupExpiredFiles();
-      await this.service.cleanupStaleInvitations();
-      await this.service.cleanupOrphanAttachments();
-      await this.service.cleanupOrphanPlatformMessageFiles();
-      await this.service.cleanupDeletedFacilityImages();
-      await this.service.cleanupCameraEvents();
-      await this.service.cleanupAlertHistory();
-      await this.service.anonymizeAbandonedBookings();
-      // La última: si falla, el resto de la limpieza ya está hecha.
-      await this.orphans.run();
-    } catch (err) {
-      this.logger.error(
-        `data-retention cleanup falló: ${(err as Error).message}`,
-        (err as Error).stack,
-      );
+    // Cada paso por separado: uno que falla no deja sin hacer los demás (varios
+    // cumplen un plazo legal). El de ficheros sueltos, el último.
+    const steps: [string, () => Promise<unknown>][] = [
+      ['registros', () => this.service.runCleanup()],
+      ['ficheros caducados', () => this.service.cleanupExpiredFiles()],
+      ['invitaciones', () => this.service.cleanupStaleInvitations()],
+      ['adjuntos sin enviar', () => this.service.cleanupOrphanAttachments()],
+      ['adjuntos del correo directo', () => this.service.cleanupOrphanPlatformMessageFiles()],
+      ['fotos de locales borrados', () => this.service.cleanupDeletedFacilityImages()],
+      ['eventos de cámara', () => this.service.cleanupCameraEvents()],
+      ['historial de avisos', () => this.service.cleanupAlertHistory()],
+      ['reservas sin firmar', () => this.service.anonymizeAbandonedBookings()],
+      ['ficheros sueltos', () => this.orphans.run()],
+    ];
+    for (const [name, run] of steps) {
+      try {
+        await run();
+      } catch (err) {
+        this.logger.error(
+          `data-retention (${name}) falló: ${(err as Error).message}`,
+          (err as Error).stack,
+        );
+      }
     }
   }
 }
