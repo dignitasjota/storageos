@@ -25,12 +25,11 @@ import {
   RedsysChargeService,
   savedCardFromNotification,
 } from '../../payments/redsys/redsys-charge.service';
+import { decideRedsysNotice, readRedsysRestResponse } from '../../payments/redsys/redsys-decision';
 import {
   decodeMerchantParameters,
   encodeMerchantParameters,
   generateRedsysOrder,
-  isApprovedDsResponse,
-  notificationMismatch,
   REDSYS_ENDPOINTS,
   REDSYS_REST_ENDPOINTS,
   REDSYS_SIGNATURE_VERSION,
@@ -766,34 +765,35 @@ export class PlatformRedsysService {
       );
       return;
     }
-    const dsResponse = params.Ds_Response ?? params.DS_RESPONSE ?? '';
-    const approved = isApprovedDsResponse(dsResponse);
+    const decision = decideRedsysNotice({
+      side: 'platform',
+      orderStatus: orderRow.status,
+      params,
+      amountCents: orderRow.amountCents,
+      cfg,
+    });
+    if (decision.action === 'ignore') return;
+    const { dsResponse } = decision;
 
     // Lo que dice el aviso tiene que ser lo de la orden (importe, comercio,
     // terminal y moneda; los que vengan).
-    if (approved) {
-      const mismatch = notificationMismatch(params, orderRow.amountCents, cfg);
-      if (mismatch) {
-        this.logger.error(`[redsys-platform] pedido ${order}: el aviso no cuadra (${mismatch})`);
-        await this.recordNotification(order, 'mismatch', true);
-        await this.notifyReview(
-          orderRow,
-          `El aviso del banco del pedido no cuadra con lo que se pidió (${mismatch}). No se ha registrado: compruébalo en el panel del banco.`,
-        );
-        return;
-      }
+    if (decision.action === 'mismatch') {
+      this.logger.error(
+        `[redsys-platform] pedido ${order}: el aviso no cuadra (${decision.mismatch})`,
+      );
+      await this.recordNotification(order, 'mismatch', true);
+      await this.notifyReview(
+        orderRow,
+        `El aviso del banco del pedido no cuadra con lo que se pidió (${decision.mismatch}). No se ha registrado: compruébalo en el panel del banco.`,
+      );
+      return;
     }
 
+    const approved = decision.action === 'approve';
     await this.recordNotification(order, approved ? 'approved' : 'denied', true);
     // Solo la primera notificación cambia el estado (Redsys puede reenviarla).
-    // `charging` = cobro automático cuya respuesta aún no ha llegado. Un aprobado
-    // sobre una orden denegada también vale: el titular puede reintentar en la
-    // página del banco con el mismo pedido y vale la primera autorización.
-    const fromStatuses = approved
-      ? ['pending', 'replaced', 'charging', 'failed']
-      : ['pending', 'replaced', 'charging'];
     const { count } = await this.admin.platformRedsysOrder.updateMany({
-      where: { order, status: { in: fromStatuses } },
+      where: { order, status: { in: decision.from } },
       data: {
         status: approved ? 'paid' : 'failed',
         dsResponse,
@@ -1876,29 +1876,31 @@ export class PlatformRedsysService {
       );
       return { approved: null, dsResponse: '' };
     }
-    if (json.errorCode) return { approved: false, dsResponse: json.errorCode };
-    if (!json.Ds_MerchantParameters || !json.Ds_Signature)
-      return { approved: null, dsResponse: '' };
-    const { valid, params: response } = verifyNotification(
-      json.Ds_MerchantParameters,
-      json.Ds_Signature,
-      cfg.secretKey,
-    );
-    if (!valid) return { approved: null, dsResponse: '' };
-    const dsResponse = response.Ds_Response ?? response.DS_RESPONSE ?? '';
-    // Sin un código de 4 cifras no se sabe qué pasó: sin respuesta fiable.
-    if (!/^\d{4}$/.test(dsResponse)) return { approved: null, dsResponse };
-    const approved = isApprovedDsResponse(dsResponse);
-    // Cobrado algo distinto de lo pedido: no se da por bueno (lo revisa el super
-    // admin, con el aviso del banco o al quedarse sin resolver).
-    const mismatch = approved
-      ? notificationMismatch(response, Number(params.DS_MERCHANT_AMOUNT), cfg)
-      : null;
-    if (mismatch) {
-      this.logger.error(`[redsys-platform] cobro ${order}: la respuesta no cuadra (${mismatch})`);
-      return { approved: null, dsResponse };
+    const read = readRedsysRestResponse({
+      body: json,
+      amountCents: Number(params.DS_MERCHANT_AMOUNT),
+      cfg,
+    });
+    switch (read.outcome) {
+      case 'error_code':
+        return { approved: false, dsResponse: read.code };
+      case 'approved':
+      case 'denied':
+        return { approved: read.outcome === 'approved', dsResponse: read.dsResponse };
+      // Cobrado algo distinto de lo pedido: no se da por bueno (lo revisa el
+      // super admin, con el aviso del banco o al quedarse sin resolver).
+      case 'mismatch':
+        this.logger.error(
+          `[redsys-platform] cobro ${order}: la respuesta no cuadra (${read.mismatch})`,
+        );
+        return { approved: null, dsResponse: read.dsResponse };
+      case 'unknown':
+        // Una respuesta ilegible o vacía sale como error del intento (la tarea
+        // del cobro automático avisa); el pedido queda `charging`.
+        if (read.reason === 'unreadable') throw read.error;
+        if (read.reason === 'empty') throw new Error('El banco devolvió una respuesta vacía');
+        return { approved: null, dsResponse: read.reason === 'no_code' ? read.dsResponse : '' };
     }
-    return { approved, dsResponse };
   }
 
   /**

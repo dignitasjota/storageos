@@ -8,6 +8,7 @@ import { PrismaService } from '../../database/prisma.service';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { PaymentsService } from '../payments.service';
 
+import { REDSYS_NOTICE_RULES } from './redsys-decision';
 import { mismatchReason } from './redsys-review';
 
 /** Una orden que lleva este tiempo aplicándose se quedó a medias: se retoma. */
@@ -69,15 +70,7 @@ export class RedsysOrdersService {
     const { count } = await this.prisma.withTenant(
       (tx) =>
         tx.redsysOrder.updateMany({
-          // `charging` = cobro con tarjeta guardada cuya respuesta se perdió;
-          // `expired` = esa orden se dio por no cobrada y luego llega el aviso;
-          // `replaced` = orden sustituida por otra con el importe actualizado;
-          // `failed` = el titular reintenta en la página del banco con el mismo
-          // pedido; `review` = llegó antes un aviso que no cuadraba.
-          where: {
-            order,
-            status: { in: ['pending', 'charging', 'expired', 'replaced', 'failed', 'review'] },
-          },
+          where: { order, status: { in: [...REDSYS_NOTICE_RULES.tenant.approvedFrom] } },
           data: {
             status: 'applying',
             applyingAt: now,
@@ -105,10 +98,7 @@ export class RedsysOrdersService {
     await this.prisma.withTenant(
       (tx) =>
         tx.redsysOrder.updateMany({
-          where: {
-            order,
-            status: { in: ['pending', 'charging', 'expired', 'replaced', 'failed'] },
-          },
+          where: { order, status: { in: [...REDSYS_NOTICE_RULES.tenant.mismatchFrom] } },
           data: {
             status: 'review',
             paidAt: new Date(),

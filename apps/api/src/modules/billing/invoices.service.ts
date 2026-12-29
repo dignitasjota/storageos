@@ -687,13 +687,6 @@ export class InvoicesService {
         // En draft NO se asigna invoiceNumber; se asigna al issue.
         const placeholderNumber = draftPlaceholderNumber();
         const baseNotes = args.input.notes?.trim();
-        // Si es F2 con justificacion, anotamos el motivo como prefijo del
-        // campo notes para que quede trazable (no anadimos columna nueva,
-        // por decision de modelo: F2 se deriva siempre de `invoice_type`).
-        const finalNotes =
-          invoiceType === 'F2' && args.input.simplifiedJustification
-            ? `[F2:${args.input.simplifiedJustification}]${baseNotes ? ` ${baseNotes}` : ''}`
-            : baseNotes || null;
         const row = await tx.invoice.create({
           data: {
             tenantId: args.tenantId,
@@ -713,7 +706,11 @@ export class InvoicesService {
             subtotal,
             taxAmount,
             total,
-            notes: finalNotes,
+            notes: baseNotes || null,
+            internalNotes: args.input.internalNotes?.trim() || null,
+            ...(invoiceType === 'F2' && args.input.simplifiedJustification
+              ? { simplifiedJustification: args.input.simplifiedJustification }
+              : {}),
             verifactuMode: args.input.verifactuMode,
             ...(args.consumedBenefits
               ? { consumedBenefits: args.consumedBenefits as Prisma.InputJsonValue }
@@ -801,12 +798,21 @@ export class InvoicesService {
         message: 'Las líneas solo se cambian en un borrador',
       });
     }
-    // Una simplificada editada sigue dentro de su límite (el motivo va en las notas).
+    // Una simplificada editada sigue dentro de su límite.
     if (args.input.items !== undefined && existing.invoiceType === 'F2') {
       this.assertSimplifiedLimit(
         this.computeTotals(args.input.items).total,
-        (existing.notes ?? '').startsWith('[F2:'),
+        existing.simplifiedJustification !== null,
       );
+    }
+    // Las notas salen en la factura: emitida, su texto ya no cambia.
+    const notes = args.input.notes === undefined ? undefined : args.input.notes.trim() || null;
+    if (existing.status !== 'draft' && notes !== undefined && notes !== existing.notes) {
+      throw new BadRequestException({
+        code: 'invoice_notes_locked',
+        message:
+          'Las notas de una factura emitida no se cambian; usa las notas internas, que no salen en ella.',
+      });
     }
     // Vencimiento de una factura ya emitida: solo si se está cobrando, y con
     // motivo (queda en el registro de actividad).
@@ -856,8 +862,11 @@ export class InvoicesService {
           });
         }
       }
-      if (args.input.notes !== undefined) {
-        data.notes = args.input.notes?.trim() || null;
+      if (notes !== undefined && existing.status === 'draft') {
+        data.notes = notes;
+      }
+      if (args.input.internalNotes !== undefined) {
+        data.internalNotes = args.input.internalNotes.trim() || null;
       }
       if (args.input.items !== undefined) {
         const totals = this.computeTotals(args.input.items);
@@ -898,6 +907,12 @@ export class InvoicesService {
       userAgent: args.meta.userAgent ?? null,
     });
     return this.toDto(updated);
+  }
+
+  /** Hoy en la zona del negocio, para una fecha de emisión. */
+  private async tenantDay(tx: Prisma.TransactionClient): Promise<Date> {
+    const tenant = await tx.tenant.findFirst({ select: { timezone: true } });
+    return todayInTimezone(tenant?.timezone ?? 'Europe/Madrid');
   }
 
   /** Factura simplificada: hasta 400 €, o hasta 3.000 € con un motivo (RD 1619/2012). */
@@ -1084,6 +1099,9 @@ export class InvoicesService {
       });
     }
     this.assertTransition(existing.status as InvoiceStatusValue, 'issued');
+    if (existing.invoiceType === 'F2') {
+      this.assertSimplifiedLimit(Number(existing.total), existing.simplifiedJustification !== null);
+    }
 
     // Modo Holded: Holded numera la factura y la registra en Veri*Factu. Se
     // emite allí primero (fuera de la transacción: es una llamada externa) y
@@ -2903,7 +2921,8 @@ export class InvoicesService {
           ? { status: 'draft' as const, issueOnPayment: true }
           : {
               status: 'issued' as const,
-              issueDate: new Date(),
+              // El día del negocio, no el de UTC.
+              issueDate: await this.tenantDay(tx),
               ...(await frozenParties(tx, {
                 tenantId: args.tenantId,
                 ownerId: ownerOfContract?.ownerId ?? null,
@@ -3105,8 +3124,9 @@ export class InvoicesService {
   /**
    * «Anular saldo»: un saldo del sistema anterior que ya no se debe (se pagó
    * allí, se perdonó, era un error). Sin rectificativa: no es una factura. Sin
-   * cobros queda anulado; con cobros, lo cobrado se queda y el resto se da por
-   * saldado (el total baja a lo cobrado). Siempre con motivo.
+   * cobros queda anulado; con cobros, lo cobrado se queda y el resto se salda
+   * con una compensación (no es dinero cobrado). Los importes y las líneas del
+   * saldo no se tocan. Siempre con motivo.
    */
   private async cancelLegacyBalance(args: {
     tenantId: string;
@@ -3151,14 +3171,29 @@ export class InvoicesService {
       });
       const paid = Number(fresh.amountPaid);
       const now = new Date();
+      const writtenOffCents = toCents(fresh.total) - toCents(fresh.amountPaid);
+      if (paid > 0 && writtenOffCents > 0) {
+        await tx.payment.create({
+          data: {
+            tenantId: args.tenantId,
+            invoiceId: args.invoiceId,
+            customerId: fresh.customerId,
+            amount: writtenOffCents / 100,
+            methodType: 'credit_note',
+            gateway: 'manual',
+            status: 'succeeded',
+            paidAt: now,
+            notes: `Saldo anulado: ${reason}`,
+          },
+        });
+      }
       return tx.invoice.update({
         where: { id: args.invoiceId },
         data:
           paid > 0
             ? {
                 // Lo cobrado se queda; lo demás ya no se debe.
-                total: paid,
-                subtotal: paid,
+                amountPaid: fresh.total,
                 status: 'paid',
                 paidAt: fresh.paidAt ?? now,
                 voidedAt: now,
@@ -3298,6 +3333,7 @@ export class InvoicesService {
         },
       });
       const out: string[] = [];
+      const today = await this.tenantDay(tx);
       for (const r of pending) {
         const parties = await frozenParties(tx, {
           tenantId,
@@ -3308,7 +3344,7 @@ export class InvoicesService {
           where: { id: r.id, status: 'draft' },
           data: {
             status: 'issued',
-            issueDate: new Date(),
+            issueDate: today,
             dueDate: r.dueDate ?? r.bundledWithInvoice?.dueDate ?? null,
             ...parties,
           },
@@ -6139,6 +6175,8 @@ export class InvoicesService {
       currency: row.currency,
       hasPdf: !!row.pdfUrl,
       notes: row.notes,
+      internalNotes: row.internalNotes,
+      simplifiedJustification: row.simplifiedJustification,
       hash: row.hash,
       previousHash: row.previousHash,
       qrCodeUrl: row.qrCodeUrl,
