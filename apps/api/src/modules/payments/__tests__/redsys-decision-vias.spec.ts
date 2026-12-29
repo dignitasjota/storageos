@@ -100,6 +100,7 @@ async function tenantNotice(current: Row, notice: Notice) {
     {} as never,
     {} as never,
     orders,
+    {} as never,
   );
   await service.handleNotification(notification(notice));
   return {
