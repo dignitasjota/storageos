@@ -24,7 +24,7 @@ SaaS multi-tenant para la gestión integral de locales de self-storage.
 
 ## Requisitos
 
-- Node.js **20.18.x** (ver `.nvmrc`)
+- Node.js **24.x** (ver `.nvmrc`)
 - pnpm **9.x** (vía Corepack: `corepack enable`)
 - Docker + Docker Compose
 

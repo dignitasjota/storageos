@@ -61,7 +61,7 @@
     "@storageos/tailwind-config": "workspace:*",
     "@storageos/tsconfig": "workspace:*",
     "@tanstack/react-query-devtools": "^5.66.0",
-    "@types/node": "^22.10.2",
+    "@types/node": "^24.0.0",
     "@types/react": "^19.0.2",
     "@types/react-dom": "^19.0.2",
     "autoprefixer": "^10.4.20",
