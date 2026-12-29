@@ -7,7 +7,7 @@ import { createPrismaClient } from '../src/prisma-client';
 
 /**
  * Las copias no guardan los privilegios del rol de la aplicación: al restaurar,
- * `scripts/restore.sh` los reaplica con `scripts/app-role-privileges.sql`. Esta
+ * `restore-db` (deploy/backup) los reaplica con `scripts/app-role-privileges.sql`. Esta
  * prueba obliga a que ese fichero diga lo mismo que las migraciones.
  *
  * Si falla tras una migración con `REVOKE … FROM storageos_app`, añade la tabla
