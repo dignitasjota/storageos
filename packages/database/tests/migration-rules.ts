@@ -4,7 +4,7 @@
  */
 
 /** Las que ya existían al fijar las reglas: aplicadas en producción, no se tocan. */
-export const BASELINE = '20270723100000_automation_run_idempotency';
+export const BASELINE = '20270725100000_invoice_notes_fields';
 
 /** Marcas repetidas que ya están aplicadas. */
 export const KNOWN_DUPLICATE_TIMESTAMPS = ['20270210100000', '20270402100000', '20270622100000'];
