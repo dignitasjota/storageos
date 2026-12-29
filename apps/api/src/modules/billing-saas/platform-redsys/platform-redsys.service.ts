@@ -765,12 +765,10 @@ export class PlatformRedsysService {
     }
     const decision = decideRedsysNotice({
       side: 'platform',
-      orderStatus: orderRow.status,
       params,
       amountCents: orderRow.amountCents,
       cfg,
     });
-    if (decision.action === 'ignore') return;
     const { dsResponse } = decision;
 
     // Lo que dice el aviso tiene que ser lo de la orden (importe, comercio,

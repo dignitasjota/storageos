@@ -1,6 +1,5 @@
 import {
   decideRedsysNotice,
-  isRedsysNoticeClosed,
   readRedsysRestResponse,
   REDSYS_NOTICE_RULES,
   type RedsysSide,
@@ -11,38 +10,31 @@ const KEY = Buffer.alloc(24, 7).toString('base64');
 const cfg = { merchantCode: '999008881', terminal: '1', secretKey: KEY };
 
 describe('decideRedsysNotice', () => {
-  // [lado, estado de la orden, parámetros del aviso, acción]
-  const cases: [RedsysSide, string, Record<string, string>, string][] = [
-    ['tenant', 'pending', { Ds_Response: '0000' }, 'approve'],
-    ['tenant', 'pending', { DS_RESPONSE: '0099' }, 'approve'],
-    ['tenant', 'pending', { Ds_Response: '0100' }, 'deny'],
-    ['tenant', 'pending', {}, 'deny'],
-    ['tenant', 'pending', { Ds_Response: '0000', Ds_Amount: '1' }, 'mismatch'],
-    ['tenant', 'pending', { Ds_Response: '0190', Ds_Amount: '1' }, 'deny'],
-    ['tenant', 'paid', { Ds_Response: '0000' }, 'ignore'],
-    ['platform', 'paid', { Ds_Response: '0000' }, 'approve'],
-    ['platform', 'paid', { Ds_Response: '0000', Ds_Amount: '1' }, 'mismatch'],
-    ['platform', 'failed', { Ds_Response: '0190' }, 'deny'],
+  // [lado, parámetros del aviso, acción]
+  const cases: [RedsysSide, Record<string, string>, string][] = [
+    ['tenant', { Ds_Response: '0000' }, 'approve'],
+    ['tenant', { DS_RESPONSE: '0099' }, 'approve'],
+    ['tenant', { Ds_Response: '0100' }, 'deny'],
+    ['tenant', {}, 'deny'],
+    ['tenant', { Ds_Response: '0000', Ds_Amount: '1' }, 'mismatch'],
+    ['tenant', { Ds_Response: '0190', Ds_Amount: '1' }, 'deny'],
+    ['platform', { Ds_Response: '0000' }, 'approve'],
+    ['platform', { Ds_Response: '0000', Ds_Amount: '1' }, 'mismatch'],
+    ['platform', { Ds_Response: '0190' }, 'deny'],
   ];
-  it.each(cases)('%s, orden %s, %j → %s', (side, orderStatus, params, action) => {
-    const decision = decideRedsysNotice({ side, orderStatus, params, amountCents: 500, cfg });
-    expect(decision.action).toBe(action);
+  it.each(cases)('%s, %j → %s', (side, params, action) => {
+    expect(decideRedsysNotice({ side, params, amountCents: 500, cfg }).action).toBe(action);
   });
 
   it.each(['tenant', 'platform'] as const)('%s: cada acción lleva sus estados', (side) => {
     const rules = REDSYS_NOTICE_RULES[side];
     const decide = (params: Record<string, string>) =>
-      decideRedsysNotice({ side, orderStatus: 'pending', params, amountCents: 500, cfg });
+      decideRedsysNotice({ side, params, amountCents: 500, cfg });
     expect(decide({ Ds_Response: '0000' })).toMatchObject({ from: rules.approvedFrom });
     expect(decide({ Ds_Response: '0190' })).toMatchObject({ from: rules.deniedFrom });
     expect(decide({ Ds_Response: '0000', Ds_Amount: '1' })).toMatchObject({
       from: rules.mismatchFrom,
     });
-  });
-
-  it('solo los negocios cierran una orden pagada antes de mirar el aviso', () => {
-    expect(isRedsysNoticeClosed('tenant', 'paid')).toBe(true);
-    expect(isRedsysNoticeClosed('platform', 'paid')).toBe(false);
   });
 });
 

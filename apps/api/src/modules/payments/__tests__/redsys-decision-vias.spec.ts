@@ -91,6 +91,7 @@ async function tenantNotice(current: Row, notice: Notice) {
   const orders = new RedsysOrdersService(prisma as never, {} as never, {} as never);
   const apply = jest.spyOn(orders, 'apply').mockResolvedValue(true);
   const review = jest.spyOn(orders, 'notifyReview').mockResolvedValue(undefined);
+  const afterDenial = jest.spyOn(orders, 'notifyApprovedAfterDenial').mockResolvedValue(undefined);
   const service = new RedsysService(
     { redsysOrder, payment: { count: async () => 0 } } as never,
     prisma as never,
@@ -105,7 +106,7 @@ async function tenantNotice(current: Row, notice: Notice) {
   return {
     status: current.status,
     applied: apply.mock.calls.length,
-    review: review.mock.calls.length,
+    review: review.mock.calls.length + afterDenial.mock.calls.length,
   };
 }
 
@@ -144,9 +145,11 @@ async function platformNotice(current: Row, notice: Notice) {
 describe('Redsys de los negocios: aviso del banco según el estado de la orden', () => {
   // [estado, aviso, estado final, se aplica, se avisa al equipo]
   const cases: [string, Notice, string, number, number][] = [
-    ...['pending', 'charging', 'expired', 'replaced', 'failed', 'review'].map(
+    ...['pending', 'charging', 'expired', 'replaced', 'review'].map(
       (s): [string, Notice, string, number, number] => [s, 'approved', 'applying', 1, 0],
     ),
+    // Aprobado sobre denegado: se aplica y se avisa.
+    ['failed', 'approved', 'applying', 1, 1],
     ['applying', 'approved', 'applying', 0, 0],
     ['paid', 'approved', 'paid', 0, 0],
     ...['pending', 'charging', 'expired', 'replaced'].map(
@@ -160,10 +163,31 @@ describe('Redsys de los negocios: aviso del banco según el estado de la orden',
     ),
     ['review', 'mismatch', 'review', 0, 1],
     ['applying', 'mismatch', 'applying', 0, 1],
-    ['paid', 'mismatch', 'paid', 0, 0],
+    // Pagada y el reenvío no cuadra: sigue pagada y se avisa.
+    ['paid', 'mismatch', 'paid', 0, 1],
   ];
   it.each(cases)('%s + %s → %s', async (from, notice, status, applied, review) => {
     expect(await tenantNotice(row(from), notice)).toEqual({ status, applied, review });
+  });
+
+  it('un reenvío de una orden pagada que no se puede comprobar no lanza', async () => {
+    const current = row('paid', { amountCents: AMOUNT });
+    const service = new RedsysService(
+      { redsysOrder: table(current) } as never,
+      {} as never,
+      {
+        getResolved: async () => {
+          throw new Error('clave ilegible');
+        },
+      } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    await expect(service.handleNotification(notification('approved'))).resolves.toBeUndefined();
+    expect(current.status).toBe('paid');
   });
 
   it('una orden que se quedó aplicándose se retoma con otro aviso aprobado', async () => {
