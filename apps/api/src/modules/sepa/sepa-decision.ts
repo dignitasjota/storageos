@@ -109,6 +109,14 @@ export function decideSepaBankAction(rejected: boolean, item: SepaBankItem | nul
   return 'already';
 }
 
+/**
+ * ¿Vuelve el mandato a presentarse como primero? Solo si lo devuelto era su
+ * primer cobro y no le queda ningún otro cobrado.
+ */
+export function mandateGoesBackToFirst(sequenceType: string, otherCollected: number): boolean {
+  return sequenceType === 'FRST' && otherCollected === 0;
+}
+
 /** Antes del día del cargo no se registra el resultado de una remesa. */
 export function isBeforeCollectionDay(
   remittanceStatus: string,

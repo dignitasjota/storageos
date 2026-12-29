@@ -24,6 +24,7 @@ import {
   decideSepaBankAction,
   isBeforeCollectionDay,
   isWholeRejected,
+  mandateGoesBackToFirst,
   wholeRejectedEntries,
 } from '../../sepa/sepa-decision';
 import { isRejectedStatus, parsePain002 } from '../../sepa/sepa-pain002';
@@ -1616,7 +1617,7 @@ export class PlatformSepaRemittanceService {
         const otherCollected = await tx.platformSepaRemittanceItem.count({
           where: { mandateId: row.mandateId, itemStatus: 'collected' },
         });
-        if (otherCollected === 0) {
+        if (mandateGoesBackToFirst(row.sequenceType, otherCollected)) {
           await tx.platformSepaMandate.updateMany({
             where: { id: row.mandateId, status: 'active' },
             data: { sequenceType: 'FRST' },

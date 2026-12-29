@@ -4,6 +4,7 @@ import {
   decideSepaBankAction,
   isBeforeCollectionDay,
   isWholeRejected,
+  mandateGoesBackToFirst,
   wholeRejectedEntries,
   type SepaBankItem,
 } from '../sepa-decision';
@@ -95,5 +96,15 @@ describe('bankReason', () => {
       detail: 'ZZ99',
     });
     expect(bankReason({ code: null, text: null })).toMatchObject({ returnCode: null, detail: '' });
+  });
+});
+
+describe('mandateGoesBackToFirst', () => {
+  it.each([
+    ['FRST', 0, true],
+    ['FRST', 1, false],
+    ['RCUR', 0, false],
+  ])('%s con %s cobrados → %s', (sequenceType, others, expected) => {
+    expect(mandateGoesBackToFirst(sequenceType, others)).toBe(expected);
   });
 });

@@ -1,3 +1,5 @@
+import { mandateGoesBackToFirst } from './sepa-decision';
+
 import type { Prisma } from '@storageos/database';
 
 /**
@@ -29,7 +31,7 @@ export async function markSepaItemReturned(
   const stillCollected = await tx.sepaRemittanceItem.count({
     where: { mandateId: item.mandateId, status: 'collected' },
   });
-  if (stillCollected === 0) {
+  if (mandateGoesBackToFirst(item.sequenceType, stillCollected)) {
     await tx.sepaMandate.updateMany({
       where: { id: item.mandateId, status: 'active' },
       data: { sequenceType: 'FRST' },
