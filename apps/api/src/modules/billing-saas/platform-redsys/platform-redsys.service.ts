@@ -1572,6 +1572,7 @@ export class PlatformRedsysService {
 
     let approved: boolean | null;
     let dsResponse = '';
+    let mismatch: string | undefined;
     if (this.stub) {
       approved = identifier.startsWith('stub-noresponse')
         ? null
@@ -1596,8 +1597,19 @@ export class PlatformRedsysService {
       });
       approved = res.approved;
       dsResponse = res.dsResponse;
+      mismatch = res.mismatch;
     }
-    if (approved === null) return 'unknown';
+    if (approved === null) {
+      // Cobrado algo distinto de lo pedido: se avisa ya (el pedido sigue
+      // `charging`, así que no se vuelve a cobrar).
+      if (mismatch) {
+        await this.notifyReview(
+          orderRow,
+          `El banco contestó al cobro con tarjeta guardada con datos que no cuadran con lo que se pidió (${mismatch}). No se ha registrado: compruébalo en el panel del banco y resuélvelo en «Hoy».`,
+        );
+      }
+      return 'unknown';
+    }
 
     const { count } = await this.admin.platformRedsysOrder.updateMany({
       where: { order, status: 'charging' },
@@ -1849,7 +1861,7 @@ export class PlatformRedsysService {
   private async callRest(
     cfg: ResolvedSettings,
     params: Record<string, string>,
-  ): Promise<{ approved: boolean | null; dsResponse: string }> {
+  ): Promise<{ approved: boolean | null; dsResponse: string; mismatch?: string }> {
     const order = params.DS_MERCHANT_ORDER ?? '';
     const merchantParameters = encodeMerchantParameters(params);
     let json: Record<string, string>;
@@ -1888,12 +1900,13 @@ export class PlatformRedsysService {
         this.logger.error(
           `[redsys-platform] cobro ${order}: la respuesta no cuadra (${read.mismatch})`,
         );
-        return { approved: null, dsResponse: read.dsResponse };
+        return { approved: null, dsResponse: read.dsResponse, mismatch: read.mismatch };
       case 'unknown':
-        // Una respuesta ilegible o vacía sale como error del intento (la tarea
-        // del cobro automático avisa); el pedido queda `charging`.
-        if (read.reason === 'unreadable') throw read.error;
-        if (read.reason === 'empty') throw new Error('El banco devolvió una respuesta vacía');
+        // Sin una respuesta que se pueda leer no se sabe si el banco cobró: el
+        // pedido queda `charging`, igual que sin respuesta.
+        if (read.reason === 'unreadable' || read.reason === 'empty') {
+          this.logger.error(`[redsys-platform] respuesta ilegible del cobro ${order}`);
+        }
         return { approved: null, dsResponse: read.reason === 'no_code' ? read.dsResponse : '' };
     }
   }
