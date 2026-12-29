@@ -42,7 +42,8 @@ function tenantService(items: Item[]) {
       updateMany: async () => ({ count: 1 }),
     },
     sepaRemittanceItem: {
-      findMany: async () => items,
+      findMany: async ({ where }: { where: { status?: { in: string[] } } }) =>
+        where.status ? items.filter((i) => where.status!.in.includes(i.status)) : items,
       findFirst: async ({ where }: { where: { endToEndId: string } }) =>
         items.find((i) => i.endToEndId === where.endToEndId) ?? null,
       updateMany: async () => ({ count: 1 }),
@@ -150,11 +151,16 @@ describe('Respuesta del banco a una remesa de un negocio', () => {
     });
   });
 
-  it('remesa rechazada entera sin listar adeudos: todos los de la remesa', async () => {
-    const items = [item('pending'), item('cancelled', { id: 'i2', endToEndId: 'E2E-2' })];
+  it('remesa rechazada entera sin listar adeudos: solo los vivos', async () => {
+    const items = [
+      item('pending'),
+      item('cancelled', { id: 'i2', endToEndId: 'E2E-2' }),
+      item('unapplied', { id: 'i3', endToEndId: 'E2E-3' }),
+    ];
     expect(await tenantResponse(items, report('', 'RJCT'))).toMatchObject({
       rejected: 1,
-      already: 1,
+      returned: 1,
+      already: 0,
     });
   });
 });

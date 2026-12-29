@@ -35,6 +35,12 @@ export function bankEntries(report: Pain002Report): BankEntry[] {
 }
 
 /**
+ * Adeudos a los que afecta un rechazo sin lista: los que siguen vivos
+ * (`unapplied` solo existe en los negocios: cobrado y sin aplicar).
+ */
+export const WHOLE_REJECTION_STATUSES = ['pending', 'collected', 'unapplied'] as const;
+
+/**
  * Las referencias de un rechazo que no lista los adeudos: las de `items` que
  * caen en la remesa o en el bloque rechazado.
  */

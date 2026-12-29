@@ -63,6 +63,7 @@ import {
   isBeforeCollectionDay,
   isWholeRejected,
   REMITTANCE_RESUME_AFTER_MS,
+  WHOLE_REJECTION_STATUSES,
   wholeRejectedEntries,
 } from './sepa-decision';
 import { markSepaItemReturned } from './sepa-items';
@@ -1421,7 +1422,7 @@ export class SepaService {
       const all = await this.prisma.withTenant(
         (tx) =>
           tx.sepaRemittanceItem.findMany({
-            where: { remittanceId: remittance.id },
+            where: { remittanceId: remittance.id, status: { in: [...WHOLE_REJECTION_STATUSES] } },
             select: { endToEndId: true, sequenceType: true },
           }),
         tenantId,
