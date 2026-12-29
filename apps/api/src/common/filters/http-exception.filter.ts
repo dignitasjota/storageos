@@ -9,6 +9,7 @@ import {
 import * as Sentry from '@sentry/nestjs';
 import { ZodError } from 'zod';
 
+import { logContext } from '../logging/request-context';
 import { sanitizeUrl } from '../logging/sanitize';
 
 import { GENERIC_VALIDATION_MESSAGES, readableValidationMessage } from './validation-message';
@@ -26,6 +27,11 @@ const STATUS_TEXT: Record<number, string> = {
   500: 'Internal Server Error',
   503: 'Service Unavailable',
 };
+
+function requestIdOf(request: Request): string | undefined {
+  const id = (request as { id?: unknown }).id;
+  return typeof id === 'string' ? id : undefined;
+}
 
 function statusText(status: number): string {
   return STATUS_TEXT[status] ?? HttpStatus[status] ?? 'Error';
@@ -113,14 +119,23 @@ export class HttpExceptionFilter implements ExceptionFilter {
       // Errores inesperados a Sentry (no-op sin SENTRY_DSN). Los 4xx son
       // flujo de negocio y no se reportan.
       Sentry.captureException(exception, {
+        tags: logContext(),
         extra: { method: request.method, url: sanitizeUrl(request.url) },
       });
     }
 
+    // Con un fallo del servidor el usuario ve un código con el que buscarlo en
+    // el registro; los demás errores no cambian.
+    const requestId = normalized.statusCode >= 500 ? requestIdOf(request) : undefined;
+
     response.status(normalized.statusCode).json({
       statusCode: normalized.statusCode,
       error: normalized.error,
-      message: normalized.message,
+      message:
+        requestId && normalized.statusCode === HttpStatus.INTERNAL_SERVER_ERROR
+          ? `${normalized.message} (código: ${requestId})`
+          : normalized.message,
+      ...(requestId ? { requestId } : {}),
       ...(normalized.details ? { details: normalized.details } : {}),
       ...(normalized.code ? { code: normalized.code } : {}),
     });

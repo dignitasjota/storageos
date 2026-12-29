@@ -47,6 +47,7 @@ Expón Grafana (`grafana:3000`) con un Proxy Host propio en NPM
 | Variable               | Obligatoria | Descripción                                           |
 | ---------------------- | ----------- | ----------------------------------------------------- |
 | `GF_ADMIN_PASSWORD`    | sí          | Password del admin de Grafana (usuario `admin`).      |
+| `GRAFANA_DB_PASSWORD`  | para BD     | Contraseña del rol de solo lectura de Postgres.       |
 | `GF_SERVER_ROOT_URL`   | recomendada | URL pública de Grafana (enlaces correctos en emails). |
 | `GF_ALERT_EMAIL`       | recomendada | Destino de las alertas. Cae a `SECURITY_ALERT_EMAIL`. |
 | `GF_SMTP_ENABLED`      | para email  | `true` para que Grafana envíe los emails de alerta.   |
@@ -55,8 +56,10 @@ Expón Grafana (`grafana:3000`) con un Proxy Host propio en NPM
 | `GF_SMTP_PASSWORD`     | para email  | Password / API key SMTP.                              |
 | `GF_SMTP_FROM_ADDRESS` | para email  | Remitente de las alertas.                             |
 
-El datasource Postgres reutiliza `POSTGRES_USER` / `POSTGRES_PASSWORD` /
-`POSTGRES_DB` (solo lectura; los paneles solo ejecutan `SELECT`).
+El datasource Postgres entra con el rol `storageos_grafana`, que solo puede leer
+`security_events` y `super_admin_audit_logs`. Define `GRAFANA_DB_PASSWORD` en el
+stack: el servicio `bootstrap` crea el rol (o le cambia la contraseña) al
+desplegar. Sin la variable, los paneles de Postgres no cargan.
 
 ## Dashboard
 

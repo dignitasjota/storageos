@@ -20,6 +20,7 @@ import { backupProblems } from './backup-watch';
 import { ChatAlertsService } from './chat-alerts.service';
 import { PlatformAlertsService } from './platform-alerts.service';
 import { QueueInspectorService, REDIS_WARN_PCT } from './queue-inspector.service';
+import { capacityProblems, SystemCapacityService } from './system-capacity.service';
 import { SystemMaintenanceService } from './system-maintenance.service';
 import { queueProblems, type SystemProblem } from './system-watch-queues';
 
@@ -49,14 +50,16 @@ const OWN_FAILURE_NOTICE = new Set(['webhooks.deliveries.cleanup']);
 /** Lo que no se puede comprobar con Redis caído: no se da por resuelto. */
 const NEEDS_REDIS = /^system:(worker$|worker-restarts$|redis-memory$|queue-)/;
 /** Los problemas de tareas se resuelven en un solo mensaje. */
-const SINGLE_RESOLVE = /^system:(worker$|worker-restarts$|redis$|redis-memory$|minio$|queue-)/;
+const SINGLE_RESOLVE =
+  /^system:(worker$|worker-restarts$|redis$|redis-memory$|minio$|disk$|memory$|queue-)/;
 
 /**
  * En modo mantenimiento no avisa, ni abre ni cierra problemas: lo que siga mal
  * al terminar se avisa entonces.
  *
  * Avisa por los canales del super admin si el worker no late, Redis no responde
- * o está casi lleno, MinIO no contesta, una cola se queda atrás o una tarea
+ * o está casi lleno, MinIO no contesta, el disco o la memoria del servidor se
+ * acaban, una cola se queda atrás o una tarea
  * falla, se atrasa o se pierde. Corre en el API y no depende del worker para
  * nada: el push sale desde aquí y, sin emails en Alertas, el correo va a los
  * super admins.
@@ -76,6 +79,7 @@ export class SystemWatchService {
     private readonly inspector: QueueInspectorService,
     private readonly files: FilesService,
     private readonly maintenance: SystemMaintenanceService,
+    private readonly capacity: SystemCapacityService,
   ) {}
 
   async check(now = new Date()): Promise<{ problems: string[] }> {
@@ -168,6 +172,7 @@ export class SystemWatchService {
     }
     const minio = await this.minioProblem();
     if (minio) present.push(minio);
+    present.push(...capacityProblems(await this.capacity.read()));
     present.push(...(await this.backups(now)));
 
     // Es crítico: aunque se hayan quitado los recordatorios, se repite.

@@ -12,8 +12,9 @@ datasources:
       maxLines: 1000
 
   # Postgres para dashboards sobre tablas globales (security_events,
-  # super_admin_audit_logs). Solo lectura desde Grafana (los paneles solo
-  # ejecutan SELECT). Credenciales por variables de entorno del servicio.
+  # super_admin_audit_logs). Con un rol que solo puede leer esas dos tablas
+  # (`storageos_grafana`, lo crea `bootstrap`). Credenciales por variables de
+  # entorno del servicio.
   - name: Postgres
     type: postgres
     uid: postgres

@@ -5,8 +5,9 @@ name: Imágenes Docker (GHCR)
 # en el VPS (4 GB) lo dejaba sin memoria y tumbaba la web durante el despliegue.
 #
 # - En cada push a `main` (cada PR fusionada): compila y sube
-#   `ghcr.io/dignitasjota/storageos-<servicio>:latest` y `:sha-<commit>`.
-#   Al terminar bien, `deploy.yml` avisa a Portainer para que las descargue.
+#   `ghcr.io/dignitasjota/storageos-<servicio>:sha-<commit>` y, solo cuando están
+#   todas, mueve `latest` a ese commit (nunca quedan mezcladas dos versiones).
+#   El redespliegue es a mano desde Portainer (docs/DEPLOYMENT.md).
 # - En una PR que toca los Dockerfiles, las dependencias o este flujo: solo
 #   compila (no sube nada), para no descubrir un Dockerfile roto tras fusionar.
 #
@@ -25,6 +26,7 @@ on:
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
       - '.github/workflows/images.yml'
+      - '.github/workflows/images-build.yml'
       - 'deploy/wg-hub/**'
       - 'deploy/backup/**'
       - 'scripts/app-role-privileges.sql'
@@ -32,7 +34,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 # En main no se cancela una compilación a medias (dejaría `latest` de una
 # imagen nueva y otra vieja): las siguientes esperan. En una PR, sí.
@@ -41,70 +42,40 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
-    name: Imagen ${{ matrix.service }}
+  comprobar:
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/images-build.yml
+    with:
+      push: false
+
+  publicar:
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/images-build.yml
+    with:
+      push: true
+
+  etiquetar:
+    name: Mover latest
+    needs: publicar
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: true
-      matrix:
-        include:
-          - service: api
-            build_args: ''
-          - service: worker
-            # La versión desplegada: el worker comprueba las webs tras cada despliegue.
-            build_args: |
-              APP_VERSION=${{ github.sha }}
-          - service: web
-            build_args: |
-              NEXT_PUBLIC_API_URL=${{ vars.NEXT_PUBLIC_API_URL }}
-              NEXT_PUBLIC_SITE_URL=${{ vars.NEXT_PUBLIC_SITE_URL }}
-              MINIO_PUBLIC_URL=${{ vars.MINIO_PUBLIC_URL }}
-          # Concentrador WireGuard del mantenimiento de los gateways (sin código del monorepo).
-          - service: wg-hub
-            file: deploy/wg-hub/Dockerfile
-            build_args: ''
-          # Copias de seguridad y recuperación (perfil `backup` del stack).
-          - service: backup
-            file: deploy/backup/Dockerfile
-            build_args: ''
+    timeout-minutes: 10
+    permissions:
+      packages: write
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Comprobar las variables de la web
-        if: matrix.service == 'web' && github.event_name != 'pull_request'
-        env:
-          API_URL: ${{ vars.NEXT_PUBLIC_API_URL }}
-          SITE_URL: ${{ vars.NEXT_PUBLIC_SITE_URL }}
-        run: |
-          if [ -z "$API_URL" ] || [ -z "$SITE_URL" ]; then
-            echo "::error::Faltan las variables NEXT_PUBLIC_API_URL y NEXT_PUBLIC_SITE_URL del repositorio (Settings → Secrets and variables → Actions → Variables). Sin ellas la web apuntaría a localhost."
-            exit 1
-          fi
-
-      - uses: docker/setup-buildx-action@v3
-
-      - name: Entrar en GHCR
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Compilar${{ github.event_name != 'pull_request' && ' y subir' || '' }}
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ${{ matrix.file || format('apps/{0}/Dockerfile', matrix.service) }}
-          platforms: linux/amd64
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: |
-            ghcr.io/dignitasjota/storageos-${{ matrix.service }}:latest
-            ghcr.io/dignitasjota/storageos-${{ matrix.service }}:sha-${{ github.sha }}
-          labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-          build-args: ${{ matrix.build_args }}
-          cache-from: type=gha,scope=${{ matrix.service }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+      # Un servicio nuevo en images-build.yml se añade también a esta lista.
+      - name: latest = este commit
+        run: |
+          for service in api worker web wg-hub backup; do
+            image="ghcr.io/dignitasjota/storageos-${service}"
+            docker buildx imagetools create -t "${image}:latest" "${image}:sha-${GITHUB_SHA}"
+          done

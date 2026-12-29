@@ -151,6 +151,11 @@ COPY --from=builder --chown=api:nodejs /repo/apps/api/dist ./dist
 # (verificado). El CLI `prisma` tambien (es dependency de @storageos/database),
 # para que el servicio `migrate` pueda correr `migrate deploy` con esta imagen.
 
+# Commit desplegado (lo pone la CI). Lo dice `/health`. Va al final para no
+# invalidar la caché de las capas anteriores.
+ARG APP_VERSION=""
+ENV APP_VERSION=$APP_VERSION
+
 USER api
 
 EXPOSE 3001

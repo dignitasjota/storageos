@@ -29,6 +29,7 @@ import {
 
 import { BUILTIN_TEMPLATES } from '../modules/communications/builtin-templates';
 
+import { ensureGrafanaRole } from './grafana-role';
 import { ensureBootstrapSuperAdmin } from './superadmin-bootstrap';
 
 /** Planes de serie (las funciones de cada uno, en `PLAN_FEATURES` de shared). */
@@ -213,6 +214,18 @@ async function main(): Promise<void> {
       console.info(
         '[bootstrap] super admin omitido (define BOOTSTRAP_SUPERADMIN_EMAIL y BOOTSTRAP_SUPERADMIN_PASSWORD)',
       );
+    }
+
+    // Rol de solo lectura de Grafana (perfil `observability`). Un fallo no
+    // detiene el despliegue: solo dejan de cargar los paneles de Postgres.
+    const grafanaPassword = process.env.GRAFANA_DB_PASSWORD;
+    if (grafanaPassword) {
+      try {
+        await ensureGrafanaRole(prisma, grafanaPassword);
+        console.info('[bootstrap] rol de solo lectura de Grafana OK');
+      } catch (err) {
+        console.warn('[bootstrap] no se pudo preparar el rol de Grafana:', (err as Error).message);
+      }
     }
   } finally {
     await prisma.$disconnect();

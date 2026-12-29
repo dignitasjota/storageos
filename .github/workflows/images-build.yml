@@ -1,0 +1,84 @@
+name: Compilar imágenes
+
+# Lo llama `images.yml`. Los permisos los pone quien llama: en una PR, solo
+# lectura; al publicar, además escritura de paquetes.
+on:
+  workflow_call:
+    inputs:
+      push:
+        description: Subir las imágenes a GHCR
+        type: boolean
+        required: true
+
+jobs:
+  build:
+    name: Imagen ${{ matrix.service }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # APP_VERSION: el commit, que cada aplicación dice (`/health`, `/api/version`)
+          # y con el que el worker comprueba las webs tras cada despliegue.
+          - service: api
+            build_args: |
+              APP_VERSION=${{ github.sha }}
+          - service: worker
+            build_args: |
+              APP_VERSION=${{ github.sha }}
+          - service: web
+            build_args: |
+              APP_VERSION=${{ github.sha }}
+              NEXT_PUBLIC_API_URL=${{ vars.NEXT_PUBLIC_API_URL }}
+              NEXT_PUBLIC_SITE_URL=${{ vars.NEXT_PUBLIC_SITE_URL }}
+              MINIO_PUBLIC_URL=${{ vars.MINIO_PUBLIC_URL }}
+          # Concentrador WireGuard del mantenimiento de los gateways (sin código del monorepo).
+          - service: wg-hub
+            file: deploy/wg-hub/Dockerfile
+            build_args: ''
+          # Copias de seguridad y recuperación (perfil `backup` del stack).
+          - service: backup
+            file: deploy/backup/Dockerfile
+            build_args: ''
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Comprobar las variables de la web
+        if: matrix.service == 'web' && inputs.push
+        env:
+          API_URL: ${{ vars.NEXT_PUBLIC_API_URL }}
+          SITE_URL: ${{ vars.NEXT_PUBLIC_SITE_URL }}
+        run: |
+          if [ -z "$API_URL" ] || [ -z "$SITE_URL" ]; then
+            echo "::error::Faltan las variables NEXT_PUBLIC_API_URL y NEXT_PUBLIC_SITE_URL del repositorio (Settings → Secrets and variables → Actions → Variables). Sin ellas la web apuntaría a localhost."
+            exit 1
+          fi
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Entrar en GHCR
+        if: inputs.push
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compilar${{ inputs.push && ' y subir' || '' }}
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: ${{ matrix.file || format('apps/{0}/Dockerfile', matrix.service) }}
+          platforms: linux/amd64
+          push: ${{ inputs.push }}
+          # Aquí solo la etiqueta del commit: `latest` la mueve `images.yml` cuando
+          # están todas.
+          tags: |
+            ghcr.io/dignitasjota/storageos-${{ matrix.service }}:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          build-args: ${{ matrix.build_args }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}

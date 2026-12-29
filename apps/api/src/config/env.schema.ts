@@ -303,7 +303,7 @@ const envSchemaBase = z.object({
   /** Ventana temporal (minutos) sobre la que se cuentan los fallos. */
   SECURITY_BRUTE_FORCE_WINDOW_MINUTES: z.coerce.number().int().positive().default(15),
   /** Destinatario de las alertas si en Alertas al admin no hay ningún email. */
-  SECURITY_ALERT_EMAIL: z.string().email().optional(),
+  SECURITY_ALERT_EMAIL: optionalWhenEmpty(z.string().email()),
 
   // --- Webhooks (Fase 16A.1) ---
   /** Retencion de `webhook_deliveries` en dias. Cron diario a las 04:30
