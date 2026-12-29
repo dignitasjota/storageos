@@ -1,0 +1,32 @@
+[
+  {
+    "id": "GHSA-jqcg-44mw-7w3h",
+    "package": "proxy-addr",
+    "reason": "Revisado en la auditoría de 2026-12; pendiente de actualizar.",
+    "until": "2027-03-31"
+  },
+  {
+    "id": "GHSA-8r5x-fm3f-whwj",
+    "package": "handlebars",
+    "reason": "Revisado en la auditoría de 2026-12; pendiente de actualizar.",
+    "until": "2027-03-31"
+  },
+  {
+    "id": "GHSA-p8wg-vrv2-v86f",
+    "package": "handlebars",
+    "reason": "Revisado en la auditoría de 2026-12; pendiente de actualizar.",
+    "until": "2027-03-31"
+  },
+  {
+    "id": "GHSA-2464-fhr4-w9xw",
+    "package": "next",
+    "reason": "Revisado en la auditoría de 2026-12; pendiente de actualizar.",
+    "until": "2027-03-31"
+  },
+  {
+    "id": "GHSA-ghv9-86vm-4v8m",
+    "package": "cross-spawn",
+    "reason": "Solo afecta a Windows.",
+    "until": "2027-03-31"
+  }
+]

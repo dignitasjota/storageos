@@ -1,0 +1,58 @@
+name: Vulnerabilidades
+
+# Cada lunes (y al tocar las dependencias): avisos de las dependencias de
+# producción y, fuera de las PR, de las imágenes publicadas. No es una
+# comprobación obligatoria de `main`: un aviso nuevo no bloquea un arreglo.
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  pull_request:
+    paths:
+      - 'pnpm-lock.yaml'
+      - '.github/audit-exceptions.json'
+      - '.github/workflows/security.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    name: Dependencias
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 9.15.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: '.nvmrc'
+      - name: Avisos críticos sin excepción
+        run: node scripts/audit-check.mjs
+
+  images:
+    name: Imagen ${{ matrix.service }}
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [api, worker, web, wg-hub]
+    steps:
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ghcr.io/dignitasjota/storageos-${{ matrix.service }}:latest
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
