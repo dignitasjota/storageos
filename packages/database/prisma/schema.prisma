@@ -13236,3 +13236,17 @@ model LegacyInvoice {
   @@index([contractId], map: "legacy_invoices_contract_idx")
   @@map("legacy_invoices")
 }
+
+/// Última copia de seguridad de cada clase (`database` | `files`). La escribe el
+/// servicio `backup` del stack, no la aplicación.
+model BackupStatus {
+  kind            String    @id
+  lastAttemptAt   DateTime  @default(now()) @map("last_attempt_at") @db.Timestamptz(6)
+  lastSuccessAt   DateTime? @map("last_success_at") @db.Timestamptz(6)
+  lastSizeBytes   BigInt?   @map("last_size_bytes")
+  lastObjectCount Int?      @map("last_object_count")
+  lastObject      String?   @map("last_object")
+  lastError       String?   @map("last_error")
+
+  @@map("backup_status")
+}

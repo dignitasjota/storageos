@@ -15,6 +15,7 @@ import {
 
 import { CryptoService } from '../../../common/crypto/crypto.service';
 import { toCents } from '../../../common/money';
+import { assertNotRecovering } from '../../../common/recovery/recovery-mode';
 import { sweep } from '../../../common/sweep';
 import { claimAlert } from '../../admin/alert-state';
 import { SuperAdminAuditService } from '../../admin/super-admin-audit.service';
@@ -510,6 +511,7 @@ export class PlatformRedsysService {
       months?: number | undefined;
     },
   ): Promise<RedsysRedirectDto> {
+    assertNotRecovering();
     const cfg = await this.resolved();
     const options = await this.paymentOptions(tenantId);
     if (!cfg || !options.available) {
@@ -993,6 +995,7 @@ export class PlatformRedsysService {
     tenantAddonId: string,
     opts: { payMethod?: RedsysPayMethod | undefined },
   ): Promise<RedsysRedirectDto> {
+    assertNotRecovering();
     const cfg = await this.resolved();
     if (!cfg?.enabled) {
       throw new BadRequestException({

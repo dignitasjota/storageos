@@ -1,0 +1,57 @@
+#!/bin/sh
+# Devuelve ficheros de la copia a MinIO. Sin --apply solo dice qué falta.
+# Nunca borra nada del almacén.
+#
+#   restore-files                                 qué falta en cada almacén
+#   restore-files --apply                         copia todo
+#   restore-files --apply storageos-invoices/a/b  un solo fichero o carpeta
+#   restore-files --versions                      fechas con borrados o cambios
+#   restore-files --apply --version <fecha> <ruta>
+. /usr/local/lib/backup/lib.sh
+configure_files_remotes
+
+apply=''
+version=''
+path=''
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --apply) apply=1 ;;
+    --versions)
+      rclone lsf --dirs-only vault:versions
+      exit 0
+      ;;
+    --version)
+      version="${2:?falta la fecha}"
+      shift
+      ;;
+    -*) die "opción desconocida: $1" ;;
+    *) path="$1" ;;
+  esac
+  shift
+done
+
+from='vault:current'
+[ -z "$version" ] || from="vault:versions/$version"
+
+# copy <ruta dentro de la copia>
+copy() {
+  bucket="${1%%/*}"
+  # Un fichero suelto se copia a su ruta; una carpeta, sobre su carpeta.
+  if [ "$(rclone lsf --files-only "$from/$1" 2>/dev/null)" = "${1##*/}" ]; then
+    rclone copyto "$from/$1" "source:$1" --metadata ${apply:-"--dry-run"} -v
+  else
+    rclone copy "$from/$1" "source:$1" --metadata ${apply:-"--dry-run"} -v
+  fi
+}
+
+[ -z "$apply" ] || apply='--checksum'
+if [ -n "$path" ]; then
+  copy "${path%/}" || die "no se ha podido copiar $path"
+else
+  for bucket in $BUCKETS; do
+    [ -n "$(rclone lsf "$from/$bucket" 2>/dev/null | head -n 1)" ] || continue
+    log "$bucket: $(rclone size "$from/$bucket" --json | jq -r '.count') objetos en la copia"
+    copy "$bucket" || die "no se ha podido copiar $bucket"
+  done
+fi
+[ -n "$apply" ] || log 'no se ha copiado nada: añade --apply para hacerlo'

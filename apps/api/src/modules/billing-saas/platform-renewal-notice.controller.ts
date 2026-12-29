@@ -8,6 +8,7 @@ import {
 import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../common/decorators/public.decorator';
+import { assertNotRecovering } from '../../common/recovery/recovery-mode';
 import { AdminAudit } from '../admin/admin-audit.decorator';
 import { AdminGuard } from '../admin/admin.guard';
 import { RequireSuperadmin } from '../admin/require-superadmin.decorator';
@@ -49,6 +50,7 @@ export class PlatformRenewalNoticeController {
   @Post('run')
   @HttpCode(HttpStatus.OK)
   run(): Promise<PlatformRenewalNoticeRunDto> {
+    assertNotRecovering();
     return this.service.run(new Date(), { force: true });
   }
 }

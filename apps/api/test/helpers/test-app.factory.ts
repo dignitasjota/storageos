@@ -167,7 +167,14 @@ function closeQueuesQuickly(app: INestApplication): void {
     .getProviders()
     .map((wrapper) => wrapper.instance as unknown)
     .filter((instance): instance is WorkerHost => instance instanceof WorkerHost)
-    .map((host) => host.worker as Worker | undefined)
+    .map((host) => {
+      // En modo recuperación no se crea ningún worker y pedirlo lanza.
+      try {
+        return host.worker as Worker | undefined;
+      } catch {
+        return undefined;
+      }
+    })
     .filter((worker): worker is Worker => !!worker);
   const running = new Map<Worker, number>(workers.map((w) => [w, 0]));
   for (const worker of workers) {

@@ -7,6 +7,7 @@ import {
 import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../common/decorators/public.decorator';
+import { assertNotRecovering } from '../../common/recovery/recovery-mode';
 
 import { AdminAudit } from './admin-audit.decorator';
 import { AdminGuard } from './admin.guard';
@@ -55,6 +56,7 @@ export class TenantLifecycleEmailsController {
   @HttpCode(HttpStatus.OK)
   @AdminAudit('admin.tenant_lifecycle.run', undefined, { result: true })
   async run(): Promise<TenantLifecycleRunResultDto> {
+    assertNotRecovering();
     return this.lifecycle.run();
   }
 }

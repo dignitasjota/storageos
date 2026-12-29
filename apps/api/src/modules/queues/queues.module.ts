@@ -3,6 +3,7 @@ import { Global, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
 
+import { isRecoveryMode } from '../../common/recovery/recovery-mode';
 import { WORKERS_ENABLED_IN_API } from '../../config/workers-enabled';
 import { CronMonitorModule } from '../cron-monitor/cron-monitor.module';
 
@@ -88,6 +89,8 @@ export const JOB_WEBHOOK_DELIVER = 'deliver';
     CronMonitorModule,
     BullModule.forRootAsync({
       inject: [ConfigService],
+      // En modo recuperación no se crea ningún worker: lo encolado espera.
+      extraOptions: { manualRegistration: isRecoveryMode() },
       useFactory: (config: ConfigService<Env, true>) => ({
         connection: {
           host: config.get('REDIS_HOST', { infer: true }),

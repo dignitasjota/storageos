@@ -5,6 +5,7 @@ check | access_orders | access_orders_gateway_check | CHECK (((kind = ANY (ARRAY
 check | access_orders | access_orders_kind_check | CHECK ((kind = ANY (ARRAY['put'::text, 'remove'::text, 'open'::text, 'set_clock'::text, 'support_restart'::text, 'support_logs'::text, 'support_probe'::text, 'unlock_user'::text, 'accept_cert'::text])))
 check | access_orders | access_orders_ref_check | CHECK (((kind = ANY (ARRAY['open'::text, 'set_clock'::text, 'support_restart'::text, 'support_logs'::text, 'support_probe'::text])) = (ref IS NULL)))
 check | access_orders | access_orders_status_check | CHECK ((status = ANY (ARRAY['pending'::text, 'delivered'::text, 'applied'::text, 'failed'::text, 'unconfirmed'::text, 'expired'::text, 'superseded'::text])))
+check | backup_status | backup_status_kind_check | CHECK ((kind = ANY (ARRAY['database'::text, 'files'::text])))
 check | cash_movements | cash_movements_amount_check | CHECK ((amount > (0)::numeric))
 check | contract_insurance_periods | contract_insurance_periods_dates_check | CHECK (((ends_on IS NULL) OR (ends_on >= starts_on)))
 check | contracts | contracts_deposit_amount_check | CHECK ((deposit_amount >= (0)::numeric))

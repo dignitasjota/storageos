@@ -38,6 +38,11 @@ name: storageos-prod
 # se interpola desde las Environment variables de Portainer.
 x-app-env: &app-env
   NODE_ENV: production
+  # Modo recuperación (docs/RUNBOOK.md): `true` arranca sin cobros, envíos, escalado
+  # de impagos ni órdenes a equipos. Para probar o levantar una copia restaurada.
+  RECOVERY_MODE: ${RECOVERY_MODE:-}
+  # Horas sin copia de seguridad antes de avisar (26; 0 = sin aviso).
+  BACKUP_MAX_AGE_HOURS: ${BACKUP_MAX_AGE_HOURS:-}
   DATABASE_URL: postgresql://${POSTGRES_APP_USER}:${POSTGRES_APP_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
   DATABASE_ADMIN_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
   REDIS_HOST: redis
@@ -454,14 +459,18 @@ services:
     expose:
       - '3000'
 
-  # Backup DENTRO del stack (perfil `backup`, opt-in): respalda Postgres a diario
-  # sin depender del crontab del host. Conecta directo a `postgres` por la red
-  # interna: pg_dump → cifrado GPG AES-256 → subida a Backblaze B2. Activar con
-  # COMPOSE_PROFILES=backup. Ver docs/DEPLOYMENT.md §6D.
+  # Copias de seguridad y recuperación (perfil `backup`: COMPOSE_PROFILES=backup).
+  # Base de datos y ficheros de MinIO, cifrados, fuera del servidor (Backblaze B2),
+  # al arrancar y cada 24 h. La aplicación avisa si pasan 26 h sin copia.
+  # Desde la consola del contenedor: `backup-now`, `restore-db`, `restore-files`.
+  # Ver docs/RUNBOOK.md. Las variables son opcionales para el stack: si el perfil
+  # está activo y falta alguna, el servicio lo dice en su registro y no copia.
   backup:
-    image: postgres:16-alpine
-    restart: unless-stopped
+    image: ghcr.io/dignitasjota/storageos-backup:${IMAGE_TAG:-latest}
+    pull_policy: always
     profiles: ['backup']
+    restart: unless-stopped
+    mem_limit: 512m
     depends_on:
       postgres:
         condition: service_healthy
@@ -470,40 +479,35 @@ services:
       PGUSER: ${POSTGRES_USER}
       PGPASSWORD: ${POSTGRES_PASSWORD}
       PGDATABASE: ${POSTGRES_DB}
-      BACKUP_GPG_PASSPHRASE: ${BACKUP_GPG_PASSPHRASE:?Falta BACKUP_GPG_PASSPHRASE}
-      B2_ENDPOINT: ${B2_ENDPOINT:?Falta B2_ENDPOINT}
-      B2_BUCKET: ${B2_BUCKET:?Falta B2_BUCKET}
+      POSTGRES_APP_USER: ${POSTGRES_APP_USER}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      BACKUP_GPG_PASSPHRASE: ${BACKUP_GPG_PASSPHRASE:-}
+      # Contraseña de los ficheros; vacía = la de la base de datos.
+      BACKUP_FILES_PASSWORD: ${BACKUP_FILES_PASSWORD:-}
+      B2_ENDPOINT: ${B2_ENDPOINT:-}
+      B2_BUCKET: ${B2_BUCKET:-}
       B2_REGION: ${B2_REGION:-us-west-000}
-      AWS_ACCESS_KEY_ID: ${B2_ACCESS_KEY_ID:?Falta B2_ACCESS_KEY_ID}
-      AWS_SECRET_ACCESS_KEY: ${B2_SECRET_ACCESS_KEY:?Falta B2_SECRET_ACCESS_KEY}
+      B2_ACCESS_KEY_ID: ${B2_ACCESS_KEY_ID:-}
+      B2_SECRET_ACCESS_KEY: ${B2_SECRET_ACCESS_KEY:-}
       BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-30}
       BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
+      BACKUP_FILES: ${BACKUP_FILES:-on}
+      BACKUP_FILES_VERSION_DAYS: ${BACKUP_FILES_VERSION_DAYS:-90}
+      BACKUP_FILES_ALLOW_SHRINK: ${BACKUP_FILES_ALLOW_SHRINK:-}
+      # Vigilante externo opcional (p. ej. healthchecks.io).
+      BACKUP_PING_URL: ${BACKUP_PING_URL:-}
+      RECOVERY_MODE: ${RECOVERY_MODE:-}
+    healthcheck:
+      test: ['CMD', 'backup-health']
+      interval: 10m
+      timeout: 10s
+      retries: 1
+      start_period: 60s
     volumes:
       - backup-data:/backups
     networks:
       - storageos-net
-    entrypoint: ['/bin/sh', '-c']
-    command:
-      - |
-        set -e
-        apk add --no-cache gnupg aws-cli >/dev/null
-        echo "[backup] servicio listo (intervalo ${BACKUP_INTERVAL_SECONDS}s)"
-        while true; do
-          ts=$$(date +%Y%m%d-%H%M%S)
-          dump="/backups/db-$${ts}.dump"; enc="$${dump}.gpg"
-          echo "[backup] $${ts} pg_dump..."
-          if pg_dump --format=custom --compress=9 --no-owner --no-privileges > "$${dump}"; then
-            gpg --batch --yes --quiet --passphrase "$${BACKUP_GPG_PASSPHRASE}" \
-              --symmetric --cipher-algo AES256 -o "$${enc}" "$${dump}" && rm -f "$${dump}"
-            aws --endpoint-url "$${B2_ENDPOINT}" --region "$${B2_REGION}" \
-              s3 cp "$${enc}" "s3://$${B2_BUCKET}/postgres/db-$${ts}.dump.gpg" \
-              && echo "[backup] subido a B2" || echo "[backup] fallo subida B2"
-            find /backups -name '*.gpg' -mtime +$${BACKUP_RETENTION_DAYS} -delete
-          else
-            echo "[backup] pg_dump FALLO"; rm -f "$${dump}"
-          fi
-          sleep "$${BACKUP_INTERVAL_SECONDS}"
-        done
 
   # Concentrador WireGuard del mantenimiento a distancia de los gateways. Opcional:
   # se activa con el perfil `maintenance` (COMPOSE_PROFILES=maintenance) y necesita

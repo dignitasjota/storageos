@@ -16,6 +16,7 @@ import { loadDeliveryPrefs, reminderMinutes } from './alert-delivery';
 import { openIncident } from './alert-incidents';
 import { AlertResolvedService } from './alert-resolved.service';
 import { claimAlert } from './alert-state';
+import { backupProblems } from './backup-watch';
 import { ChatAlertsService } from './chat-alerts.service';
 import { PlatformAlertsService } from './platform-alerts.service';
 import { QueueInspectorService, REDIS_WARN_PCT } from './queue-inspector.service';
@@ -167,6 +168,7 @@ export class SystemWatchService {
     }
     const minio = await this.minioProblem();
     if (minio) present.push(minio);
+    present.push(...(await this.backups(now)));
 
     // Es crítico: aunque se hayan quitado los recordatorios, se repite.
     const { reminderHours } = await loadDeliveryPrefs(this.admin);
@@ -242,6 +244,19 @@ export class SystemWatchService {
       });
     }
     return found;
+  }
+
+  private async backups(now: Date): Promise<SystemProblem[]> {
+    try {
+      const rows = await this.admin.backupStatus.findMany();
+      return backupProblems(rows, now, {
+        maxAgeHours: process.env.BACKUP_MAX_AGE_HOURS,
+        production: process.env.NODE_ENV === 'production',
+      });
+    } catch (err) {
+      this.logger.warn(`Vigilancia de las copias: ${(err as Error).message}`);
+      return [];
+    }
   }
 
   private async minioProblem(): Promise<SystemProblem | null> {
