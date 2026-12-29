@@ -24,7 +24,6 @@ import {
   maskIban,
   returnCodeLabel,
   sepaMandateText,
-  SepaReturnCodeEnum,
   type SepaBankResponseResultDto,
   type SepaMandateDocument,
 } from '@storageos/shared';
@@ -56,6 +55,16 @@ import { PrismaService } from '../database/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 
 import { type LiveDebit, liveDebits, liveDebitsText, mandateInRemittance } from './live-debits';
+import {
+  bankEntries,
+  bankReason,
+  decideConfirmationResume,
+  decideSepaBankAction,
+  isBeforeCollectionDay,
+  isWholeRejected,
+  REMITTANCE_RESUME_AFTER_MS,
+  wholeRejectedEntries,
+} from './sepa-decision';
 import { markSepaItemReturned } from './sepa-items';
 import { isRejectedStatus, parsePain002 } from './sepa-pain002';
 import { buildPain008, type Pain008Transaction } from './sepa-pain008';
@@ -116,8 +125,6 @@ const MAX_CONSECUTIVE_FAILURES = 5;
  */
 const NOT_APPLICABLE_CODES = new Set(['invoice_not_payable', 'overpayment', 'invoice_not_found']);
 
-/** Una confirmación cortada a medias se puede reanudar pasado este tiempo. */
-const RESUME_AFTER_MS = 5 * 60_000;
 /** Validez del enlace para firmar el mandato. */
 const MANDATE_SIGNING_TTL_MS = 30 * 24 * 3600 * 1000;
 
@@ -1409,22 +1416,8 @@ export class SepaService {
 
     // Las referencias que trae el fichero; si el banco rechaza la remesa (o un
     // bloque) entera sin listarlas, todas las de esa remesa (o bloque).
-    type Entry = {
-      endToEndId: string;
-      status: string | null;
-      code: string | null;
-      text: string | null;
-    };
-    const entries: Entry[] = report.transactions.map((t) => ({
-      endToEndId: t.endToEndId,
-      status: t.status,
-      code: t.reasonCode,
-      text: t.reasonText,
-    }));
-    const wholeRejected =
-      isRejectedStatus(report.groupStatus) ||
-      report.paymentInfos.some((p) => isRejectedStatus(p.status));
-    if (remittance && entries.length === 0 && wholeRejected) {
+    const entries = bankEntries(report);
+    if (remittance && entries.length === 0 && isWholeRejected(report)) {
       const all = await this.prisma.withTenant(
         (tx) =>
           tx.sepaRemittanceItem.findMany({
@@ -1433,46 +1426,42 @@ export class SepaService {
           }),
         tenantId,
       );
-      for (const item of all) {
-        const block = report.paymentInfos.find((p) => p.id?.endsWith(`-${item.sequenceType}`));
-        const rejected =
-          isRejectedStatus(report.groupStatus) || isRejectedStatus(block?.status ?? null);
-        if (!rejected) continue;
-        entries.push({
-          endToEndId: item.endToEndId,
-          status: 'RJCT',
-          code: block?.reasonCode ?? report.groupReasonCode,
-          text: null,
-        });
-      }
+      entries.push(...wholeRejectedEntries(report, all));
     }
 
     const tz = await this.tenantTimezone(tenantId);
     for (const e of entries) {
-      if (!isRejectedStatus(e.status)) {
+      const rejected = isRejectedStatus(e.status);
+      // Lo aceptado cuenta sin buscar el adeudo.
+      const item = rejected
+        ? await this.prisma.withTenant(
+            (tx) =>
+              tx.sepaRemittanceItem.findFirst({
+                where: {
+                  tenantId,
+                  endToEndId: e.endToEndId,
+                  ...(remittance ? { remittanceId: remittance.id } : {}),
+                },
+                orderBy: { id: 'desc' },
+              }),
+            tenantId,
+          )
+        : null;
+      const action = decideSepaBankAction(
+        'tenant',
+        rejected,
+        item ? { status: item.status, unappliedResolved: !!item.unappliedResolvedAt } : null,
+      );
+      if (action === 'accept') {
         result.accepted++;
         continue;
       }
-      const item = await this.prisma.withTenant(
-        (tx) =>
-          tx.sepaRemittanceItem.findFirst({
-            where: {
-              tenantId,
-              endToEndId: e.endToEndId,
-              ...(remittance ? { remittanceId: remittance.id } : {}),
-            },
-            orderBy: { id: 'desc' },
-          }),
-        tenantId,
-      );
       if (!item) {
         result.unmatched.push(e.endToEndId);
         continue;
       }
-      const known = SepaReturnCodeEnum.safeParse(e.code);
-      const label = (known.success ? returnCodeLabel(known.data) : null) ?? e.code;
-      const detail = [label, e.text].filter(Boolean).join(' · ');
-      if (item.status === 'pending') {
+      const { knownCode, returnCode, detail } = bankReason(e);
+      if (action === 'reject') {
         const { count } = await this.prisma.withTenant(
           (tx) =>
             tx.sepaRemittanceItem.updateMany({
@@ -1480,7 +1469,7 @@ export class SepaService {
               data: {
                 status: 'failed',
                 failureReason: detail ? `${BANK_REJECTED}: ${detail}` : BANK_REJECTED,
-                returnCode: known.success ? known.data : (e.code ?? null),
+                returnCode,
               },
             }),
           tenantId,
@@ -1489,7 +1478,7 @@ export class SepaService {
         else result.alreadyProcessed++;
         continue;
       }
-      if (item.status === 'collected') {
+      if (action === 'return') {
         try {
           await this.markItemReturned({
             tenantId,
@@ -1497,8 +1486,8 @@ export class SepaService {
             remittanceId: item.remittanceId,
             itemId: item.id,
             input: {
-              ...(known.success ? { returnCode: known.data } : {}),
-              ...(e.text || (!known.success && e.code)
+              ...(knownCode ? { returnCode: knownCode } : {}),
+              ...(e.text || (!knownCode && e.code)
                 ? { reason: (e.text ?? `Código ${e.code}`).slice(0, 200) }
                 : {}),
               returnedOn: todayInTimezone(tz).toISOString().slice(0, 10),
@@ -1513,7 +1502,7 @@ export class SepaService {
         }
         continue;
       }
-      if (item.status === 'unapplied' && !item.unappliedResolvedAt) {
+      if (action === 'return_unapplied') {
         // Se cobró sin aplicarse y el banco lo devuelve: ya no hay dinero que
         // devolver ni que aplicar, y la factura puede ir en otra remesa.
         const { count } = await this.prisma.withTenant(
@@ -1525,7 +1514,7 @@ export class SepaService {
                 failureReason: detail
                   ? `El banco devolvió el adeudo: ${detail}`
                   : 'El banco devolvió el adeudo',
-                returnCode: known.success ? known.data : (e.code ?? null),
+                returnCode,
               },
             }),
           tenantId,
@@ -1642,8 +1631,11 @@ export class SepaService {
     const collectionDay = remittance.collectionDate.toISOString().slice(0, 10);
     // Antes del día del cargo el banco no ha cobrado nada.
     if (
-      remittance.status === 'generated' &&
-      todayInTimezone(tz).toISOString().slice(0, 10) < collectionDay
+      isBeforeCollectionDay(
+        remittance.status,
+        todayInTimezone(tz).toISOString().slice(0, 10),
+        collectionDay,
+      )
     ) {
       throw new BadRequestException({
         code: 'collection_date_not_reached',
@@ -1859,7 +1851,7 @@ export class SepaService {
         if (n === 0) return 0;
         const { count } = await tx.sepaRemittance.updateMany({
           where: { id: remittance.id, status: 'confirmed', confirmedAt: claimedAt },
-          data: { confirmedAt: new Date(claimedAt.getTime() - RESUME_AFTER_MS) },
+          data: { confirmedAt: new Date(claimedAt.getTime() - REMITTANCE_RESUME_AFTER_MS) },
         });
         return count === 0 ? 0 : n;
       }, tenantId)
@@ -2156,14 +2148,19 @@ export class SepaService {
           }),
         tenantId,
       );
-      if (pending > 0) {
-        if (Date.now() - remittance.confirmedAt.getTime() < RESUME_AFTER_MS) {
-          throw new BadRequestException({
-            code: 'remittance_confirming',
-            message:
-              'La remesa se está confirmando. Si se interrumpió, vuelve a intentarlo en unos minutos.',
-          });
-        }
+      const resume = decideConfirmationResume({
+        status: remittance.status,
+        confirmedAt: remittance.confirmedAt,
+        pendingItems: pending,
+      });
+      if (resume === 'in_progress') {
+        throw new BadRequestException({
+          code: 'remittance_confirming',
+          message:
+            'La remesa se está confirmando. Si se interrumpió, vuelve a intentarlo en unos minutos.',
+        });
+      }
+      if (resume === 'resume') {
         if (await claim({ status: 'confirmed', confirmedAt: remittance.confirmedAt })) {
           return claimedAt;
         }
