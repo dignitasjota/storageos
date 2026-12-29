@@ -52,7 +52,11 @@ describe('preferencias de avisos del equipo', () => {
   it('los cobros sin colocar le llegan al propietario, y nada más de facturación', () => {
     const perms = ['invoices:read'];
     for (const channel of ['push', 'telegram'] as const) {
-      for (const type of ['redsys.notice_mismatch', 'redsys.overpayment_needs_review']) {
+      for (const type of [
+        'redsys.notice_mismatch',
+        'redsys.overpayment_needs_review',
+        'redsys.approved_after_denial',
+      ]) {
         expect(wantsNotice({}, channel, type, perms, true)).toBe(true);
         expect(wantsNotice({}, channel, type, perms)).toBe(false);
       }

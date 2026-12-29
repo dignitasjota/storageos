@@ -159,12 +159,16 @@ export const NOTICE_GROUP_INFO: Record<NoticeGroup, NoticeGroupInfo> = {
   unplaced_payments: {
     label: 'Cobros sin colocar',
     description:
-      'Redsys ha cobrado y no se ha podido aplicar a ninguna factura: hay que revisarlo a mano.',
+      'Cobros de Redsys que hay que revisar a mano: sin aplicar, por un importe que no coincide o aprobados después de denegarse.',
     defaultOn: false,
     defaultOnForOwner: true,
     splitFrom: 'billing',
     permission: 'invoices:read',
-    types: ['redsys.notice_mismatch', 'redsys.overpayment_needs_review'],
+    types: [
+      'redsys.notice_mismatch',
+      'redsys.overpayment_needs_review',
+      'redsys.approved_after_denial',
+    ],
   },
   tasks: {
     label: 'Incidencias y tareas',
