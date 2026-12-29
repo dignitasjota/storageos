@@ -90,6 +90,7 @@ import { applicationFeeRefundCents } from '../payments/stripe-connect/applicatio
 import { markSepaItemReturned } from '../sepa/sepa-items';
 
 import { isSimplifiedInvoice } from './aeat-client/verifactu-xml-builder';
+import { noticeCancelledContractCharge } from './cancelled-contract-notice';
 import { InvoiceSeriesService } from './invoice-series.service';
 import { InvoicingModeService } from './invoicing-mode.service';
 import { buildReminderSummary, remindersOfInvoice } from './reminder-summary';
@@ -3979,8 +3980,22 @@ export class InvoicesService {
         this.events.emit(DOMAIN_EVENTS.invoice_paid, payload);
       }
     };
-    if (args.joinTx) args.joinTx.afterCommit.push(announce);
-    else await announce();
+    // Un cobro que confirma el banco (Redsys, remesa, extracto) de un contrato
+    // que se canceló mientras estaba en curso.
+    const confirmedByBank = !strict && args.input.overridePaymentInFlight === true;
+    const announceAll = async (): Promise<void> => {
+      await announce();
+      if (confirmedByBank) {
+        await noticeCancelledContractCharge(
+          this.prisma,
+          this.events,
+          args.tenantId,
+          args.invoiceId,
+        );
+      }
+    };
+    if (args.joinTx) args.joinTx.afterCommit.push(announceAll);
+    else await announceAll();
     if (onDraft) {
       if (!issueError) {
         await this.issueOnPaymentReceived({
@@ -4564,7 +4579,7 @@ export class InvoicesService {
       await lockInvoiceRow(tx, args.invoiceId);
       const payment = await tx.payment.findFirst({
         where: { id: args.paymentId, invoiceId: args.invoiceId, status: 'failed' },
-        select: { amount: true, paidAt: true },
+        select: { amount: true, refundedAmount: true, paidAt: true },
       });
       if (!payment) {
         throw new BadRequestException({
@@ -4576,14 +4591,18 @@ export class InvoicesService {
         where: { id: args.invoiceId },
         select: { status: true, total: true, amountPaid: true },
       });
-      if (fresh.status !== 'issued' && fresh.status !== 'overdue' && fresh.status !== 'paid') {
+      if (!['issued', 'overdue', 'paid', 'partially_refunded'].includes(fresh.status)) {
         throw new ConflictException({
           code: 'invoice_not_payable',
           message: 'La factura ya no admite cobros (anulada, rectificada o devuelta)',
         });
       }
       total = Number(fresh.total);
-      const newPaid = addAmounts(fresh.amountPaid, payment.amount);
+      // Lo que se había devuelto antes de la disputa no vuelve.
+      const newPaid = addAmounts(
+        fresh.amountPaid,
+        subtractAmounts(payment.amount, payment.refundedAmount),
+      );
       if (isGreaterThan(newPaid, total)) {
         throw new ConflictException({
           code: 'overpayment',
@@ -4591,11 +4610,15 @@ export class InvoicesService {
             'La factura ya se ha cobrado de otra forma: este cobro no puede volver a contar. Devuelve la diferencia al inquilino.',
         });
       }
-      fullyPaid = isAtLeast(newPaid, total);
+      fullyPaid = fresh.status !== 'partially_refunded' && isAtLeast(newPaid, total);
       paidAt = payment.paidAt ?? new Date();
       await tx.payment.update({
         where: { id: args.paymentId },
-        data: { status: 'succeeded', failureReason: null, returnedAt: null },
+        data: {
+          status: Number(payment.refundedAmount) > 0 ? 'partially_refunded' : 'succeeded',
+          failureReason: null,
+          returnedAt: null,
+        },
       });
       return tx.invoice.update({
         where: { id: args.invoiceId },

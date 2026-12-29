@@ -59,6 +59,7 @@ function setup(status: string) {
     {} as never,
     {} as never,
     orders,
+    { emitAsync: jest.fn() } as never,
   );
   return { service, order, markPaidManually };
 }

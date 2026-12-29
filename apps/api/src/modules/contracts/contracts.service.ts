@@ -37,11 +37,12 @@ import { pageArgs, type PageRequest } from '../../common/pagination';
 import { assertNoPendingAccessRevocation } from '../../common/pending-access-revocation';
 import { isPendingPreOpening, preOpeningDto } from '../../common/pre-opening';
 import { nextPriceChange, pendingPriceChanges } from '../../common/price-changes';
+import { NO_PAYMENT_IN_FLIGHT } from '../../common/sepa-remittance-guard';
 import { afterId, sweep } from '../../common/sweep';
 import { termMonths } from '../../common/term-months';
 import { releaseReservedUnit, unitHeldByOther } from '../../common/unit-holds';
 import { AuditService } from '../auth/audit.service';
-import { DOMAIN_EVENTS } from '../automations/domain-events';
+import { DOMAIN_EVENTS, type StaffNoticePayload } from '../automations/domain-events';
 import { FirstInvoiceService } from '../billing/first-invoice.service';
 import { InvoicesService } from '../billing/invoices.service';
 import { CouponsService, type RedeemedCoupon } from '../coupons/coupons.service';
@@ -4089,6 +4090,7 @@ export class ContractsService {
         }),
       args.tenantId,
     );
+    let failed = 0;
     for (const doc of docs) {
       await this.invoices
         .cancel({
@@ -4098,12 +4100,45 @@ export class ContractsService {
           input: { reason },
           meta: args.meta,
         })
-        .catch((err: unknown) =>
+        .catch((err: unknown) => {
+          failed += 1;
           this.logger.warn(
             `contrato ${args.contractId}: documento ${doc.id} sin anular: ${(err as Error).message}`,
-          ),
-        );
+          );
+        });
     }
+    // Con un cobro en curso (o un documento que no se ha podido anular) puede
+    // acabar entrando dinero de un contrato cancelado: que alguien lo sepa.
+    const inFlight = await this.prisma.withTenant(
+      (tx) =>
+        tx.invoice.count({
+          where: {
+            contractId: args.contractId,
+            deletedAt: null,
+            status: { notIn: ['cancelled', 'rectified'] },
+            NOT: NO_PAYMENT_IN_FLIGHT,
+          },
+        }),
+      args.tenantId,
+    );
+    if (failed === 0 && inFlight === 0) return;
+    await this.eventBus
+      .emitAsync(DOMAIN_EVENTS.staff_notice, {
+        tenantId: args.tenantId,
+        type: 'contract.cancelled_with_money',
+        title: 'Contrato cancelado con un cobro pendiente',
+        body:
+          inFlight > 0
+            ? 'El contrato se ha cancelado con un cobro en curso. Si el cobro entra, habrá que devolverlo: se te avisará.'
+            : 'El contrato se ha cancelado, pero alguno de sus documentos no se ha podido anular. Revísalo.',
+        link: `/contracts/${args.contractId}`,
+        contractId: args.contractId,
+      } satisfies StaffNoticePayload)
+      .catch((err: unknown) =>
+        this.logger.error(
+          `contrato ${args.contractId}: aviso de cobro pendiente sin enviar: ${(err as Error).message}`,
+        ),
+      );
   }
 
   async changePrice(args: {

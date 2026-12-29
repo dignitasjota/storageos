@@ -8,9 +8,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 
 import { linkSecrets } from '../../../common/crypto/link-keys';
 import { browserPurchase } from '../../../common/ga4-purchase';
+import { literalContains } from '../../../common/insensitive-match';
 import { toCents } from '../../../common/money';
 import { wildcardSubdomainsActive } from '../../../common/platform-subdomains';
 import {
@@ -19,6 +21,7 @@ import {
   assertNoUnappliedDebit,
 } from '../../../common/sepa-remittance-guard';
 import { tenantWebOrigin } from '../../../common/tenant-web-origin';
+import { DOMAIN_EVENTS, type StaffNoticePayload } from '../../automations/domain-events';
 import { InvoicesService } from '../../billing/invoices.service';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { PrismaService } from '../../database/prisma.service';
@@ -56,6 +59,7 @@ export class RedsysService {
     private readonly paymentMethods: PaymentMethodsService,
     private readonly payments: PaymentsService,
     private readonly orders: RedsysOrdersService,
+    private readonly events: EventEmitter2,
   ) {}
 
   /**
@@ -458,11 +462,13 @@ export class RedsysService {
     const cfg = await this.settings.getResolved(orderRow.tenantId);
     if (!cfg) {
       this.logger.error(`[redsys] tenant ${orderRow.tenantId} sin config; no se verifica`);
+      await this.noticeUnverified(orderRow);
       return;
     }
     const { valid, params } = verifyNotification(mp, sig, cfg.secretKey);
     if (!valid) {
       this.logger.error(`[redsys] firma inválida en order ${order}`);
+      await this.noticeUnverified(orderRow);
       return;
     }
 
@@ -517,6 +523,44 @@ export class RedsysService {
         newStatus: 'failed',
         failureReason: `Redsys ${dsResponse}`,
       });
+    }
+  }
+
+  /**
+   * Ha llegado el aviso de un pago que esperábamos y no se puede comprobar
+   * (p. ej. se cambió la clave con el pago a medias): no se aplica nada, pero
+   * puede haber dinero cobrado. Un aviso por pedido: la petición no está
+   * autenticada y no debe poder repetirlo.
+   */
+  private async noticeUnverified(orderRow: {
+    order: string;
+    tenantId: string;
+    invoiceId: string;
+    status: string;
+  }): Promise<void> {
+    if (!['pending', 'charging', 'replaced', 'expired'].includes(orderRow.status)) return;
+    const { tenantId, invoiceId, order } = orderRow;
+    try {
+      const already = await this.prisma.withTenant(
+        (tx) =>
+          tx.notification.count({
+            where: { tenantId, type: 'payment.redsys_unverified', body: literalContains(order) },
+          }),
+        tenantId,
+      );
+      if (already > 0) return;
+      await this.events.emitAsync(DOMAIN_EVENTS.staff_notice, {
+        tenantId,
+        type: 'payment.redsys_unverified',
+        title: 'Aviso del TPV sin verificar',
+        body: `Ha llegado el aviso del banco del pedido ${order} y no se puede comprobar con la clave configurada, así que no se ha registrado. Compruébalo en el panel del TPV y revisa la clave en Configuración → Cobros.`,
+        link: `/invoices/${invoiceId}`,
+        invoiceId,
+      } satisfies StaffNoticePayload);
+    } catch (err) {
+      this.logger.error(
+        `[redsys] aviso de order ${order} sin verificar no enviado: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
 
