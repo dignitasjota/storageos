@@ -184,6 +184,26 @@ export class StripeWebhookController {
         });
         break;
       }
+      case 'refund.failed':
+      case 'refund.updated':
+      case 'charge.refund.updated': {
+        const refund = (
+          event.data as {
+            object: { id: string; status?: string; amount?: number; payment_intent?: unknown };
+          }
+        ).object;
+        const intentId = stringId(refund.payment_intent as Parameters<typeof stringId>[0]);
+        if (refund.status !== 'failed' || !intentId) break;
+        const resolvedTenantId = tenantId ?? (await this.lookupTenantByPaymentIntent(intentId));
+        if (!resolvedTenantId) break;
+        await this.payments.noticeRefundFailed({
+          tenantId: resolvedTenantId,
+          gatewayRefundId: refund.id,
+          gatewayPaymentId: intentId,
+          amount: typeof refund.amount === 'number' ? refund.amount / 100 : null,
+        });
+        break;
+      }
       case 'charge.dispute.created': {
         // Devolucion bancaria SEPA (R-transaction) o chargeback de tarjeta:
         // revierte un payment ya succeeded + su invoice.

@@ -309,6 +309,33 @@ export class PaymentMethodsService {
   }
 
   /** Lee el token plaintext (descifrado) para usarlo en charges. Solo desde el service. */
+  /** Da de baja el método de GoCardless de ese mandato (cancelado allí). */
+  async retireGoCardlessMandate(
+    tenantId: string,
+    mandateId: string,
+  ): Promise<{ id: string; customerId: string }[]> {
+    return this.prisma.withTenant(async (tx) => {
+      const methods = await tx.paymentMethod.findMany({
+        where: { tenantId, gateway: 'gocardless', deletedAt: null },
+        select: { id: true, customerId: true, gatewayTokenEncrypted: true },
+      });
+      const matches = methods.filter((m) => {
+        try {
+          return this.crypto.decryptString(m.gatewayTokenEncrypted, tenantId) === mandateId;
+        } catch {
+          return false;
+        }
+      });
+      if (matches.length > 0) {
+        await tx.paymentMethod.updateMany({
+          where: { id: { in: matches.map((m) => m.id) } },
+          data: { deletedAt: new Date(), isDefault: false },
+        });
+      }
+      return matches.map((m) => ({ id: m.id, customerId: m.customerId }));
+    }, tenantId);
+  }
+
   async decryptToken(tx: Prisma.TransactionClient, paymentMethodId: string): Promise<string> {
     const pm = await tx.paymentMethod.findUniqueOrThrow({
       where: { id: paymentMethodId },

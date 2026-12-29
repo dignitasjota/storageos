@@ -415,8 +415,8 @@ export class NotificationsService {
         ? 'Cobro de una factura anulada — requiere revisión'
         : 'Cobro duplicado — requiere revisión',
       body: p.invoiceVoided
-        ? `Se confirmó un cobro por pasarela (${p.gatewayPaymentId}) de una factura que ya estaba anulada: hay que devolver ${p.excess.toFixed(2)} € desde el panel de la pasarela.`
-        : `Se confirmó un cobro por pasarela (${p.gatewayPaymentId}) sobre una factura que ya estaba pagada por otra vía. Hay ${p.excess.toFixed(2)} € cobrados de más: reembólsalos desde la factura.`,
+        ? `Se confirmó un cobro por pasarela (${p.gatewayPaymentId}) de una factura que ya estaba anulada: devuelve los ${p.excess.toFixed(2)} € desde la factura con «Devolver lo cobrado de más».`
+        : `Se confirmó un cobro por pasarela (${p.gatewayPaymentId}) sobre una factura que ya estaba pagada por otra vía. Hay ${p.excess.toFixed(2)} € cobrados de más: devuélvelos desde la factura con «Devolver lo cobrado de más».`,
       link: `/invoices/${p.invoiceId}`,
       invoiceId: p.invoiceId,
     });

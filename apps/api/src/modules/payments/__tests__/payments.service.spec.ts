@@ -319,6 +319,7 @@ describe('PaymentsService.syncRefundFromWebhook (charge.refunded)', () => {
     tx.payment.findFirst.mockResolvedValue(paymentRow({ status: 'succeeded' }));
     tx.invoice.findUniqueOrThrow.mockResolvedValue({
       id: INVOICE_ID,
+      payments: [],
       total: 100,
       amountPaid: 100,
       amountRefunded: 0,
@@ -351,6 +352,7 @@ describe('PaymentsService.syncRefundFromWebhook (charge.refunded)', () => {
     tx.payment.findFirst.mockResolvedValue(paymentRow({ status: 'succeeded' }));
     tx.invoice.findUniqueOrThrow.mockResolvedValue({
       id: INVOICE_ID,
+      payments: [],
       total: 100,
       amountPaid: 100,
       amountRefunded: 0,
@@ -396,6 +398,7 @@ describe('PaymentsService.syncRefundFromWebhook (charge.refunded)', () => {
     // El operador ya registro 50 a mano via /invoices/:id/refund.
     tx.invoice.findUniqueOrThrow.mockResolvedValue({
       id: INVOICE_ID,
+      payments: [],
       total: 100,
       amountPaid: 100,
       amountRefunded: 50,
@@ -851,6 +854,7 @@ describe('PaymentsService.syncDisputeFromWebhook (devoluciones SEPA)', () => {
     tx.payment.findFirst.mockResolvedValue(paymentRow({ status: 'succeeded', amount: 100 }));
     tx.invoice.findUniqueOrThrow.mockResolvedValue({
       id: INVOICE_ID,
+      payments: [],
       status: 'paid',
       total: 100,
       amountPaid: 100,

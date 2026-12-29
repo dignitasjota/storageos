@@ -518,6 +518,11 @@ export const RefundInvoiceSchema = z.object({
    */
   ignoreUnconfirmed: z.boolean().optional(),
   /**
+   * Devolver solo lo cobrado de más (un cobro duplicado o de una factura
+   * anulada): no cambia el estado de la factura ni emite rectificativa.
+   */
+  excess: z.boolean().optional(),
+  /**
    * Devolución a mano (cobros en efectivo, transferencia, Bizum o TPV del
    * local): cómo sale el dinero. Por defecto, la forma del cobro. La caja
    * descuenta las devueltas en efectivo el día en que se devuelven.

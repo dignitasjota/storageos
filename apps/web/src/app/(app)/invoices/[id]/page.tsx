@@ -537,7 +537,7 @@ export default function InvoiceDetailPage() {
   }
 
   async function openRefund(): Promise<void> {
-    setRefundAmount(refundable);
+    setRefundAmount(i.amountOverpaid > 0 ? i.amountOverpaid : refundable);
     setRefundReason('');
     setRefundAsCredit(false);
     setRefundBankDone(false);
@@ -565,6 +565,7 @@ export default function InvoiceDetailPage() {
           amount: refundAmount,
           reason: refundReason,
           ...(refundAsCredit ? { method: 'credit' as const } : {}),
+          ...(refundOptions && refundOptions.excess > 0 ? { excess: true } : {}),
           ...(ignoreUnconfirmed ? { ignoreUnconfirmed: true } : {}),
           ...(!refundAsCredit && registeredExternally ? { registeredExternally: true } : {}),
           ...(!refundAsCredit && refundOptions?.how === 'manual' ? { refundMethod } : {}),
@@ -1024,7 +1025,13 @@ export default function InvoiceDetailPage() {
                 <Link href={`/invoices/${i.lateFeeForInvoiceId}`}>Ver factura vencida</Link>
               </Button>
             )}
+            {canRefund && i.amountOverpaid > 0 && (
+              <Button variant="outline" onClick={() => void openRefund()}>
+                <Undo2 className="mr-1 h-4 w-4" /> Devolver lo cobrado de más
+              </Button>
+            )}
             {canRefund &&
+              i.amountOverpaid <= 0 &&
               i.kind !== 'legacy_balance' &&
               i.total > 0 &&
               (i.status === 'paid' || i.status === 'partially_refunded') &&
@@ -1841,9 +1848,13 @@ export default function InvoiceDetailPage() {
       <Dialog open={refundOpen} onOpenChange={setRefundOpen}>
         <DialogContent className="max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Devolver dinero</DialogTitle>
+            <DialogTitle>
+              {i.amountOverpaid > 0 ? 'Devolver lo cobrado de más' : 'Devolver dinero'}
+            </DialogTitle>
             <DialogDescription>
-              Se emite una rectificativa por lo devuelto, que queda en la contabilidad.
+              {i.amountOverpaid > 0
+                ? `Se han cobrado ${formatEur(i.amountOverpaid)} de más. Al devolverlos, la factura se queda como está y no se emite rectificativa.`
+                : 'Se emite una rectificativa por lo devuelto, que queda en la contabilidad.'}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
@@ -1862,7 +1873,7 @@ export default function InvoiceDetailPage() {
               <p className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="size-4 animate-spin" /> Comprobando cómo se cobró…
               </p>
-            ) : refundOptions.creditAvailable ? (
+            ) : refundOptions.creditAvailable && refundOptions.excess <= 0 ? (
               <div className="space-y-2 rounded border p-3 text-sm">
                 <label className="flex items-start gap-2">
                   <input
@@ -1945,8 +1956,10 @@ export default function InvoiceDetailPage() {
                 onChange={(e) => setRefundAmount(Number(e.target.value))}
               />
               <p className="text-xs text-muted-foreground">
-                Como mucho {formatEur(refundOptions?.refundable ?? refundable)} (lo cobrado menos lo
-                ya devuelto).
+                Como mucho {formatEur(refundOptions?.refundable ?? refundable)}{' '}
+                {i.amountOverpaid > 0
+                  ? '(lo cobrado de más).'
+                  : '(lo cobrado menos lo ya devuelto).'}
               </p>
             </div>
             <div className="space-y-1">

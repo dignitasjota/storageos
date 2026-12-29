@@ -37,7 +37,9 @@ import {
   type PaymentFailedPayload,
   type StaffNoticePayload,
 } from '../automations/domain-events';
+import { noticeCancelledContractCharge } from '../billing/cancelled-contract-notice';
 import { InvoicesService, lockInvoiceRow } from '../billing/invoices.service';
+import { overpaidCents } from '../billing/overpayment';
 import { PrismaService } from '../database/prisma.service';
 
 import { GoCardlessChargeService } from './gocardless/gocardless-charge.service';
@@ -1128,6 +1130,8 @@ export class PaymentsService {
   }
 
   private async noticeReview(args: {
+    /** Por defecto, `payment.overpaid`. */
+    type?: string;
     tenantId: string;
     invoiceId: string;
     title: string;
@@ -1135,14 +1139,14 @@ export class PaymentsService {
     /** No repetir el aviso si ya hay uno igual que hable de esto. */
     once?: string;
   }): Promise<void> {
-    const { once } = args;
+    const { once, type = 'payment.overpaid' } = args;
     if (once) {
       const already = await this.prisma.withTenant(
         (tx) =>
           tx.notification.findFirst({
             where: {
               tenantId: args.tenantId,
-              type: 'payment.overpaid',
+              type,
               title: args.title,
               body: literalContains(once),
             },
@@ -1155,7 +1159,7 @@ export class PaymentsService {
     await this.events
       .emitAsync(DOMAIN_EVENTS.staff_notice, {
         tenantId: args.tenantId,
-        type: 'payment.overpaid',
+        type,
         title: args.title,
         body: args.body,
         link: `/invoices/${args.invoiceId}`,
@@ -1357,6 +1361,14 @@ export class PaymentsService {
       );
       return;
     }
+    if (args.newStatus === 'succeeded' && existing.invoiceId && !silent) {
+      await noticeCancelledContractCharge(
+        this.prisma,
+        this.events,
+        args.tenantId,
+        existing.invoiceId,
+      );
+    }
     // La asignación va dentro de la transacción: TypeScript no la ve.
     const result = applied as AppliedCharge | null;
     if (result && existing.invoiceId) {
@@ -1489,6 +1501,8 @@ export class PaymentsService {
   ): Promise<void> {
     const args = { tenantId, amountRefunded };
     let delta = 0;
+    /** La parte de lo devuelto que era un cobro de más (no se abona). */
+    let excessCents = 0;
     await this.prisma.withTenant(async (tx) => {
       // Pago bloqueado + lectura fresca: dos `charge.refunded` seguidos (o el
       // reembolso hecho desde la app a la vez) no calculan el delta sobre la
@@ -1501,6 +1515,21 @@ export class PaymentsService {
       delta = subtractAmounts(args.amountRefunded, fresh.refundedAmount);
       if (delta <= 0) return;
       const fullyRefunded = isAtLeast(args.amountRefunded, fresh.amount);
+      let invoice = null;
+      if (existing.invoiceId) {
+        await tx.$queryRaw`SELECT id FROM invoices WHERE id = ${existing.invoiceId}::uuid FOR NO KEY UPDATE`;
+        invoice = await tx.invoice.findUniqueOrThrow({
+          where: { id: existing.invoiceId },
+          include: {
+            payments: {
+              where: { methodType: 'credit_note', status: 'succeeded' },
+              select: { amount: true },
+            },
+          },
+        });
+        const compensated = invoice.payments.reduce((sum, p) => sum + toCents(p.amount), 0) / 100;
+        excessCents = Math.min(toCents(delta), overpaidCents({ ...invoice, compensated }));
+      }
       await tx.payment.update({
         where: { id: existing.id },
         data: {
@@ -1509,11 +1538,24 @@ export class PaymentsService {
           status: fullyRefunded ? 'refunded' : 'partially_refunded',
         },
       });
-      if (existing.invoiceId) {
-        await tx.$queryRaw`SELECT id FROM invoices WHERE id = ${existing.invoiceId}::uuid FOR NO KEY UPDATE`;
-        const invoice = await tx.invoice.findUniqueOrThrow({
-          where: { id: existing.invoiceId },
+      const record = {
+        tenantId,
+        paymentId: existing.id,
+        via: 'external',
+        method: fresh.methodType,
+        reason: 'Devuelto desde la pasarela',
+      };
+      if (invoice && excessCents > 0) {
+        await tx.invoice.update({
+          where: { id: invoice.id },
+          data: { amountPaid: { decrement: excessCents / 100 } },
         });
+        await tx.invoiceRefund.create({
+          data: { ...record, invoiceId: invoice.id, amount: excessCents / 100, excess: true },
+        });
+        delta = subtractAmounts(delta, excessCents / 100);
+      }
+      if (invoice && delta > 0) {
         const total = Number(invoice.total);
         const newInvoiceRefunded = Math.min(addAmounts(invoice.amountRefunded, delta), total);
         const invoiceFully = isAtLeast(newInvoiceRefunded, total);
@@ -1526,19 +1568,11 @@ export class PaymentsService {
         });
         // Devolución hecha fuera de la app (en el panel de la pasarela).
         await tx.invoiceRefund.create({
-          data: {
-            tenantId,
-            invoiceId: invoice.id,
-            paymentId: existing.id,
-            amount: delta,
-            via: 'external',
-            method: fresh.methodType,
-            reason: 'Devuelto desde la pasarela',
-          },
+          data: { ...record, invoiceId: invoice.id, amount: delta },
         });
       }
     }, args.tenantId);
-    if (delta <= 0) {
+    if (delta <= 0 && excessCents === 0) {
       this.logger.log(
         `charge.refunded ignorado para payment ${existing.id}: acumulado ${args.amountRefunded} ya registrado`,
       );
@@ -1549,12 +1583,76 @@ export class PaymentsService {
     );
     // Devolución hecha desde la pasarela → abono por lo devuelto (el listener
     // ignora los justificantes de fianza).
-    if (existing.invoiceId) {
+    if (existing.invoiceId && delta > 0) {
       this.events.emit(DOMAIN_EVENTS.invoice_refunded, {
         tenantId,
         invoiceId: existing.invoiceId,
         amount: delta,
       } satisfies InvoiceRefundedPayload);
+    }
+  }
+
+  /**
+   * La pasarela da por fallida una devolución que ya se había registrado (cuenta
+   * cerrada, tarjeta caducada…). No se deshace nada solo: la rectificativa ya
+   * está emitida. Se avisa una vez al equipo.
+   */
+  async noticeRefundFailed(args: {
+    tenantId: string;
+    gatewayRefundId: string;
+    gatewayPaymentId?: string | null;
+    /** En euros, si la pasarela lo dice. */
+    amount?: number | null;
+  }): Promise<void> {
+    const { tenantId, gatewayRefundId, gatewayPaymentId } = args;
+    const found = await this.prisma.withTenant(async (tx) => {
+      const refund = await tx.invoiceRefund.findFirst({
+        where: { tenantId, gatewayRefundId },
+        select: { invoiceId: true, amount: true },
+      });
+      if (refund) return { invoiceId: refund.invoiceId, amount: Number(refund.amount) };
+      if (!gatewayPaymentId) return null;
+      const payment = await tx.payment.findFirst({
+        where: { tenantId, gatewayPaymentId, invoiceId: { not: null } },
+        orderBy: { createdAt: 'asc' },
+        select: { invoiceId: true },
+      });
+      return payment?.invoiceId
+        ? { invoiceId: payment.invoiceId, amount: args.amount ?? null }
+        : null;
+    }, tenantId);
+    if (!found) return;
+    const amount = args.amount ?? found.amount;
+    await this.noticeReview({
+      type: 'payment.refund_review',
+      tenantId,
+      invoiceId: found.invoiceId,
+      title: 'Devolución no realizada',
+      body: `La pasarela dice que la devolución ${gatewayRefundId}${amount ? ` de ${formatEur(amount)}` : ''} no ha llegado al pagador. En la factura sigue constando como devuelta: compruébalo y devuélvele el dinero por otra vía.`,
+      once: gatewayRefundId,
+    });
+  }
+
+  /**
+   * GoCardless da por cancelado, caducado o rechazado un mandato: se quita el
+   * método guardado (sus cobros fallarían) y se avisa.
+   */
+  async retireGoCardlessMandate(tenantId: string, mandateId: string): Promise<void> {
+    const retired = await this.paymentMethods.retireGoCardlessMandate(tenantId, mandateId);
+    for (const method of retired) {
+      await this.events
+        .emitAsync(DOMAIN_EVENTS.staff_notice, {
+          tenantId,
+          type: 'payment.mandate_cancelled',
+          title: 'Domiciliación cancelada en GoCardless',
+          body: 'GoCardless ha dado de baja la domiciliación de un inquilino: se ha quitado de sus métodos de pago. Pídele que la vuelva a autorizar.',
+          link: `/customers/${method.customerId}`,
+        } satisfies StaffNoticePayload)
+        .catch((err: unknown) =>
+          this.logger.error(
+            `Aviso de mandato cancelado sin enviar: ${err instanceof Error ? err.message : String(err)}`,
+          ),
+        );
     }
   }
 
@@ -1630,6 +1728,9 @@ export class PaymentsService {
   ): Promise<void> {
     let reverted = false;
     let backToOverdue = false;
+    /** Lo que ya se había devuelto del cobro disputado, y lo que retira el banco. */
+    let alreadyRefunded = 0;
+    let taken = 0;
     await this.prisma.withTenant(async (tx) => {
       const data = {
         status: 'failed',
@@ -1648,33 +1749,41 @@ export class PaymentsService {
       // Solo el primero que pasa el pago de `succeeded` a `failed` resta el
       // importe: una disputa y un `charged_back` simultáneos no restan dos veces.
       const moved = await tx.payment.updateMany({
-        where: { id: existing.id, status: 'succeeded' },
+        where: { id: existing.id, status: { in: ['succeeded', 'partially_refunded'] } },
         data,
       });
       if (moved.count === 0) return;
       reverted = true;
+      const payment = await tx.payment.findUniqueOrThrow({
+        where: { id: existing.id },
+        select: { refundedAmount: true },
+      });
+      alreadyRefunded = Number(payment.refundedAmount);
+      taken = subtractAmounts(existing.amount, payment.refundedAmount);
       if (existing.invoiceId) {
         await tx.$queryRaw`SELECT id FROM invoices WHERE id = ${existing.invoiceId}::uuid FOR NO KEY UPDATE`;
         const invoice = await tx.invoice.findUniqueOrThrow({
           where: { id: existing.invoiceId },
         });
-        const newPaid = Math.max(0, subtractAmounts(invoice.amountPaid, existing.amount));
+        const newPaid = Math.max(0, subtractAmounts(invoice.amountPaid, taken));
+        // Con un cobro de más, puede seguir pagada del todo.
+        const stillPaid = isAtLeast(newPaid, Number(invoice.total));
         // Si la factura estaba cobrada del todo, vuelve a estar pendiente:
         // overdue si ya vencio (lo normal, el dispute llega semanas despues),
         // issued si por lo que sea aun no.
-        const revertedStatus =
-          invoice.status === 'paid'
-            ? invoice.dueDate && invoice.dueDate.getTime() < Date.now()
-              ? 'overdue'
-              : 'issued'
-            : invoice.status;
-        backToOverdue = invoice.status === 'paid' && revertedStatus === 'overdue';
+        const reopen = invoice.status === 'paid' && !stillPaid;
+        const revertedStatus = reopen
+          ? invoice.dueDate && invoice.dueDate.getTime() < Date.now()
+            ? 'overdue'
+            : 'issued'
+          : invoice.status;
+        backToOverdue = reopen && revertedStatus === 'overdue';
         await tx.invoice.update({
           where: { id: invoice.id },
           data: {
             amountPaid: newPaid,
             status: revertedStatus,
-            ...(invoice.status === 'paid' ? { paidAt: null } : {}),
+            ...(reopen ? { paidAt: null } : {}),
           },
         });
       }
@@ -1686,8 +1795,19 @@ export class PaymentsService {
       return;
     }
     this.logger.warn(
-      `charge.dispute sincronizado: payment ${existing.id} revertido (${Number(existing.amount)} EUR, reason=${args.reason ?? 'unknown'})`,
+      `charge.dispute sincronizado: payment ${existing.id} revertido (${taken} EUR, reason=${args.reason ?? 'unknown'})`,
     );
+    // Parte ya devuelta y abonada: la factura no vuelve sola a impagos.
+    if (alreadyRefunded > 0 && existing.invoiceId) {
+      await this.noticeReview({
+        type: 'payment.refund_review',
+        tenantId: args.tenantId,
+        invoiceId: existing.invoiceId,
+        title: 'Disputa de un cobro devuelto en parte',
+        body: `El banco ha retirado ${formatEur(taken)} de un cobro del que ya se habían devuelto ${formatEur(alreadyRefunded)}. Revisa la factura y reclama lo que corresponda: no se reclama sola (cobro ${args.gatewayPaymentId}).`,
+        once: args.gatewayPaymentId,
+      });
+    }
     // Cobro devuelto: el escalado de impagos empieza de cero desde hoy.
     if (backToOverdue && existing.invoiceId) {
       this.events.emit(DOMAIN_EVENTS.invoice_payment_reverted, {

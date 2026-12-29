@@ -52,6 +52,7 @@ const EXACT: Record<string, string> = {
   'invoice.payment_succeeded': 'Factura · cobro hecho',
   'invoice.payment_failed': 'Factura · cobro rechazado',
   'invoice.payment_reverted': 'Factura · cobro devuelto',
+  'invoice.overpayment_refunded': 'Factura · devuelto lo cobrado de más',
   'invoice.payment_undone': 'Factura · cobro deshecho (registrado por error)',
   'invoice.payment_corrected': 'Factura · cobro corregido',
   'invoice.due_date_changed': 'Factura · vencimiento cambiado',

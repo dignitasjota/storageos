@@ -7,7 +7,6 @@ import {
 } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 
-import { assertCashDayOpen } from '../../common/cash-day';
 import { assertFacilityAllowed, resolveFacilityFilter } from '../../common/facility-scope';
 import { AuditService } from '../auth/audit.service';
 import { DOMAIN_EVENTS, type DomainEventPayload } from '../automations/domain-events';
@@ -378,85 +377,96 @@ export class ProductSalesService {
         details: { requiredPermissions: ['invoices:refund'] },
       });
     }
-    // Cobrada en efectivo: devolver el dinero sale del cajón de hoy. Con la caja
-    // cerrada no se cancela (antes se cancelaba sin devolver nada).
-    if (existing.invoiceId) {
-      const invoiceId = existing.invoiceId;
-      await this.prisma.withTenant(async (tx) => {
-        const cashPaid = await tx.payment.count({
-          where: {
-            invoiceId,
-            methodType: 'cash',
-            status: { in: ['succeeded', 'partially_refunded'] },
-          },
+    // Venta, stock y devolución de lo cobrado a mano van en UNA transacción: con
+    // la caja cerrada (o si algo falla) no queda cancelada sin devolver el dinero.
+    const afterCommit: (() => Promise<void>)[] = [];
+    const reason = args.reason ?? 'Venta cancelada';
+    const pending = await this.prisma.withTenant(
+      async (tx) => {
+        // Reclamo atómico: dos cancelaciones a la vez no reponen el stock dos veces.
+        const claimed = await tx.productSale.updateMany({
+          where: { id: args.id, status: { in: ['pending', 'paid'] } },
+          data: { status: 'cancelled', cancelledAt: new Date() },
         });
-        if (cashPaid > 0) {
-          await assertCashDayOpen(tx, {
-            tenantId: args.tenantId,
-            facilityId: existing.facilityId,
-            at: [new Date()],
-            what: 'devolver una venta cobrada en efectivo',
+        if (claimed.count === 0) {
+          throw new BadRequestException({
+            code: 'product_sale_not_cancellable',
+            message: 'La venta no se puede cancelar en su estado actual',
           });
         }
-      }, args.tenantId);
-    }
-
-    await this.prisma.withTenant(async (tx) => {
-      // Restaurar stock por cada item.
-      for (const item of existing.items) {
-        await this.stock.restoreInTx(tx, {
-          tenantId: args.tenantId,
-          productId: item.productId,
-          facilityId: existing.facilityId,
-          quantity: item.quantity,
+        // Restaurar stock por cada item.
+        for (const item of existing.items) {
+          await this.stock.restoreInTx(tx, {
+            tenantId: args.tenantId,
+            productId: item.productId,
+            facilityId: existing.facilityId,
+            quantity: item.quantity,
+          });
+          await this.stock.recordMovement(tx, {
+            tenantId: args.tenantId,
+            productId: item.productId,
+            facilityId: existing.facilityId,
+            delta: item.quantity,
+            quantityAfter: null,
+            kind: 'sale_cancelled',
+            saleId: args.id,
+            userId: args.userId,
+            reason: args.reason ?? null,
+          });
+        }
+        const invoiceId = existing.invoiceId;
+        if (!invoiceId) return null;
+        await tx.$queryRaw`SELECT id FROM invoices WHERE id = ${invoiceId}::uuid FOR NO KEY UPDATE`;
+        const inv = await tx.invoice.findUnique({
+          where: { id: invoiceId },
+          select: { amountPaid: true, amountRefunded: true },
         });
-        await this.stock.recordMovement(tx, {
-          tenantId: args.tenantId,
-          productId: item.productId,
-          facilityId: existing.facilityId,
-          delta: item.quantity,
-          quantityAfter: null,
-          kind: 'sale_cancelled',
-          saleId: args.id,
-          userId: args.userId,
-          reason: args.reason ?? null,
-        });
-      }
-      await tx.productSale.update({
-        where: { id: args.id },
-        data: { status: 'cancelled', cancelledAt: new Date() },
-      });
-    }, args.tenantId);
-
-    // Factura (fuera de la transaccion principal): si ya se cobró, se devuelve
-    // el dinero (abono con su rectificativa); si no, se anula.
-    if (existing.invoiceId) {
-      try {
-        const inv = await this.prisma.withTenant(
-          (tx) =>
-            tx.invoice.findUnique({
-              where: { id: existing.invoiceId! },
-              select: { amountPaid: true, amountRefunded: true },
-            }),
-          args.tenantId,
-        );
         const refundable = refundableAmount(inv);
         // Sin permiso no se devuelve aunque el cobro haya entrado mientras
         // tanto: la anulación falla por el cobro y queda anotada abajo.
-        if (refundable > 0 && args.canRefund) {
+        if (refundable <= 0 || !args.canRefund) return { invoiceId, refundable: 0 };
+        // Con pasarela se devuelve aparte: su respuesta no puede deshacerse.
+        const byGateway = await tx.payment.count({
+          where: {
+            invoiceId,
+            gatewayPaymentId: { not: null },
+            status: { in: ['succeeded', 'partially_refunded'] },
+          },
+        });
+        if (byGateway > 0) return { invoiceId, refundable };
+        await this.invoices.refund({
+          tenantId: args.tenantId,
+          userId: args.userId,
+          invoiceId,
+          input: { amount: refundable, reason },
+          meta: args.meta,
+          joinTx: { tx, afterCommit },
+        });
+        return null;
+      },
+      args.tenantId,
+      { timeout: 20_000 },
+    );
+    for (const announce of afterCommit) await announce();
+
+    // Factura (fuera de la transaccion principal): lo cobrado por pasarela se
+    // devuelve; sin cobrar, se anula.
+    if (pending) {
+      try {
+        if (pending.refundable > 0) {
           await this.invoices.refund({
             tenantId: args.tenantId,
             userId: args.userId,
-            invoiceId: existing.invoiceId,
-            input: { amount: refundable, reason: args.reason ?? 'Venta cancelada' },
+            invoiceId: pending.invoiceId,
+            input: { amount: pending.refundable, reason },
             meta: args.meta,
           });
         } else {
           await this.invoices.cancel({
             tenantId: args.tenantId,
             userId: args.userId,
-            invoiceId: existing.invoiceId,
-            input: { reason: args.reason ?? 'Venta cancelada' },
+            invoiceId: pending.invoiceId,
+            input: { reason },
             meta: args.meta,
           });
         }
@@ -473,7 +483,7 @@ export class ProductSalesService {
           action: 'product_sale.invoice_cancel_failed',
           entityType: 'ProductSale',
           entityId: args.id,
-          changes: { invoiceId: existing.invoiceId, code },
+          changes: { invoiceId: pending.invoiceId, code },
         });
       }
     }

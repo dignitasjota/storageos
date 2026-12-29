@@ -92,6 +92,7 @@ function historyDetail(h: InvoiceHistoryRowDto): string | null {
     case 'invoice.payment_reverted':
     case 'invoice.payment_undone':
     case 'invoice.refunded':
+    case 'invoice.overpayment_refunded':
       return [amount, text('reason')].filter(Boolean).join(' · ') || null;
     case 'invoice.payment_corrected': {
       const from = c.from as { paidAt?: string | null; methodType?: string | null } | undefined;
@@ -460,6 +461,7 @@ export function InvoiceActivityCard({ invoice }: { invoice: InvoiceDto }) {
                         <span className="font-medium tabular-nums">{formatEur(r.amount)}</span>
                         <span className="text-muted-foreground">
                           {REFUND_VIA_LABELS[r.via] ?? r.via}
+                          {r.excess && ' · cobro de más'}
                         </span>
                       </p>
                       <p className="text-xs text-muted-foreground">

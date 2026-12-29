@@ -22,6 +22,7 @@ import {
   needsImmediateStartRequest,
   withdrawalDeadline,
   PORTAL_BOOKING_MAX_DAYS_AHEAD,
+  NON_CASH_PAYMENT_METHODS,
 } from '@storageos/shared';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
@@ -44,6 +45,7 @@ import {
   type BookingExpiredPayload,
   type FirstPaymentPendingPayload,
   type BookingCreatedPayload,
+  type StaffNoticePayload,
 } from '../automations/domain-events';
 import { FirstInvoiceService } from '../billing/first-invoice.service';
 import { InvoicesService } from '../billing/invoices.service';
@@ -1454,6 +1456,12 @@ export class SignaturesService {
       // no se cancela. Se vuelve a mirar en la siguiente pasada; si el cobro
       // falla, la reserva caduca entonces.
       if (await this.paidWithoutInvoice(c.tenantId, c.id)) continue;
+      // Hay dinero entregado a cuenta: cancelar dejaría un cobro que nadie
+      // devuelve. Lo decide el equipo.
+      if (await this.hasMoneyOnAccount(c.tenantId, c.id)) {
+        await this.noticePartialPayment(c.tenantId, c.id);
+        continue;
+      }
       const inFlight = await this.admin.invoice.count({
         where: {
           tenantId: c.tenantId,
@@ -1512,6 +1520,41 @@ export class SignaturesService {
     return count > 0;
   }
 
+  /** ¿Se ha cobrado algo (factura o fianza) de una reserva sin pagar del todo? */
+  private async hasMoneyOnAccount(tenantId: string, contractId: string): Promise<boolean> {
+    const count = await this.admin.forTenant(tenantId).payment.count({
+      where: {
+        tenantId,
+        status: { in: ['succeeded', 'partially_refunded'] },
+        methodType: { notIn: [...NON_CASH_PAYMENT_METHODS] },
+        invoice: { contractId, status: { notIn: ['cancelled', 'rectified'] }, deletedAt: null },
+      },
+    });
+    return count > 0;
+  }
+
+  private async noticePartialPayment(tenantId: string, contractId: string): Promise<void> {
+    const link = `/contracts/${contractId}`;
+    const already = await this.admin.forTenant(tenantId).notification.count({
+      where: { tenantId, type: 'booking.partial_payment', link },
+    });
+    if (already > 0) return;
+    await this.events
+      .emitAsync(DOMAIN_EVENTS.staff_notice, {
+        tenantId,
+        type: 'booking.partial_payment',
+        title: 'Reserva fuera de plazo con un cobro a medias',
+        body: 'El plazo de pago ha vencido, pero hay dinero cobrado a cuenta: la reserva no se cancela sola. Cobra el resto, o devuelve lo entregado y cancela el contrato.',
+        link,
+        contractId,
+      } satisfies StaffNoticePayload)
+      .catch((err: unknown) =>
+        this.logger.error(
+          `Aviso de reserva con cobro a medias sin enviar (${contractId}): ${err instanceof Error ? err.message : String(err)}`,
+        ),
+      );
+  }
+
   /** Cancela una reserva sin pagar: libera el trastero y anula sus facturas. */
   private async cancelUnpaidBooking(
     tenantId: string,
@@ -1568,6 +1611,12 @@ export class SignaturesService {
         NOT: NO_PAYMENT_IN_FLIGHT,
       },
     });
+    if (await this.hasMoneyOnAccount(tenantId, contractId)) {
+      throw new ConflictException({
+        code: 'booking_has_payments',
+        message: 'Ya hay un cobro de esta reserva: habla con el negocio para anularla',
+      });
+    }
     if (inFlight > 0 || (await this.paidWithoutInvoice(tenantId, contractId))) {
       throw new ConflictException({
         code: 'payment_in_progress',

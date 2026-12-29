@@ -26,7 +26,7 @@ interface GoCardlessWebhookEvent {
   id?: string;
   resource_type?: string;
   action?: string;
-  links?: { payment?: string };
+  links?: { payment?: string; mandate?: string; refund?: string };
 }
 
 /**
@@ -84,6 +84,22 @@ export class GoCardlessWebhookController {
     // demás quedan hechos) para que GoCardless los reenvíe.
     let pending: unknown = null;
     for (const ev of events) {
+      // Mandatos y devoluciones: repetir su aviso no cambia nada (la baja es
+      // idempotente y el aviso de la devolución no se duplica).
+      if (ev.resource_type === 'mandates') {
+        const mandateId = ev.links?.mandate;
+        if (mandateId && ['cancelled', 'failed', 'expired'].includes(ev.action ?? '')) {
+          await this.payments.retireGoCardlessMandate(tenantId, mandateId);
+        }
+        continue;
+      }
+      if (ev.resource_type === 'refunds') {
+        const refundId = ev.links?.refund;
+        if (refundId && ['failed', 'funds_returned'].includes(ev.action ?? '')) {
+          await this.payments.noticeRefundFailed({ tenantId, gatewayRefundId: refundId });
+        }
+        continue;
+      }
       if (ev.resource_type !== 'payments') continue;
       const paymentId = ev.links?.payment;
       if (!paymentId) continue;

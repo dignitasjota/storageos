@@ -102,6 +102,7 @@ async function tenantNotice(current: Row, notice: Notice) {
     {} as never,
     {} as never,
     orders,
+    {} as never,
   );
   await service.handleNotification(notification(notice));
   return {
@@ -181,6 +182,7 @@ describe('Redsys de los negocios: aviso del banco según el estado de la orden',
           throw new Error('clave ilegible');
         },
       } as never,
+      {} as never,
       {} as never,
       {} as never,
       {} as never,

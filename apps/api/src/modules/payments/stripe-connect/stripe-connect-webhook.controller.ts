@@ -181,6 +181,18 @@ export class StripeConnectWebhookController {
         });
         break;
       }
+      case 'refund.failed':
+      case 'refund.updated':
+      case 'charge.refund.updated': {
+        if (obj.status !== 'failed') break;
+        await this.payments.noticeRefundFailed({
+          tenantId,
+          gatewayRefundId: String(obj.id),
+          gatewayPaymentId: refId(obj.payment_intent),
+          amount: typeof obj.amount === 'number' ? obj.amount / 100 : null,
+        });
+        break;
+      }
       default:
         this.logger.debug(`Evento de Stripe Connect sin handler: ${event.type}`);
     }

@@ -144,6 +144,8 @@ export interface InvoiceDto {
   amountPending: number;
   /** Parte saldada con un abono (no es dinero cobrado). */
   amountCompensated: number;
+  /** Cobrado de más (se devuelve sin tocar la factura). */
+  amountOverpaid: number;
   /** Estado real del cobro (solo en la lista y la ficha). */
   collection?: InvoiceCollectionDto;
   currency: string;
