@@ -3,6 +3,7 @@ import { Global, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
 
+import { TracedQueue, TracedWorker } from '../../common/logging/traced-bull';
 import { WORKERS_ENABLED_IN_API } from '../../config/workers-enabled';
 import { CronMonitorModule } from '../cron-monitor/cron-monitor.module';
 
@@ -68,6 +69,10 @@ export const JOB_COMMUNICATIONS_DISPATCH = 'dispatch';
 export const JOB_AUTOMATIONS_RUN = 'run';
 export const JOB_REPORTS_GENERATE = 'generate';
 export const JOB_WEBHOOK_DELIVER = 'deliver';
+
+// El identificador de petición viaja con cada trabajo hasta quien lo ejecuta.
+BullModule.queueClass = TracedQueue;
+BullModule.workerClass = TracedWorker;
 
 /**
  * Modulo global que registra Redis + las colas BullMQ + el scheduler.

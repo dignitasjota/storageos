@@ -23,6 +23,7 @@ import { importFileJsonParser } from './common/http/import-file-body';
 import { inboundEmailBodyParser } from './common/http/inbound-email-body';
 import { signatureJsonParser } from './common/http/signature-body';
 import { configureTrustProxy } from './common/http/trust-proxy';
+import { assignRequestId } from './common/logging/request-context';
 import { legacyRedirectHandler } from './common/middleware/legacy-redirect.middleware';
 import { logOriginPolicy, resolveOriginPolicy } from './common/security/origin-policy';
 import { CameraEventsService } from './modules/cameras/camera-events.service';
@@ -49,6 +50,8 @@ async function bootstrap() {
   // IP real del cliente detrás de Nginx Proxy Manager (rate limit + auditoría).
   configureTrustProxy(app, config.get('TRUST_PROXY_HOPS', { infer: true }));
 
+  // Lo primero: cada petición tiene su identificador (`X-Request-Id`).
+  app.use(assignRequestId(config.get('INTERNAL_API_TOKEN', { infer: true })));
   app.use(helmet());
   // Raw body para la verificacion de firma de webhooks Stripe.
   // DEBE ir antes de cualquier parser JSON; las demas rutas pasan a JSON

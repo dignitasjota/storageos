@@ -15,6 +15,7 @@ import { importFileJsonParser } from '../../src/common/http/import-file-body';
 import { inboundEmailBodyParser } from '../../src/common/http/inbound-email-body';
 import { signatureJsonParser } from '../../src/common/http/signature-body';
 import { configureTrustProxy } from '../../src/common/http/trust-proxy';
+import { assignRequestId } from '../../src/common/logging/request-context';
 import { legacyRedirectHandler } from '../../src/common/middleware/legacy-redirect.middleware';
 import { resolveOriginPolicy } from '../../src/common/security/origin-policy';
 import { CameraEventsService } from '../../src/modules/cameras/camera-events.service';
@@ -73,6 +74,7 @@ export async function createTestApp(options: CreateTestAppOptions = {}): Promise
   configureTrustProxy(app, 1);
   // Webhooks firmados sobre el raw body (deben ir antes del parser JSON).
   // Correo entrante: el secreto se comprueba antes de leer el cuerpo.
+  app.use(assignRequestId(process.env.INTERNAL_API_TOKEN));
   app.use(
     '/webhooks/email-inbound',
     inboundEmailBodyParser(

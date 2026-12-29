@@ -37,6 +37,7 @@ import { paymentHeadId } from '../../common/first-payment';
 import { emailLocale, todayInTimezone } from '../../common/format';
 import { browserPurchase } from '../../common/ga4-purchase';
 import { emailEquals, sameEmail, withSameEmail } from '../../common/insensitive-match';
+import { setLogActor } from '../../common/logging/request-context';
 import { applyMarketingOptOutByEmail } from '../../common/marketing/opt-out';
 import { planInstallmentDue, type PlanInstallmentDue } from '../../common/payment-plan-guard';
 import { withWildcardSubdomains } from '../../common/platform-subdomains';
@@ -1538,6 +1539,7 @@ export class PortalService {
         message: 'Sesion invalida',
       });
     }
+    setLogActor({ tenantId: payload.tenantId, customerId: payload.customerId });
     // Sesión cerrada con «Cerrar sesión» en este dispositivo.
     if (payload.jti && (await this.isSessionClosed(payload.jti))) {
       throw new UnauthorizedException({

@@ -5,6 +5,7 @@ import { LoggerModule } from 'nestjs-pino';
 
 import { AsyncContextModule } from '../../api/src/common/async-context/async-context.module';
 import { CryptoModule } from '../../api/src/common/crypto/crypto.module';
+import { logContext } from '../../api/src/common/logging/request-context';
 import { AppConfigModule } from '../../api/src/config/env.config';
 import { AccessModule } from '../../api/src/modules/access/access.module';
 import { PlatformLeadsCoreModule } from '../../api/src/modules/admin/leads/core/platform-leads-core.module';
@@ -105,6 +106,8 @@ import type { Options as PinoHttpOptions } from 'pino-http';
         const pretty = config.get('LOG_PRETTY', { infer: true });
         const pinoHttp: PinoHttpOptions = {
           level: config.get('LOG_LEVEL', { infer: true }),
+          // Cola, trabajo, negocio y la petición que lo encoló en cada línea.
+          mixin: () => logContext(),
           redact: {
             paths: ['*.password', '*.passwordHash', '*.refreshToken'],
             censor: '[REDACTED]',

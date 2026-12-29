@@ -1,4 +1,9 @@
-import { Module, type ExecutionContext } from '@nestjs/common';
+import {
+  type MiddlewareConsumer,
+  Module,
+  type NestModule,
+  type ExecutionContext,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { APP_GUARD, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
 import { EventEmitterModule } from '@nestjs/event-emitter';
@@ -16,6 +21,11 @@ import { SecurityThrottlerGuard } from './common/guards/security-throttler.guard
 import { TenantStatusGuard } from './common/guards/tenant-status.guard';
 import { isInternalWebRequest } from './common/http/internal-request';
 import { ImpersonationContextInterceptor } from './common/interceptors/impersonation-context.interceptor';
+import {
+  logContext,
+  requestContextMiddleware,
+  requestLogFields,
+} from './common/logging/request-context';
 import { serializeRequestForLog, serializeResponseForLog } from './common/logging/sanitize';
 import { AppConfigModule } from './config/env.config';
 import { AccessModule } from './modules/access/access.module';
@@ -139,6 +149,16 @@ import type { Options as PinoHttpOptions } from 'pino-http';
         const pretty = config.get('LOG_PRETTY', { infer: true });
         const pinoHttp: PinoHttpOptions = {
           level: config.get('LOG_LEVEL', { infer: true }),
+          // Identificador de la petición, negocio y usuario en cada línea.
+          mixin: () => logContext(),
+          customSuccessObject: (req, _res, fields: object) => ({
+            ...fields,
+            ...requestLogFields(req),
+          }),
+          customErrorObject: (req, _res, _error, fields: object) => ({
+            ...fields,
+            ...requestLogFields(req),
+          }),
           // URL/query/cabeceras con secretos (device key + PIN de
           // /access/verify, tokens de firma/NPS/invitación en la ruta…) se
           // enmascaran antes de salir hacia Loki — ver common/logging/sanitize.ts.
@@ -343,4 +363,8 @@ import type { Options as PinoHttpOptions } from 'pino-http';
  * cuando hay versioning activo, lo que hace que las rutas sin prefijo
  * devuelvan 404 antes de poder redirigir.
  */
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer): void {
+    consumer.apply(requestContextMiddleware).forRoutes('*');
+  }
+}
