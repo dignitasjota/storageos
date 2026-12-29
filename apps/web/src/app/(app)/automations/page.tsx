@@ -452,7 +452,10 @@ function RunsCard() {
         ) : (
           <ul className="divide-y rounded-lg border text-sm">
             {rows.map((r) => {
-              const st = RUN_STATUS[r.status] ?? { label: r.status, variant: 'outline' as const };
+              const scheduled = r.status === 'pending' ? r.scheduledFor : null;
+              const st = scheduled
+                ? { label: 'Programado', variant: 'outline' as const }
+                : (RUN_STATUS[r.status] ?? { label: r.status, variant: 'outline' as const });
               return (
                 <li
                   key={r.id}
@@ -461,8 +464,10 @@ function RunsCard() {
                   <div className="min-w-0">
                     <p className="truncate font-medium">{r.ruleName}</p>
                     <p className="text-xs text-muted-foreground">
-                      {new Date(r.startedAt).toLocaleString('es-ES')} ·{' '}
-                      {TRIGGER_LABEL[r.trigger] ?? r.trigger}
+                      {scheduled
+                        ? `Saldrá el ${new Date(scheduled).toLocaleString('es-ES')}`
+                        : new Date(r.startedAt).toLocaleString('es-ES')}{' '}
+                      · {TRIGGER_LABEL[r.trigger] ?? r.trigger}
                       {r.errorMessage ? ` · ${r.errorMessage}` : ''}
                     </p>
                   </div>
