@@ -56,6 +56,7 @@ function invoice(overrides: Partial<InvoiceDto> = {}): InvoiceDto {
     amountDue: 171,
     amountPending: 121,
     amountCompensated: 0,
+    amountOverpaid: 0,
     currency: 'EUR',
     hasPdf: false,
     notes: null,
