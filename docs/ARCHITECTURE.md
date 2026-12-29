@@ -10,7 +10,7 @@ Decisiones arquitecturales del proyecto. Cada decisión va con su justificación
 
 ## ADR-002: NestJS para backend
 
-**Decisión:** NestJS sobre Node.js 20.
+**Decisión:** NestJS sobre Node.js 24 LTS.
 **Por qué:** arquitectura modular clara (módulos, controllers, services, guards), DI nativa, ecosistema TypeScript unificado con Next.js, excelente para SaaS multi-tenant.
 **Alternativas descartadas:** Express puro (sin estructura), FastAPI (rompe la unidad TS).
 

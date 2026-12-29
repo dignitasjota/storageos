@@ -29,9 +29,6 @@ import { ApiError } from '@/lib/auth/api';
 import { useUpdateInvoice } from '@/lib/billing/hooks';
 import { formatEur } from '@/lib/format';
 
-/** El motivo de una simplificada de más de 400 € va al principio de las notas. */
-const F2_PREFIX = /^\[F2:[a-z_]+\]\s*/;
-
 /** Cambiar las líneas, el vencimiento y las notas de un borrador. */
 export function EditDraftDialog({
   invoice,
@@ -41,12 +38,12 @@ export function EditDraftDialog({
   onClose: () => void;
 }) {
   const update = useUpdateInvoice();
-  const f2Prefix = invoice.notes?.match(F2_PREFIX)?.[0] ?? '';
+  const f2Justified = invoice.simplifiedJustification !== null;
   const [items, setItems] = useState(() => invoiceLinesFrom(invoice.items));
   const [dueDate, setDueDate] = useState<string | undefined>(invoice.dueDate ?? undefined);
-  const [notes, setNotes] = useState((invoice.notes ?? '').slice(f2Prefix.length));
+  const [notes, setNotes] = useState(invoice.notes ?? '');
   const total = invoiceLinesTotal(items);
-  const f2Limit = invoice.invoiceType === 'F2' ? (f2Prefix ? 3000 : 400) : null;
+  const f2Limit = invoice.invoiceType === 'F2' ? (f2Justified ? 3000 : 400) : null;
   const overLimit = f2Limit !== null && total > f2Limit;
 
   async function save(): Promise<void> {
@@ -55,7 +52,7 @@ export function EditDraftDialog({
         id: invoice.id,
         input: {
           items: invoiceLinesInput(items),
-          notes: `${f2Prefix}${notes.trim()}`.trim(),
+          notes: notes.trim(),
           ...(dueDate && dueDate !== invoice.dueDate ? { dueDate } : {}),
         },
       });
@@ -80,7 +77,7 @@ export function EditDraftDialog({
           {overLimit && (
             <p className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
               Una factura simplificada no puede pasar de {formatEur(f2Limit)}
-              {f2Prefix ? '' : ' sin un motivo'}. Haz una factura completa.
+              {f2Justified ? '' : ' sin un motivo'}. Haz una factura completa.
             </p>
           )}
           <div className="space-y-1">
@@ -98,7 +95,7 @@ export function EditDraftDialog({
               id="draft-notes"
               rows={3}
               value={notes}
-              onChange={(e) => setNotes(e.target.value.slice(0, 1900))}
+              onChange={(e) => setNotes(e.target.value.slice(0, 2000))}
             />
           </div>
         </div>

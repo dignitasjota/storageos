@@ -436,7 +436,10 @@ export const CreateInvoiceSchema = z.object({
   periodStart: dateOnly.optional(),
   periodEnd: dateOnly.optional(),
   items: z.array(CreateInvoiceItemSchema).min(1, 'Al menos una linea'),
+  /** Salen en la factura; una vez emitida ya no se cambian. */
   notes: optionalText(2000),
+  /** Solo para el negocio: ni en la factura ni visibles para el inquilino. */
+  internalNotes: optionalText(2000),
   verifactuMode: VerifactuModeEnum.default('verifactu'),
   /**
    * Justificacion para superar el limite general de 400€ en F2. Solo
@@ -452,6 +455,7 @@ export const UpdateInvoiceSchema = z
     /** Obligatorio al cambiar el vencimiento de una factura ya emitida. */
     dueDateReason: z.string().trim().max(300).optional(),
     notes: optionalText(2000),
+    internalNotes: optionalText(2000),
     items: z.array(CreateInvoiceItemSchema).min(1).optional(),
   })
   .refine((v) => Object.values(v).some((field) => field !== undefined), {

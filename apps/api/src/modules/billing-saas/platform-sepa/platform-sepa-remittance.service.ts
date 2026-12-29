@@ -10,7 +10,6 @@ import {
   requiredPrenoticeDays,
   returnCodeLabel,
   sepaMandateExpiresOn,
-  SepaReturnCodeEnum,
   sepaUploadDeadline,
 } from '@storageos/shared';
 
@@ -18,6 +17,15 @@ import { formatDateLong, formatEur, todayInTimezone } from '../../../common/form
 import { toCents } from '../../../common/money';
 import { assertCollectionDate } from '../../../common/sepa-mandate/collection-date';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
+import {
+  bankEntries,
+  bankReason,
+  decideConfirmationResume,
+  decideSepaBankAction,
+  isBeforeCollectionDay,
+  isWholeRejected,
+  wholeRejectedEntries,
+} from '../../sepa/sepa-decision';
 import { isRejectedStatus, parsePain002 } from '../../sepa/sepa-pain002';
 import { BillingSaasService } from '../billing-saas.service';
 import { addMonthsUtc, chargeForPeriods } from '../platform-due';
@@ -154,8 +162,6 @@ export function platformEndToEndId(
   return `${prefix}${cleanSlug.slice(0, Math.max(0, room))}-${tid}-${date}${suffix}`;
 }
 
-/** Una confirmación cortada a medias se puede reanudar pasado este tiempo. */
-const RESUME_AFTER_MS = 5 * 60_000;
 /** Días tras la fecha de cobro con la remesa sin confirmar antes de avisar. */
 const STALE_AFTER_DAYS = 3;
 
@@ -1199,7 +1205,7 @@ export class PlatformSepaRemittanceService {
     }
     const collection = iso(remittance.collectionDate);
     const today = iso(todayInTimezone('Europe/Madrid'));
-    if (remittance.status === 'generated' && today < collection) {
+    if (isBeforeCollectionDay(remittance.status, today, collection)) {
       throw new BadRequestException({
         code: 'collection_date_not_reached',
         message: `El banco cobra esta remesa el ${formatDateLong(new Date(`${collection}T12:00:00Z`))}: confírmala a partir de ese día.`,
@@ -1456,23 +1462,26 @@ export class PlatformSepaRemittanceService {
       data: { status: 'confirmed', confirmedAt: new Date() },
     });
     if (count === 1) return;
-    if (
-      remittance.status === 'confirmed' &&
-      remittance.confirmedAt &&
-      (await this.pendingCount(remittance.id)) > 0
-    ) {
-      if (Date.now() - remittance.confirmedAt.getTime() < RESUME_AFTER_MS) {
+    if (remittance.status === 'confirmed' && remittance.confirmedAt) {
+      const resume = decideConfirmationResume({
+        status: remittance.status,
+        confirmedAt: remittance.confirmedAt,
+        pendingItems: await this.pendingCount(remittance.id),
+      });
+      if (resume === 'in_progress') {
         throw new BadRequestException({
           code: 'remittance_confirming',
           message:
             'La remesa se está confirmando. Si se interrumpió, vuelve a intentarlo en unos minutos.',
         });
       }
-      const resumed = await this.admin.platformSepaRemittance.updateMany({
-        where: { id: remittance.id, status: 'confirmed', confirmedAt: remittance.confirmedAt },
-        data: { confirmedAt: new Date() },
-      });
-      if (resumed.count === 1) return;
+      if (resume === 'resume') {
+        const resumed = await this.admin.platformSepaRemittance.updateMany({
+          where: { id: remittance.id, status: 'confirmed', confirmedAt: remittance.confirmedAt },
+          data: { confirmedAt: new Date() },
+        });
+        if (resumed.count === 1) return;
+      }
     }
     throw new BadRequestException({
       code: 'remittance_not_confirmable',
@@ -1813,39 +1822,15 @@ export class PlatformSepaRemittanceService {
           select: { id: true, name: true, status: true, collectionDate: true },
         })
       : null;
-    type Entry = {
-      endToEndId: string;
-      status: string | null;
-      code: string | null;
-      text: string | null;
-    };
-    const entries: Entry[] = report.transactions.map((t) => ({
-      endToEndId: t.endToEndId,
-      status: t.status,
-      code: t.reasonCode,
-      text: t.reasonText,
-    }));
+    const entries = bankEntries(report);
     // El banco rechaza la remesa entera (o un bloque FRST/RCUR) sin listar los adeudos.
-    const wholeRejected =
-      isRejectedStatus(report.groupStatus) ||
-      report.paymentInfos.some((p) => isRejectedStatus(p.status));
+    const wholeRejected = isWholeRejected(report);
     if (remittance && entries.length === 0 && wholeRejected) {
       const all = await this.admin.platformSepaRemittanceItem.findMany({
         where: { remittanceId: remittance.id, itemStatus: { in: ['pending', 'collected'] } },
         select: { endToEndId: true, sequenceType: true },
       });
-      for (const item of all) {
-        const block = report.paymentInfos.find((p) => p.id?.endsWith(`-${item.sequenceType}`));
-        const rejected =
-          isRejectedStatus(report.groupStatus) || isRejectedStatus(block?.status ?? null);
-        if (!rejected) continue;
-        entries.push({
-          endToEndId: item.endToEndId,
-          status: 'RJCT',
-          code: block?.reasonCode ?? report.groupReasonCode,
-          text: null,
-        });
-      }
+      entries.push(...wholeRejectedEntries(report, all));
     }
     const items = await this.admin.platformSepaRemittanceItem.findMany({
       where: {
@@ -1868,18 +1853,17 @@ export class PlatformSepaRemittanceService {
             i.itemStatus !== 'cancelled' &&
             i.remittance.status !== 'cancelled',
         ) ?? items.find((i) => i.endToEndId === e.endToEndId);
-      const known = SepaReturnCodeEnum.safeParse(e.code);
-      const label = (known.success ? returnCodeLabel(known.data) : null) ?? e.code;
-      const reason = [label, e.text].filter(Boolean).join(' · ') || null;
-      const rejected = isRejectedStatus(e.status);
-      let action: PlatformSepaBankAction;
-      if (!item || item.remittance.status === 'cancelled' || item.itemStatus === 'cancelled') {
-        action = 'unmatched';
-      } else if (!rejected) {
-        action = item.itemStatus === 'pending' ? 'accept' : 'already';
-      } else if (item.itemStatus === 'pending') action = 'reject';
-      else if (item.itemStatus === 'collected') action = 'return';
-      else action = 'already';
+      const { returnCode, detail } = bankReason(e);
+      const action = decideSepaBankAction(
+        'platform',
+        isRejectedStatus(e.status),
+        item
+          ? {
+              status: item.itemStatus,
+              remittanceCancelled: item.remittance.status === 'cancelled',
+            }
+          : null,
+      );
       return {
         endToEndId: e.endToEndId,
         itemId: item?.id ?? null,
@@ -1890,8 +1874,8 @@ export class PlatformSepaRemittanceService {
         amount: item ? item.amount / 100 : null,
         itemStatus: (item?.itemStatus as PlatformSepaBankResponseRowDto['itemStatus']) ?? null,
         bankStatus: e.status,
-        code: known.success ? known.data : (e.code ?? null),
-        reason,
+        code: returnCode,
+        reason: detail || null,
         action,
       };
     });
