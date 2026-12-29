@@ -47,7 +47,7 @@ import { InvoiceStatusBadge } from '@/components/invoice-status-badge';
 import { DateSelect } from '@/components/month-year-select';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   Dialog,
   DialogContent,
@@ -71,6 +71,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { VerifactuBadge } from '@/components/verifactu-badge';
 import { useHoldedSettings, useSyncInvoiceHolded } from '@/lib/accounting/hooks';
@@ -245,6 +246,49 @@ function refundHowText(o: InvoiceRefundOptionsDto): string {
     return `Se cobró ${method ? `en ${method}` : 'a mano'}: aquí solo se registra; el dinero se lo devuelves tú.`;
   }
   return 'No queda nada por devolver.';
+}
+
+/** Notas del negocio: no salen en la factura y se pueden cambiar siempre. */
+function InternalNotesCard({ invoice, canManage }: { invoice: InvoiceDto; canManage: boolean }) {
+  const update = useUpdateInvoice();
+  const [notes, setNotes] = useState(invoice.internalNotes ?? '');
+  const changed = notes.trim() !== (invoice.internalNotes ?? '');
+  if (!canManage && !invoice.internalNotes) return null;
+
+  async function save(): Promise<void> {
+    try {
+      await update.mutateAsync({ id: invoice.id, input: { internalNotes: notes.trim() } });
+      toast.success('Notas internas guardadas.');
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se ha podido guardar.');
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-sm">Notas internas</CardTitle>
+        <CardDescription>No salen en la factura ni las ve el inquilino.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        {canManage ? (
+          <>
+            <Textarea
+              aria-label="Notas internas"
+              rows={3}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value.slice(0, 2000))}
+            />
+            <Button size="sm" disabled={!changed || update.isPending} onClick={() => void save()}>
+              Guardar
+            </Button>
+          </>
+        ) : (
+          <p className="whitespace-pre-line text-sm">{invoice.internalNotes}</p>
+        )}
+      </CardContent>
+    </Card>
+  );
 }
 
 export default function InvoiceDetailPage() {
@@ -1132,7 +1176,8 @@ export default function InvoiceDetailPage() {
             <p className="text-xl font-semibold tabular-nums">{formatEur(collected)}</p>
             {i.amountCompensated > 0 && (
               <p className="text-xs text-muted-foreground">
-                Saldado con un abono {formatEur(i.amountCompensated)}
+                {i.kind === 'legacy_balance' ? 'Anulado' : 'Saldado con un abono'}{' '}
+                {formatEur(i.amountCompensated)}
               </p>
             )}
             {i.amountRefunded > 0 && (
@@ -1266,6 +1311,8 @@ export default function InvoiceDetailPage() {
           )}
         </CardContent>
       </Card>
+
+      <InternalNotesCard key={i.id} invoice={i} canManage={canManageInv} />
 
       <InvoiceActivityCard invoice={i} />
 
