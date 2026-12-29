@@ -206,6 +206,7 @@ import { SupportServiceStatusService } from './support-service-status.service';
 import { SupportTicketsAdminController } from './support-tickets-admin.controller';
 import { SupportTicketsTenantController } from './support-tickets-tenant.controller';
 import { SupportTicketsService } from './support-tickets.service';
+import { SystemCapacityService } from './system-capacity.service';
 import { SystemMaintenanceController } from './system-maintenance.controller';
 import { SystemMaintenanceService } from './system-maintenance.service';
 import { SystemWatchCron } from './system-watch.cron';
@@ -399,6 +400,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     SecurityAlertsCron,
     QueueInspectorService,
     SystemMaintenanceService,
+    SystemCapacityService,
     SystemWatchService,
     SystemWatchCron,
     EmailWatchService,

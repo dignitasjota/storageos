@@ -81,11 +81,15 @@ describe('Avisos al administrador: utilidades', () => {
       { queues: [], memory: jest.fn() } as never,
       { ping: jest.fn().mockResolvedValue(undefined) } as never,
       { state: jest.fn().mockResolvedValue({ active: false, until: null }) } as never,
+      { read: jest.fn().mockResolvedValue({ diskPct: 85, memoryPct: 50 }) } as never,
     );
 
     const { problems } = await watch.check();
 
-    expect(problems).toEqual([expect.stringContaining('Redis no responde')]);
+    expect(problems).toEqual([
+      expect.stringContaining('Redis no responde'),
+      expect.stringContaining('disco del servidor está al 85 %'),
+    ]);
     expect(sendPending).toHaveBeenCalled();
     expect(emailAdmins).toHaveBeenCalledWith(
       expect.objectContaining({ fallbackToSuperadmins: true }),

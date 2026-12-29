@@ -162,9 +162,22 @@ x-app-env: &app-env
   # ausentes; un string vacio rompe la validacion .email()/.url().
   # SECURITY_ALERT_EMAIL: idem.
 
+# Rotación de los registros de todos los contenedores: sin ella, Docker los guarda
+# sin límite y acaban llenando el disco (10 MB × 5 ficheros por contenedor).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: ${LOG_MAX_SIZE:-10m}
+    max-file: ${LOG_MAX_FILE:-5}
+
+# Topes de memoria (`*_MEM_LIMIT`): no son reservas, así que pueden sumar más que
+# el servidor; sirven para que un servicio desbocado no arrastre a los demás.
+# Antes de bajar uno, medir con `scripts/capacity.sh` (docs/DEPLOYMENT.md).
 services:
   postgres:
     image: postgres:16-alpine
+    mem_limit: ${POSTGRES_MEM_LIMIT:-1g}
+    logging: *logging
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
@@ -190,11 +203,12 @@ services:
   redis:
     # Versión fija: que un redespliegue no cambie de Redis sin querer.
     image: redis:7.4.12-alpine
+    logging: *logging
     restart: unless-stopped
     # Tiempo para terminar de escribir el AOF antes de forzar la parada.
     stop_grace_period: 30s
     # Por encima de `maxmemory`, con margen para reescribir el AOF.
-    mem_limit: 1g
+    mem_limit: ${REDIS_MEM_LIMIT:-1g}
     command:
       [
         'redis-server',
@@ -222,6 +236,8 @@ services:
     # MinIO descontinuó sus imágenes públicas (Docker Hub y quay.io, ambas
     # con pull anónimo denegado a fecha 2026-09-24) — espejo propio en GHCR.
     image: ghcr.io/dignitasjota/minio:RELEASE.2025-04-22T22-12-26Z
+    mem_limit: ${MINIO_MEM_LIMIT:-768m}
+    logging: *logging
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
@@ -251,6 +267,7 @@ services:
   # Misma imagen que la API (lleva el CLI de prisma).
   migrate:
     image: ghcr.io/dignitasjota/storageos-api:${IMAGE_TAG:-latest}
+    logging: *logging
     pull_policy: always
     working_dir: /app/node_modules/@storageos/database
     entrypoint: ['/bin/sh', '-c']
@@ -276,6 +293,7 @@ services:
   # migrate y sale. Equivale al `pnpm db:seed` que no puede correr en prod.
   bootstrap:
     image: ghcr.io/dignitasjota/storageos-api:${IMAGE_TAG:-latest}
+    logging: *logging
     pull_policy: always
     working_dir: /app
     entrypoint: ['/bin/sh', '-c']
@@ -297,11 +315,12 @@ services:
 
   api:
     image: ghcr.io/dignitasjota/storageos-api:${IMAGE_TAG:-latest}
+    logging: *logging
     pull_policy: always
     restart: unless-stopped
     # Tope de memoria (auditoría 2026-07): sin límites, el OOM killer del
     # host mata contenedores al azar cuando la RAM se agota.
-    mem_limit: 1g
+    mem_limit: ${API_MEM_LIMIT:-1g}
     healthcheck:
       # Marca el contenedor como `unhealthy` en Portainer si deja de responder.
       test:
@@ -337,11 +356,12 @@ services:
 
   worker:
     image: ghcr.io/dignitasjota/storageos-worker:${IMAGE_TAG:-latest}
+    logging: *logging
     pull_policy: always
     restart: unless-stopped
     # Tope de memoria (auditoría 2026-07): sin límites, el OOM killer del
     # host mata contenedores al azar cuando la RAM se agota.
-    mem_limit: 1g
+    mem_limit: ${WORKER_MEM_LIMIT:-1g}
     healthcheck:
       # El worker no expone HTTP: el check verifica el latido en Redis (lo
       # escribe WorkersHeartbeatCron cada minuto, TTL 3 min).
@@ -369,11 +389,12 @@ services:
   # repositorio en GitHub (Settings → Secrets and variables → Actions).
   web:
     image: ghcr.io/dignitasjota/storageos-web:${IMAGE_TAG:-latest}
+    logging: *logging
     pull_policy: always
     restart: unless-stopped
     # Tope de memoria (auditoría 2026-07): sin límites, el OOM killer del
     # host mata contenedores al azar cuando la RAM se agota.
-    mem_limit: 512m
+    mem_limit: ${WEB_MEM_LIMIT:-512m}
     environment:
       NODE_ENV: production
       PORT: '3000'
@@ -397,6 +418,8 @@ services:
   # ---------------------------------------------------------------------------
   loki:
     image: grafana/loki:3.2.1
+    mem_limit: ${LOKI_MEM_LIMIT:-384m}
+    logging: *logging
     profiles: ['observability']
     restart: unless-stopped
     command: ['-config.file=/etc/loki/loki-config.yml']
@@ -410,6 +433,8 @@ services:
 
   promtail:
     image: grafana/promtail:3.2.1
+    mem_limit: ${PROMTAIL_MEM_LIMIT:-192m}
+    logging: *logging
     profiles: ['observability']
     restart: unless-stopped
     command: ['-config.file=/etc/promtail/promtail-config.yml']
@@ -424,6 +449,8 @@ services:
 
   grafana:
     image: grafana/grafana:11.3.1
+    mem_limit: ${GRAFANA_MEM_LIMIT:-512m}
+    logging: *logging
     profiles: ['observability']
     restart: unless-stopped
     environment:
@@ -460,6 +487,7 @@ services:
   # COMPOSE_PROFILES=backup. Ver docs/DEPLOYMENT.md §6D.
   backup:
     image: postgres:16-alpine
+    logging: *logging
     restart: unless-stopped
     profiles: ['backup']
     depends_on:
@@ -511,10 +539,11 @@ services:
   # el servidor y el puerto UDP 51820 abierto en su cortafuegos. Ver docs/DEPLOYMENT.md §302.
   wg-hub:
     image: ghcr.io/dignitasjota/storageos-wg-hub:${IMAGE_TAG:-latest}
+    logging: *logging
     pull_policy: always
     profiles: ['maintenance']
     restart: unless-stopped
-    mem_limit: 128m
+    mem_limit: ${WG_HUB_MEM_LIMIT:-128m}
     cap_add:
       - NET_ADMIN
     sysctls:
