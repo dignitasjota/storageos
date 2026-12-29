@@ -157,10 +157,41 @@ x-app-env: &app-env
   LOCK_PROVIDER: ${LOCK_PROVIDER:-stub}
   LOG_LEVEL: ${LOG_LEVEL:-info}
   LOG_PRETTY: 'false'
-  # OPCIONALES de formato estricto (email/url): solo si las defines en
-  # Portainer. Si las dejas vacias, NO las añadas — Zod las trata como
-  # ausentes; un string vacio rompe la validacion .email()/.url().
-  # SECURITY_ALERT_EMAIL: idem.
+  # Plazos de conservación (días).
+  RETENTION_AUDIT_LOGS_DAYS: ${RETENTION_AUDIT_LOGS_DAYS:-730}
+  RETENTION_ACCESS_LOGS_DAYS: ${RETENTION_ACCESS_LOGS_DAYS:-180}
+  RETENTION_COMMUNICATIONS_DAYS: ${RETENTION_COMMUNICATIONS_DAYS:-180}
+  RETENTION_SEPA_PRENOTICE_DAYS: ${RETENTION_SEPA_PRENOTICE_DAYS:-430}
+  RETENTION_NOTIFICATIONS_DAYS: ${RETENTION_NOTIFICATIONS_DAYS:-90}
+  RETENTION_WHATSAPP_DAYS: ${RETENTION_WHATSAPP_DAYS:-365}
+  RETENTION_WAITLIST_DAYS: ${RETENTION_WAITLIST_DAYS:-365}
+  RETENTION_WEB_EVENTS_DAYS: ${RETENTION_WEB_EVENTS_DAYS:-480}
+  RETENTION_CONTACT_MESSAGES_DAYS: ${RETENTION_CONTACT_MESSAGES_DAYS:-730}
+  RETENTION_SECURITY_EVENTS_DAYS: ${RETENTION_SECURITY_EVENTS_DAYS:-90}
+  RETENTION_ADMIN_SESSIONS_DAYS: ${RETENTION_ADMIN_SESSIONS_DAYS:-30}
+  RETENTION_IMPERSONATION_LOGS_DAYS: ${RETENTION_IMPERSONATION_LOGS_DAYS:-730}
+  RETENTION_SUPER_ADMIN_AUDIT_DAYS: ${RETENTION_SUPER_ADMIN_AUDIT_DAYS:-730}
+  RETENTION_VERIFACTU_SUBMISSIONS_DAYS: ${RETENTION_VERIFACTU_SUBMISSIONS_DAYS:-1461}
+  RETENTION_SEO_GSC_DETAIL_DAYS: ${RETENTION_SEO_GSC_DETAIL_DAYS:-760}
+  RETENTION_SEO_API_REQUESTS_DAYS: ${RETENTION_SEO_API_REQUESTS_DAYS:-90}
+  # Bloqueo por intentos fallidos en los lectores de acceso.
+  ACCESS_BRUTEFORCE_WINDOW_SECONDS: ${ACCESS_BRUTEFORCE_WINDOW_SECONDS:-300}
+  ACCESS_BRUTEFORCE_DEVICE_MAX: ${ACCESS_BRUTEFORCE_DEVICE_MAX:-10}
+  ACCESS_BRUTEFORCE_CREDENTIAL_MAX: ${ACCESS_BRUTEFORCE_CREDENTIAL_MAX:-20}
+  ACCESS_BRUTEFORCE_LOCKOUT_SECONDS: ${ACCESS_BRUTEFORCE_LOCKOUT_SECONDS:-900}
+  # Solo con LOCK_PROVIDER=mqtt.
+  MQTT_BROKER_URL: ${MQTT_BROKER_URL:-mqtt://localhost:1883}
+  MQTT_USERNAME: ${MQTT_USERNAME:-}
+  MQTT_PASSWORD: ${MQTT_PASSWORD:-}
+  MQTT_TOPIC_PREFIX: ${MQTT_TOPIC_PREFIX:-storageos}
+  AEAT_TIMEOUT_MS: ${AEAT_TIMEOUT_MS:-30000}
+  AI_COST_INPUT_PER_MTOK_USD: ${AI_COST_INPUT_PER_MTOK_USD:-3}
+  AI_COST_OUTPUT_PER_MTOK_USD: ${AI_COST_OUTPUT_PER_MTOK_USD:-15}
+  SEO_GSC_INITIAL_DAYS: ${SEO_GSC_INITIAL_DAYS:-486}
+  # Avisos de seguridad si el panel no tiene ningún email.
+  SECURITY_ALERT_EMAIL: ${SECURITY_ALERT_EMAIL:-}
+  # Purga al momento de la caché de las webs (el mismo valor en api, worker y web).
+  REVALIDATE_SECRET: ${REVALIDATE_SECRET:-}
 
 # Rotación de los registros de todos los contenedores: sin ella, Docker los guarda
 # sin límite y acaban llenando el disco (10 MB × 5 ficheros por contenedor).
@@ -170,11 +201,22 @@ x-logging: &logging
     max-size: ${LOG_MAX_SIZE:-10m}
     max-file: ${LOG_MAX_FILE:-5}
 
+# Endurecimiento: ningún proceso puede ganar privilegios; los contenedores que no
+# los necesitan (todo lo que no arranca como root) van además sin capacidades.
+x-no-new-privileges: &no-new-privileges
+  security_opt:
+    - no-new-privileges:true
+x-unprivileged: &unprivileged
+  <<: *no-new-privileges
+  cap_drop:
+    - ALL
+
 # Topes de memoria (`*_MEM_LIMIT`): no son reservas, así que pueden sumar más que
 # el servidor; sirven para que un servicio desbocado no arrastre a los demás.
 # Antes de bajar uno, medir con `scripts/capacity.sh` (docs/DEPLOYMENT.md).
 services:
   postgres:
+    <<: *no-new-privileges
     image: postgres:16-alpine
     mem_limit: ${POSTGRES_MEM_LIMIT:-1g}
     logging: *logging
@@ -192,7 +234,7 @@ services:
       # Init automatico del rol + extensiones + default privileges (solo BD virgen).
       - ./scripts/pg-init-prod.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
     networks:
-      - storageos-net
+      - storageos-datos
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}']
       interval: 10s
@@ -202,6 +244,7 @@ services:
 
   redis:
     # Versión fija: que un redespliegue no cambie de Redis sin querer.
+    <<: *no-new-privileges
     image: redis:7.4.12-alpine
     logging: *logging
     restart: unless-stopped
@@ -224,7 +267,7 @@ services:
     volumes:
       - redis-data:/data
     networks:
-      - storageos-net
+      - storageos-datos
     healthcheck:
       test: ['CMD', 'redis-cli', '-a', '${REDIS_PASSWORD}', 'ping']
       interval: 10s
@@ -235,6 +278,7 @@ services:
   minio:
     # MinIO descontinuó sus imágenes públicas (Docker Hub y quay.io, ambas
     # con pull anónimo denegado a fecha 2026-09-24) — espejo propio en GHCR.
+    <<: *no-new-privileges
     image: ghcr.io/dignitasjota/minio:RELEASE.2025-04-22T22-12-26Z
     mem_limit: ${MINIO_MEM_LIMIT:-768m}
     logging: *logging
@@ -266,6 +310,7 @@ services:
   # Aplica migraciones Prisma con el rol admin (bypass RLS) y sale. Idempotente.
   # Misma imagen que la API (lleva el CLI de prisma).
   migrate:
+    <<: *unprivileged
     image: ghcr.io/dignitasjota/storageos-api:${IMAGE_TAG:-latest}
     logging: *logging
     pull_policy: always
@@ -285,13 +330,14 @@ services:
       postgres:
         condition: service_healthy
     networks:
-      - storageos-net
+      - storageos-datos
     restart: 'no'
 
   # Siembra datos iniciales (planes free/starter/pro siempre; super admin si
   # defines BOOTSTRAP_SUPERADMIN_EMAIL/PASSWORD). Idempotente, corre tras
   # migrate y sale. Equivale al `pnpm db:seed` que no puede correr en prod.
   bootstrap:
+    <<: *unprivileged
     image: ghcr.io/dignitasjota/storageos-api:${IMAGE_TAG:-latest}
     logging: *logging
     pull_policy: always
@@ -304,16 +350,18 @@ services:
       BOOTSTRAP_SUPERADMIN_EMAIL: ${BOOTSTRAP_SUPERADMIN_EMAIL:-}
       BOOTSTRAP_SUPERADMIN_PASSWORD: ${BOOTSTRAP_SUPERADMIN_PASSWORD:-}
       BOOTSTRAP_SUPERADMIN_NAME: ${BOOTSTRAP_SUPERADMIN_NAME:-}
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-}
     depends_on:
       postgres:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
     networks:
-      - storageos-net
+      - storageos-datos
     restart: 'no'
 
   api:
+    <<: *unprivileged
     image: ghcr.io/dignitasjota/storageos-api:${IMAGE_TAG:-latest}
     logging: *logging
     pull_policy: always
@@ -338,8 +386,6 @@ services:
       <<: *app-env
       # API HTTP-only: los Processors/Crons los ejecuta el `worker`.
       ENABLE_WORKERS_IN_API: 'false'
-      # Opcionales de formato estricto: descomenta en Portainer solo si las usas.
-      # SECURITY_ALERT_EMAIL: ${SECURITY_ALERT_EMAIL}
     depends_on:
       postgres:
         condition: service_healthy
@@ -351,10 +397,12 @@ services:
         condition: service_completed_successfully
     networks:
       - storageos-net
+      - storageos-datos
     expose:
       - '3001'
 
   worker:
+    <<: *unprivileged
     image: ghcr.io/dignitasjota/storageos-worker:${IMAGE_TAG:-latest}
     logging: *logging
     pull_policy: always
@@ -383,11 +431,13 @@ services:
         condition: service_completed_successfully
     networks:
       - storageos-net
+      - storageos-datos
 
   # Las URL públicas (NEXT_PUBLIC_API_URL, NEXT_PUBLIC_SITE_URL y
   # MINIO_PUBLIC_URL) van horneadas en la imagen: salen de las variables del
   # repositorio en GitHub (Settings → Secrets and variables → Actions).
   web:
+    <<: *unprivileged
     image: ghcr.io/dignitasjota/storageos-web:${IMAGE_TAG:-latest}
     logging: *logging
     pull_policy: always
@@ -403,6 +453,7 @@ services:
       # internet) y con el token, para no compartir un único límite por IP.
       INTERNAL_API_URL: http://api:3001
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
+      REVALIDATE_SECRET: ${REVALIDATE_SECRET:-}
     depends_on:
       - api
     networks:
@@ -417,6 +468,7 @@ services:
   # vuelve a desplegar. Detalle en docs/DEPLOYMENT.md §13.
   # ---------------------------------------------------------------------------
   loki:
+    <<: *unprivileged
     image: grafana/loki:3.2.1
     mem_limit: ${LOKI_MEM_LIMIT:-384m}
     logging: *logging
@@ -432,6 +484,7 @@ services:
       - '3100'
 
   promtail:
+    <<: *no-new-privileges
     image: grafana/promtail:3.2.1
     mem_limit: ${PROMTAIL_MEM_LIMIT:-192m}
     logging: *logging
@@ -448,6 +501,7 @@ services:
       - storageos-net
 
   grafana:
+    <<: *unprivileged
     image: grafana/grafana:11.3.1
     mem_limit: ${GRAFANA_MEM_LIMIT:-512m}
     logging: *logging
@@ -460,8 +514,10 @@ services:
       GF_USERS_ALLOW_SIGN_UP: 'false'
       GF_ANALYTICS_REPORTING_ENABLED: 'false'
       GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
-      GF_POSTGRES_USER: ${POSTGRES_USER}
-      GF_POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # Rol de solo lectura de dos tablas, que crea `bootstrap` si se define
+      # GRAFANA_DB_PASSWORD; sin ella los paneles de Postgres no cargan.
+      GF_POSTGRES_USER: storageos_grafana
+      GF_POSTGRES_PASSWORD: ${GRAFANA_DB_PASSWORD:-}
       GF_POSTGRES_DB: ${POSTGRES_DB}
       GF_ALERT_EMAIL: ${GF_ALERT_EMAIL:-${SECURITY_ALERT_EMAIL:-}}
       GF_SMTP_ENABLED: ${GF_SMTP_ENABLED:-false}
@@ -478,6 +534,7 @@ services:
       - loki
     networks:
       - storageos-net
+      - storageos-datos
     expose:
       - '3000'
 
@@ -486,6 +543,7 @@ services:
   # interna: pg_dump → cifrado GPG AES-256 → subida a Backblaze B2. Activar con
   # COMPOSE_PROFILES=backup. Ver docs/DEPLOYMENT.md §6D.
   backup:
+    <<: *no-new-privileges
     image: postgres:16-alpine
     logging: *logging
     restart: unless-stopped
@@ -510,6 +568,7 @@ services:
       - backup-data:/backups
     networks:
       - storageos-net
+      - storageos-datos
     entrypoint: ['/bin/sh', '-c']
     command:
       - |
@@ -538,6 +597,7 @@ services:
   # WG_HUB_PRIVATE_KEY (`wg genkey`), INTERNAL_API_TOKEN, el módulo WireGuard cargado en
   # el servidor y el puerto UDP 51820 abierto en su cortafuegos. Ver docs/DEPLOYMENT.md §302.
   wg-hub:
+    <<: *no-new-privileges
     image: ghcr.io/dignitasjota/storageos-wg-hub:${IMAGE_TAG:-latest}
     logging: *logging
     pull_policy: always
@@ -558,9 +618,16 @@ services:
       - storageos-net
 
 networks:
+  # La red del proxy (Nginx Proxy Manager se conecta a ella): web, API, MinIO…
   storageos-net:
     name: storageos-net
     driver: bridge
+  # Postgres y Redis: solo los alcanzan el API, el worker y las tareas que los
+  # necesitan; ni la web, ni el proxy, ni el concentrador. Sin salida a internet.
+  storageos-datos:
+    name: storageos-datos
+    driver: bridge
+    internal: true
 
 volumes:
   postgres-data:

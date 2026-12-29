@@ -6,13 +6,42 @@ groups:
     folder: TrasterOS
     interval: 1m
     rules:
+      # Sin ningún registro del API ni del worker: Promtail, Loki o las
+      # aplicaciones están parados, y las demás alertas estarían «en verde».
+      - uid: logs-missing
+        title: No llegan registros del API ni del worker
+        condition: C
+        for: 10m
+        noDataState: Alerting
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: Loki no recibe registros del API ni del worker (o no responde)
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: loki
+            model:
+              refId: A
+              queryType: instant
+              expr: 'sum(count_over_time({service=~"api|worker"}[15m]))'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+
       # Pico de violaciones CSP: posible inyección o un cambio de CSP roto.
       - uid: csp-spike
         title: Pico de violaciones CSP
         condition: C
         for: 5m
         noDataState: OK
-        execErrState: OK
+        execErrState: Error
         labels:
           severity: warning
         annotations:
@@ -40,7 +69,7 @@ groups:
         condition: C
         for: 5m
         noDataState: OK
-        execErrState: OK
+        execErrState: Error
         labels:
           severity: critical
         annotations:
@@ -71,7 +100,7 @@ groups:
         condition: C
         for: 5m
         noDataState: OK
-        execErrState: OK
+        execErrState: Error
         labels:
           severity: critical
         annotations:
