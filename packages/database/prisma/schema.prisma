@@ -4832,6 +4832,10 @@ model AutomationRun {
   entityType      String              @map("entity_type")
   entityId        String              @map("entity_id") @db.Uuid
   communicationId String?             @map("communication_id") @db.Uuid
+  /// Hecho que la originó: único por regla (NULL en las anteriores).
+  dedupeKey       String?             @map("dedupe_key")
+  /// Hora prevista de una regla con retraso que aún no se ha ejecutado.
+  scheduledFor    DateTime?           @map("scheduled_for") @db.Timestamptz(6)
   /// Snapshot del payload del evento (para retry).
   eventPayload    Json                @default("{}") @map("event_payload")
   errorMessage    String?             @map("error_message")
@@ -4843,6 +4847,7 @@ model AutomationRun {
 
   @@index([tenantId])
   @@index([tenantId, ruleId, startedAt])
+  @@unique([ruleId, dedupeKey])
   @@index([entityType, entityId])
   @@map("automation_runs")
 }

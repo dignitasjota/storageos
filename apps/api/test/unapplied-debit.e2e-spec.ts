@@ -2,7 +2,10 @@ import { getQueueToken } from '@nestjs/bullmq';
 import request from 'supertest';
 
 import { AccessIntegrationsService } from '../src/modules/access/access-integrations.service';
-import { AutomationsService } from '../src/modules/automations/automations.service';
+import {
+  type AutomationJobData,
+  AutomationsService,
+} from '../src/modules/automations/automations.service';
 import { PrismaAdminService } from '../src/modules/database/prisma-admin.service';
 import { DunningService } from '../src/modules/dunning/dunning.service';
 import { PaymentRetryService } from '../src/modules/payments/payment-retry.service';
@@ -298,34 +301,75 @@ describe('Adeudo cobrado sin aplicar: no se reclama (e2e)', () => {
     expect(tried()).toBe(true);
   });
 
-  it('una automatización de impago espera en vez de perderse', async () => {
-    const c = await unappliedCase('regla');
-    const rule = await admin.automationRule.create({
-      data: { tenantId, name: 'Impago', trigger: 'invoice_overdue', actionType: 'send_email' },
-    });
-    const service = app.get(AutomationsService);
-    const queue = app.get<Queue>(getQueueToken(QUEUE_AUTOMATIONS));
-    const add = jest.spyOn(queue, 'add').mockResolvedValue(undefined as never);
-    const job = {
-      tenantId,
-      ruleId: rule.id,
-      trigger: 'invoice_overdue' as const,
-      entityType: 'invoice',
-      entityId: c.invoice,
-      recipientEmail: null,
-      recipientPhone: null,
-      customerId: c.customerId,
-      leadId: null,
-      scope: {},
-    };
-    const runs = () => admin.automationRun.count({ where: { ruleId: rule.id } });
-    await service.runJob(job);
-    expect(await runs()).toBe(0);
-    expect(add).toHaveBeenCalledWith(expect.anything(), job, { delay: DAY });
-    await resolve(c);
-    await service.runJob(job);
-    expect(await runs()).toBe(1);
-  });
+  it.each([
+    ['sin retraso', 0],
+    ['con retraso', 60],
+  ])(
+    'una automatización de impago %s espera y al resolverse escribe una vez',
+    async (_, delayMinutes) => {
+      const c = await unappliedCase(`regla${delayMinutes}`);
+      const templates = await http().get('/message-templates').set(auth()).expect(200);
+      const rule = await admin.automationRule.create({
+        data: {
+          tenantId,
+          name: 'Impago',
+          trigger: 'invoice_overdue',
+          actionType: 'send_email',
+          delayMinutes,
+          templateId: (templates.body as { id: string; code: string }[]).find(
+            (t) => t.code === 'invoice_overdue_email',
+          )!.id,
+        },
+      });
+      const service = app.get(AutomationsService);
+      const queue = app.get<Queue>(getQueueToken(QUEUE_AUTOMATIONS));
+      const add = jest.spyOn(queue, 'add').mockResolvedValue(undefined as never);
+      const event = {
+        tenantId,
+        entityType: 'invoice' as const,
+        entityId: c.invoice,
+        customerId: c.customerId,
+        scope: {},
+      };
+      // Los trabajos de esta regla, en el orden en que se encolan.
+      const jobs = () =>
+        add.mock.calls
+          .map(([, data, opts]) => ({ data: data as AutomationJobData, opts }))
+          .filter((j) => j.data.ruleId === rule.id);
+      const runs = () => admin.automationRun.findMany({ where: { ruleId: rule.id } });
+      const sent = () =>
+        admin.communication.count({ where: { tenantId, source: `automation:${rule.id}` } });
+      const waitingUntilTomorrow = async () => {
+        const [row, ...others] = await runs();
+        expect(others).toEqual([]);
+        expect(row).toMatchObject({ status: 'pending', errorMessage: null, finishedAt: null });
+        expect(row!.scheduledFor!.getTime() - Date.now()).toBeGreaterThan(DAY - 60_000);
+        expect(row!.scheduledFor!.getTime() - Date.now()).toBeLessThanOrEqual(DAY);
+      };
+
+      await service.onInvoiceOverdue(event);
+      // Tres días seguidos sin resolver.
+      for (let day = 1; day <= 3; day += 1) {
+        await service.runJob(jobs().at(-1)!.data);
+        expect(jobs()).toHaveLength(day + 1);
+        expect(jobs().at(-1)!.opts).toEqual({ delay: DAY });
+        await waitingUntilTomorrow();
+        expect(await sent()).toBe(0);
+      }
+      // El aviso repetido mientras espera no añade otro trabajo ni otra fila.
+      await service.onInvoiceOverdue(event);
+      expect(jobs()).toHaveLength(4);
+
+      await resolve(c);
+      await service.runJob(jobs().at(-1)!.data);
+      await service.runJob(jobs().at(-1)!.data);
+      expect(await sent()).toBe(1);
+      expect(await runs()).toEqual([
+        expect.objectContaining({ status: 'succeeded', scheduledFor: null }),
+      ]);
+      await admin.automationRule.delete({ where: { id: rule.id } });
+    },
+  );
 
   it('el ingreso del banco no la da por cobrada solo; a mano sí, y dice por qué', async () => {
     const c = await unappliedCase('conciliar');

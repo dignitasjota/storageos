@@ -6011,5 +6011,49 @@ SELECT p.id, p.full_number,
 - **Remesas SEPA.** Un error técnico al registrar la remesa deja el adeudo pendiente y se termina con un botón. Cancelar un mandato con un adeudo enviado al banco pide confirmación. No se puede anonimizar a un inquilino con adeudos sin cerrar, ni un negocio hasta que pase el último cargo de sus inquilinos.
 - **Fianzas y caja.** Una fianza usada entera para pagar deuda se ve como «Devuelta parcialmente» con 0 € devueltos. Un cobro en efectivo que coincide con el cierre entra en el recuento o se rechaza.
 - **Propietarios.** Un NIF solo puede emitir desde una empresa o un propietario activo.
-- **Veri\*Factu.** No hay que volver a subir certificados. Si la AEAT devuelve un lote por su contenido, los registros salen de uno en uno (al menos 60 segundos entre envíos) y el que falla queda «Rechazada». Mientras dura, `verifactu_emitters.isolating_since` tiene fecha.
+- **Veri\*Factu.** No hay que volver a subir certificados. Si la AEAT devuelve un lote por su contenido, se parte por la mitad hasta encontrar el registro malo (§326). Mientras dura, `verifactu_emitters.isolating_since` tiene fecha.
 - **Facturas de suscripción.** La primera pasada de `platform-invoices.repair` (minuto 25) copia las rectificativas del negocio propio que no llegaron a Facturas emitidas y envía al negocio el correo de cada una.
+
+## §326. Segunda tanda de la fase 2 (2026-12-28)
+
+Cubre de la #1208 a la #1215. Se despliega junto con lo de los §317 y §323: api, worker y web a la vez. Migraciones aditivas que se aplican solas (`20270708100000`, `20270715100000`, `20270720100000`). Sin variables nuevas.
+
+### Qué cambia
+
+- **Avisos (#1208).** Los propietarios que no hayan elegido nada en «Problemas de facturación» reciben en el móvil y Telegram los cobros de Redsys sin colocar (Perfil → Avisos → «Cobros sin colocar»).
+- **Comisiones (#1208).** Al devolver un pago entero se retiran también el fijo del extra y el de recuperación. El primer recálculo revisa también las devoluciones anteriores: mirar Equipo comercial → comisiones antes de la siguiente liquidación.
+- **Veri\*Factu (#1209, #1213).** Las simplificadas y sus rectificativas se registran sin destinatario, la descripción sale de las líneas (las notas ya no se envían) y al subsanar una factura completa se actualizan los datos del cliente y su PDF. Ante un lote devuelto se parte por la mitad (con 200 registros, como mucho 12 envíos si hay uno malo y 23 si hay dos). Antes de activar el envío real, probar en el entorno de pruebas de la AEAT una F1, una F2 con cliente, su R5 y una subsanación.
+- **Devoluciones sin respuesta (#1210).** Si una devolución con tarjeta o domiciliación queda «sin confirmar», repetirla en la factura por el mismo importe: se comprueba en la pasarela antes de pedirla. Para verlas: `SELECT invoice_id, refund_unconfirmed_total, refunded_amount, refund_unconfirmed_at FROM payments WHERE refund_unconfirmed_total > refunded_amount;`
+- **Saldos en pausa (#1211).** Los saldos del programa anterior con la reclamación en pausa dejan de entrar en las remesas SEPA. Quien los estuviera domiciliando tiene que activarlos (Facturas → Importar saldos → «Activar cobros y recordatorios»).
+- **Adeudos sin aplicar (#1211).** Quedan fuera de la conciliación automática y hay un recordatorio al equipo cada 7 días.
+- **Tareas programadas (#1214).** Ya no se paran en un tope. La primera pasada puede tratar de golpe lo pendiente (recordatorios, cortes de acceso, reintentos de cobro, bajas). Una tarea fallida en Sistema y colas con «sin terminar» o «N de M han fallado» tiene el detalle en el registro.
+- **Varios cobros por factura (#1215).** El índice `payments_one_live_gateway_charge` pasa a contar solo los cobros en curso. Volver al anterior solo es posible si ninguna factura tiene dos cobros de pasarela confirmados.
+
+## §327. Meses, mes gratis y devoluciones (2026-12-28)
+
+- **Meses (#1212).** Los prepagos que empiezan el 29, 30 o 31 ya no se pasan a marzo.
+- **Mes gratis (#1212).** Se aplica al primer mes completo; los días sueltos se cobran. En las altas de autoservicio (web, WhatsApp, chat y área de clientes) el primer pago nunca es gratis: el gratis es el mes completo siguiente. Los contratos con meses gratis pendientes siguen la regla desde su siguiente factura.
+- **Devoluciones (#1218).** Restan el día en que se hacen, así que las cifras de meses pasados pueden cambiar. Las liquidaciones de propietario guardadas no cambian: no volver a guardar periodos antiguos. Antes de enviar la siguiente, revisar a mano lo que devuelva:
+
+```sql
+SELECT 'varias devoluciones' AS caso, i.tenant_id, i.owner_id, i.invoice_number
+  FROM invoice_refunds r JOIN invoices i ON i.id = r.invoice_id
+ WHERE r.via <> 'credit' AND i.owner_id IS NOT NULL
+   AND EXISTS (SELECT 1 FROM owner_statements s WHERE s.owner_id = i.owner_id)
+ GROUP BY i.tenant_id, i.owner_id, i.invoice_number
+HAVING count(DISTINCT to_char(r.created_at AT TIME ZONE 'Europe/Madrid', 'YYYY-MM')) > 1
+UNION ALL
+SELECT 'devuelto por el banco', i.tenant_id, i.owner_id, i.invoice_number
+  FROM payments p JOIN invoices i ON i.id = p.invoice_id
+ WHERE p.returned_at IS NOT NULL AND i.owner_id IS NOT NULL
+   AND EXISTS (SELECT 1 FROM owner_statements s WHERE s.owner_id = i.owner_id
+     AND (p.paid_at AT TIME ZONE 'Europe/Madrid')::date BETWEEN s.period_start AND s.period_end);
+```
+
+## §328. Accesos y automatizaciones (2026-12-28)
+
+Primeras tareas de la fase 3. Sin variables nuevas.
+
+- **Accesos (#1217).** Si una controladora trae un código que TrasterOS ya había quitado, se manda quitar otra vez y se avisa al equipo. Al sustituir o desconectar un equipo, desenchufar el anterior.
+- **Gateway.** El cambio de la Raspberry (dejar de escribir si la nube no la reconoce, inventario cada hora) necesita publicar una versión nueva del gateway; hasta entonces sigue igual.
+- **Automatizaciones (#1216).** Migración `20270723100000_automation_run_idempotency` (aditiva). Una regla escribe una sola vez por hecho y los envíos con retraso salen como «Programado». El historial de ejecuciones anterior a `RETENTION_COMMUNICATIONS_DAYS` se borra en la primera limpieza. Comprobar si alguna regla tiene condiciones guardadas, que no se aplican: `SELECT count(*) FROM automation_rules WHERE conditions <> '{}'::jsonb;`
