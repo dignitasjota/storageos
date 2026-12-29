@@ -32,6 +32,7 @@ import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../../common/decorators/public.decorator';
 import { ThrottleWebhook } from '../../../common/decorators/throttle-presets';
+import { assertNotRecovering } from '../../../common/recovery/recovery-mode';
 import { AdminAudit } from '../../admin/admin-audit.decorator';
 import { AdminGuard } from '../../admin/admin.guard';
 import {
@@ -145,6 +146,7 @@ export class PlatformRedsysController {
   @Post('card-notices/run')
   @HttpCode(HttpStatus.OK)
   runCardNotices(): Promise<PlatformRedsysCardNoticesRunDto> {
+    assertNotRecovering();
     return this.cardNotices.runExpiryNotices();
   }
 

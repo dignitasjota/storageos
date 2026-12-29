@@ -1,0 +1,74 @@
+#!/bin/sh
+# Copia cifrada y con versiones de los almacenes de MinIO.
+#
+#   files/current/<almacén>          igual que el origen
+#   files/versions/<fecha>/<almacén> lo que se borró o cambió ese día
+#
+# Nada se pierde al sincronizar: lo que desaparece del origen se aparta a
+# `versions` y se conserva BACKUP_FILES_VERSION_DAYS (90) días.
+. /usr/local/lib/backup/lib.sh
+configure_files_remotes
+
+stamp="$(date -u +%Y%m%d-%H%M%S)"
+err="$(mktemp)"
+trap 'rm -f -- "$err"' EXIT
+trap 'exit 130' INT TERM
+
+fail() {
+  reason="$1: $(tail -n 3 "$err" | tr '\n' ' ')"
+  record files '' '' '' "$reason"
+  die "$reason"
+}
+
+# Objetos de una ruta; 0 si todavía no existe.
+count() { rclone size "$1" --json 2>/dev/null | jq -r '.count // 0'; }
+
+existing="$(rclone lsf --dirs-only source: 2>"$err")" || fail 'MinIO no responde'
+total=0
+bytes=0
+shrunk=''
+for bucket in $BUCKETS; do
+  copied="$(count "vault:current/$bucket")"
+  copied="${copied:-0}"
+  if ! printf '%s\n' "$existing" | grep -qx "$bucket/"; then
+    [ "$copied" -eq 0 ] || fail "el almacén $bucket ya no existe y la copia tiene $copied objetos"
+    log "el almacén $bucket todavía no existe"
+    continue
+  fi
+  source_count="$(rclone size "source:$bucket" --json 2>"$err" | jq -r '.count')" ||
+    fail "no se puede leer $bucket"
+  # Un volumen vacío o roto no debe arrastrar la copia.
+  if [ "${BACKUP_FILES_ALLOW_SHRINK:-}" != 'true' ] && [ "$copied" -gt 0 ]; then
+    if { [ "$source_count" -eq 0 ] && [ "$copied" -gt 5 ]; } ||
+      { [ $((copied - source_count)) -gt 100 ] && [ $((source_count * 2)) -lt "$copied" ]; }; then
+      shrunk="$shrunk $bucket ($copied a $source_count objetos)"
+      log "$bucket no se toca: ha pasado de $copied a $source_count objetos"
+      continue
+    fi
+  fi
+  rclone sync "source:$bucket" "vault:current/$bucket" \
+    --backup-dir "vault:versions/$stamp/$bucket" --metadata 2>"$err" ||
+    fail "no se ha podido copiar $bucket"
+  # Todo lo del origen está en destino con su tamaño.
+  rclone check "source:$bucket" "vault:current/$bucket" --size-only --one-way 2>"$err" ||
+    fail "la copia de $bucket no coincide con el origen"
+  info="$(rclone size "source:$bucket" --json 2>"$err")" || fail "no se puede leer $bucket"
+  total=$((total + $(printf '%s' "$info" | jq -r '.count')))
+  bytes=$((bytes + $(printf '%s' "$info" | jq -r '.bytes')))
+done
+
+# Versiones antiguas: se borran (también por protección de datos).
+limit="$(date -u -d "@$(($(date +%s) - ${BACKUP_FILES_VERSION_DAYS:-90} * 86400))" +%Y%m%d)"
+for dir in $(rclone lsf --dirs-only vault:versions 2>/dev/null); do
+  day="${dir%%-*}"
+  case "$day" in *[!0-9]* | '') continue ;; esac
+  [ "$day" -ge "$limit" ] ||
+    rclone purge "vault:versions/${dir%/}" 2>"$err" ||
+    log "no se ha podido borrar la versión ${dir%/}"
+done
+
+[ -z "$shrunk" ] ||
+  { : >"$err"; fail "se han vaciado almacenes:$shrunk; si es correcto, BACKUP_FILES_ALLOW_SHRINK=true"; }
+
+record files "$bytes" "$total" "current" ''
+log "ficheros copiados: $total objetos, $bytes bytes"

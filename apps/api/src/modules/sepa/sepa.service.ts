@@ -34,6 +34,7 @@ import { todayInTimezone, zonedDayStart } from '../../common/format';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { subtractAmounts, toCents } from '../../common/money';
 import { isUniqueViolation } from '../../common/prisma-errors';
+import { assertNotRecovering } from '../../common/recovery/recovery-mode';
 import { assertCollectionDate } from '../../common/sepa-mandate/collection-date';
 import {
   parseStoredDocument,
@@ -1068,6 +1069,7 @@ export class SepaService {
     input: CreateRemittanceInput;
     autoPrepared?: boolean;
   }): Promise<SepaRemittanceDto> {
+    assertNotRecovering();
     const { tenantId, input } = args;
     const settings = await this.prisma.withTenant(
       (tx) => tx.sepaSettings.findUnique({ where: { tenantId } }),

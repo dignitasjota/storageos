@@ -49,6 +49,7 @@ import {
   CurrentUser,
 } from '../../common/decorators/current-user.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
+import { assertNotRecovering } from '../../common/recovery/recovery-mode';
 
 import { CampaignAutomationsService } from './campaign-automations.service';
 import { CampaignInsightsService } from './campaign-insights.service';
@@ -120,6 +121,7 @@ export class CampaignsController {
     @CurrentUser() user: AuthenticatedUser,
     @Req() req: Request,
   ): Promise<WinbackRunResultDto> {
+    assertNotRecovering();
     assertWholeBusiness(user.facilityScope, 'El win-back');
     return this.winback.runNow(user.tenantId, actor(user, req));
   }

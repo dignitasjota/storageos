@@ -28,6 +28,8 @@ on:
       - '.github/workflows/images.yml'
       - '.github/workflows/images-build.yml'
       - 'deploy/wg-hub/**'
+      - 'deploy/backup/**'
+      - 'scripts/app-role-privileges.sql'
   workflow_dispatch:
 
 permissions:
@@ -73,7 +75,7 @@ jobs:
       # Un servicio nuevo en images-build.yml se añade también a esta lista.
       - name: latest = este commit
         run: |
-          for service in api worker web wg-hub; do
+          for service in api worker web wg-hub backup; do
             image="ghcr.io/dignitasjota/storageos-${service}"
             docker buildx imagetools create -t "${image}:latest" "${image}:sha-${GITHUB_SHA}"
           done

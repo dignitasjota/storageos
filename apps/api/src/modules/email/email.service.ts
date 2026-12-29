@@ -1,6 +1,8 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { render } from '@react-email/render';
 
+import { isRecoveryMode } from '../../common/recovery/recovery-mode';
+
 import { EmailSuppressionsService } from './email-suppressions.service';
 import { PlatformEmailLogService } from './platform-email-log.service';
 import { PlatformEmailSettingsService } from './platform-email-settings.service';
@@ -194,6 +196,10 @@ export class EmailService {
   }
 
   private async deliver(args: SendMailRenderedArgs): Promise<SendEmailResult> {
+    // Modo recuperación: no sale ningún correo.
+    if (isRecoveryMode()) {
+      return { providerMessageId: null, suppressed: 'No enviado: modo recuperación' };
+    }
     // Direcciones de ejemplo (inquilinos de la cuenta de demostración): no
     // existen, rebotarían y dañarían la reputación de la cuenta de envío.
     if (process.env.NODE_ENV === 'production' && isReservedExampleAddress(args.to)) {

@@ -1,0 +1,19 @@
+#!/bin/sh
+# Una copia completa ahora (también a mano: antes de actualizar).
+. /usr/local/lib/backup/lib.sh
+recovering && die 'modo recuperación activo: no se copia, para no subir datos a medio restaurar'
+
+status=0
+backup-db || status=1
+if [ "${BACKUP_FILES:-on}" != 'off' ]; then
+  backup-files || status=1
+fi
+
+# Vigilante externo («interruptor de hombre muerto»): avisa aunque caiga el servidor.
+if [ -n "${BACKUP_PING_URL:-}" ]; then
+  url="${BACKUP_PING_URL%/}"
+  [ "$status" -eq 0 ] || url="$url/fail"
+  curl -fsS -m 20 -o /dev/null "$url" || log 'no se ha podido avisar al vigilante externo'
+fi
+[ "$status" -ne 0 ] || touch "$BACKUP_DIR/.last-ok"
+exit "$status"

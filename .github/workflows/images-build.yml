@@ -37,6 +37,10 @@ jobs:
           - service: wg-hub
             file: deploy/wg-hub/Dockerfile
             build_args: ''
+          # Copias de seguridad y recuperación (perfil `backup` del stack).
+          - service: backup
+            file: deploy/backup/Dockerfile
+            build_args: ''
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 

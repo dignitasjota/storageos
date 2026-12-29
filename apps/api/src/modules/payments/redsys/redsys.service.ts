@@ -13,6 +13,7 @@ import { linkSecrets } from '../../../common/crypto/link-keys';
 import { browserPurchase } from '../../../common/ga4-purchase';
 import { toCents } from '../../../common/money';
 import { wildcardSubdomainsActive } from '../../../common/platform-subdomains';
+import { assertNotRecovering } from '../../../common/recovery/recovery-mode';
 import {
   PAYABLE_INVOICE_WHERE,
   assertNotInSepaRemittance,
@@ -84,6 +85,7 @@ export class RedsysService {
       locale?: 'es' | 'en';
     },
   ): Promise<RedsysRedirectDto> {
+    assertNotRecovering();
     const expectedCustomerId = opts?.expectedCustomerId;
     const payMethod = opts?.payMethod;
     const cfg = await this.settings.getResolved(tenantId);

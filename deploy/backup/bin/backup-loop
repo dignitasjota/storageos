@@ -1,0 +1,23 @@
+#!/bin/sh
+# Proceso del servicio `backup`: copia al arrancar y después cada intervalo.
+. /usr/local/lib/backup/lib.sh
+configure_remotes
+[ "${BACKUP_FILES:-on}" = 'off' ] || configure_files_remotes
+mkdir -p "$BACKUP_DIR"
+# Margen para el healthcheck hasta la primera copia.
+touch "$BACKUP_DIR/.started"
+trap 'exit 0' INT TERM
+
+interval="${BACKUP_INTERVAL_SECONDS:-86400}"
+log "servicio listo (cada ${interval}s)"
+while true; do
+  wait_for="$interval"
+  if recovering; then
+    log 'modo recuperación activo: no se copia'
+  elif ! backup-now; then
+    wait_for="${BACKUP_RETRY_SECONDS:-3600}"
+    log "la copia ha fallado; se reintenta en ${wait_for}s"
+  fi
+  sleep "$wait_for" &
+  wait $!
+done

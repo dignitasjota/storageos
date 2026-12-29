@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import { isRecoveryMode, RECOVERY_MODE_MESSAGE } from '../../../common/recovery/recovery-mode';
+
 import { GatewayLockProvider } from './gateway-lock.provider';
 import { HttpLockProvider } from './http-lock.provider';
 import { LockProvider, type OpenLockResult } from './lock-provider';
@@ -28,6 +30,19 @@ class RetiredLockProvider extends LockProvider {
   }
 }
 
+/** En modo recuperación ninguna orden llega a la puerta, sea cual sea el equipo. */
+class RecoveryLockProvider extends LockProvider {
+  readonly name = 'recovery';
+
+  async start(): Promise<void> {}
+
+  async stop(): Promise<void> {}
+
+  open(): Promise<OpenLockResult> {
+    return Promise.resolve({ dispatched: false, message: RECOVERY_MODE_MESSAGE });
+  }
+}
+
 /**
  * Resuelve el `LockProvider` **por dispositivo**. En un SaaS multi-tenant cada
  * local puede tener hardware distinto (uno con ESP32/HTTP, otro con un gateway,
@@ -42,6 +57,7 @@ export class LockProviderRegistry {
   private readonly byName: Record<string, LockProvider>;
   private readonly defaultName: string;
   private readonly retired = new RetiredLockProvider();
+  private readonly frozen = new RecoveryLockProvider();
 
   constructor(
     config: ConfigService<Env, true>,
@@ -56,6 +72,7 @@ export class LockProviderRegistry {
 
   /** El del device; si no declara ninguno, el global, y en último caso el simulador. */
   resolve(provider?: string | null): LockProvider {
+    if (isRecoveryMode()) return this.frozen;
     if (provider) return this.byName[provider] ?? this.retired;
     return this.byName[this.defaultName] ?? (this.byName.stub as LockProvider);
   }

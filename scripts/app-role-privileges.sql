@@ -1,7 +1,7 @@
 -- Privilegios que las migraciones retiran al rol de la aplicación.
 --
 -- La copia de seguridad no los guarda y, al recrear las tablas, los privilegios
--- por defecto se los conceden otra vez. `scripts/restore.sh` ejecuta este
+-- por defecto se los conceden otra vez. `restore-db` ejecuta este
 -- fichero después de `pg_restore`. Se puede repetir sin efectos.
 --
 -- A mano:  psql -v ON_ERROR_STOP=1 -U <admin> -d <base> < scripts/app-role-privileges.sql
@@ -21,6 +21,7 @@ DECLARE
     'admin_today_snoozes',
     'admin_today_visits',
     'ai_usage_events',
+    'backup_status',
     'catalog_price_history',
     'cron_heartbeats',
     'cron_runs',

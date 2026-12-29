@@ -159,11 +159,17 @@ jobs:
         env:
           DATABASE_URL: ${{ env.DATABASE_ADMIN_URL }}
 
+      # `migration-rules.test.ts` exige que las migraciones nuevas vayan después
+      # de la última de `main`.
+      - name: Traer main para comparar las migraciones
+        run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+
       - name: Run Vitest
         # Vitest necesita `DATABASE_URL` apuntando al rol admin (storageos);
         # `tests/setup.ts` deriva `DATABASE_URL_APP` reemplazando el rol.
         env:
           DATABASE_URL: ${{ env.DATABASE_ADMIN_URL }}
+          MIGRATIONS_BASE_REF: origin/main
         run: pnpm -F @storageos/database test
 
       - name: Run Vitest (shared — lógica pura, sin BD)

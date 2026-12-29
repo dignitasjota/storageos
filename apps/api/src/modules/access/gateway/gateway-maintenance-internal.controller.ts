@@ -1,8 +1,9 @@
-import { Controller, Get, Req, UnauthorizedException } from '@nestjs/common';
+import { Controller, Get, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { Public } from '../../../common/decorators/public.decorator';
 import { isInternalHttpRequest } from '../../../common/http/internal-request';
+import { RecoveryModeGuard } from '../../../common/recovery/recovery-mode.guard';
 
 import { GatewayMaintenanceService } from './gateway-maintenance.service';
 
@@ -15,6 +16,7 @@ import type { Request } from 'express';
  * `INTERNAL_API_TOKEN`.
  */
 @Public()
+@UseGuards(RecoveryModeGuard)
 @Controller('internal/gateway-maintenance')
 export class GatewayMaintenanceInternalController {
   constructor(

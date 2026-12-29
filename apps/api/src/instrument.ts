@@ -1,3 +1,6 @@
+// Primero: con RECOVERY_MODE no sale nada, tampoco hacia Sentry.
+import './common/recovery/install';
+
 import * as Sentry from '@sentry/nestjs';
 
 import { scrubBreadcrumbData, scrubSentryEvent } from './common/logging/sentry-scrub';

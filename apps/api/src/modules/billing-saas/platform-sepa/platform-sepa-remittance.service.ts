@@ -15,6 +15,7 @@ import {
 
 import { formatDateLong, formatEur, todayInTimezone } from '../../../common/format';
 import { toCents } from '../../../common/money';
+import { assertNotRecovering } from '../../../common/recovery/recovery-mode';
 import { assertCollectionDate } from '../../../common/sepa-mandate/collection-date';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import {
@@ -646,6 +647,7 @@ export class PlatformSepaRemittanceService {
     superAdminId: string | null;
     input: CreatePlatformSepaRemittanceInput;
   }): Promise<PlatformSepaRemittanceDto> {
+    assertNotRecovering();
     const settings = await this.admin.platformSepaSettings.findFirst();
     if (!settings?.enabled || !settings.creditorIbanEncrypted) {
       throw new BadRequestException({
