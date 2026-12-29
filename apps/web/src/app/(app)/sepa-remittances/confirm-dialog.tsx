@@ -46,7 +46,9 @@ export function ConfirmRemittanceDialog({
     try {
       const r = await confirmMut.mutateAsync({
         id: remittance.id,
-        rejectedItemIds: [...rejected],
+        // Solo los que siguen pendientes: la lista puede haber cambiado desde
+        // que se marcaron y el servidor rechaza los demás.
+        rejectedItemIds: pending.filter((i) => rejected.has(i.itemId)).map((i) => i.itemId),
       });
       if (r.pendingCount > 0) {
         toast.warning(

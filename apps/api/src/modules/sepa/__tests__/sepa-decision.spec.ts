@@ -4,36 +4,32 @@ import {
   decideSepaBankAction,
   isBeforeCollectionDay,
   isWholeRejected,
+  mandateGoesBackToFirst,
   wholeRejectedEntries,
   type SepaBankItem,
-  type SepaSide,
 } from '../sepa-decision';
 
 import type { Pain002Report } from '../sepa-pain002';
 
 describe('decideSepaBankAction', () => {
-  // [lado, rechazado, adeudo, acción]
-  const cases: [SepaSide, boolean, SepaBankItem | null, string][] = [
-    ['tenant', false, null, 'accept'],
-    ['tenant', false, { status: 'cancelled' }, 'accept'],
-    ['tenant', true, null, 'unmatched'],
-    ['tenant', true, { status: 'pending' }, 'reject'],
-    ['tenant', true, { status: 'collected' }, 'return'],
-    ['tenant', true, { status: 'unapplied' }, 'return_unapplied'],
-    ['tenant', true, { status: 'unapplied', unappliedResolved: true }, 'already'],
-    ['tenant', true, { status: 'cancelled' }, 'already'],
-    ['platform', false, null, 'unmatched'],
-    ['platform', false, { status: 'pending' }, 'accept'],
-    ['platform', false, { status: 'collected' }, 'already'],
-    ['platform', true, null, 'unmatched'],
-    ['platform', true, { status: 'pending' }, 'reject'],
-    ['platform', true, { status: 'collected' }, 'return'],
-    ['platform', true, { status: 'bounced' }, 'already'],
-    ['platform', true, { status: 'cancelled' }, 'unmatched'],
-    ['platform', true, { status: 'pending', remittanceCancelled: true }, 'unmatched'],
+  // [rechazado, adeudo, acción]
+  const cases: [boolean, SepaBankItem | null, string][] = [
+    [false, null, 'unmatched'],
+    [true, null, 'unmatched'],
+    [false, { status: 'pending' }, 'accept'],
+    [false, { status: 'collected' }, 'already'],
+    [false, { status: 'unapplied' }, 'already'],
+    [false, { status: 'cancelled' }, 'already'],
+    [true, { status: 'pending' }, 'reject'],
+    [true, { status: 'collected' }, 'return'],
+    [true, { status: 'unapplied' }, 'return_unapplied'],
+    [true, { status: 'unapplied', unappliedResolved: true }, 'already'],
+    [true, { status: 'bounced' }, 'already'],
+    [true, { status: 'cancelled' }, 'already'],
+    [true, { status: 'pending', remittanceCancelled: true }, 'already'],
   ];
-  it.each(cases)('%s, rechazado %s, %j → %s', (side, rejected, item, action) => {
-    expect(decideSepaBankAction(side, rejected, item)).toBe(action);
+  it.each(cases)('rechazado %s, %j → %s', (rejected, item, action) => {
+    expect(decideSepaBankAction(rejected, item)).toBe(action);
   });
 });
 
@@ -100,5 +96,15 @@ describe('bankReason', () => {
       detail: 'ZZ99',
     });
     expect(bankReason({ code: null, text: null })).toMatchObject({ returnCode: null, detail: '' });
+  });
+});
+
+describe('mandateGoesBackToFirst', () => {
+  it.each([
+    ['FRST', 0, true],
+    ['FRST', 1, false],
+    ['RCUR', 0, false],
+  ])('%s con %s cobrados → %s', (sequenceType, others, expected) => {
+    expect(mandateGoesBackToFirst(sequenceType, others)).toBe(expected);
   });
 });

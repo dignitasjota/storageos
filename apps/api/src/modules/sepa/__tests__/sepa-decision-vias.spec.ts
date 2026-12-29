@@ -42,7 +42,8 @@ function tenantService(items: Item[]) {
       updateMany: async () => ({ count: 1 }),
     },
     sepaRemittanceItem: {
-      findMany: async () => items,
+      findMany: async ({ where }: { where: { status?: { in: string[] } } }) =>
+        where.status ? items.filter((i) => where.status!.in.includes(i.status)) : items,
       findFirst: async ({ where }: { where: { endToEndId: string } }) =>
         items.find((i) => i.endToEndId === where.endToEndId) ?? null,
       updateMany: async () => ({ count: 1 }),
@@ -122,8 +123,8 @@ describe('Respuesta del banco a una remesa de un negocio', () => {
     ['returned', 'RJCT', 0, 0, 0, 1],
     ['cancelled', 'RJCT', 0, 0, 0, 1],
     ['pending', 'ACCP', 0, 0, 1, 0],
-    ['collected', 'ACCP', 0, 0, 1, 0],
-    ['cancelled', 'ACCP', 0, 0, 1, 0],
+    ['collected', 'ACCP', 0, 0, 0, 1],
+    ['cancelled', 'ACCP', 0, 0, 0, 1],
   ];
   it.each(cases)('%s + %s', async (status, bank, rejected, returned, accepted, already) => {
     expect(await tenantResponse([item(status)], report(tx('E2E-1', bank)))).toEqual({
@@ -143,19 +144,23 @@ describe('Respuesta del banco a una remesa de un negocio', () => {
     });
   });
 
-  it('una referencia desconocida: sin casar si se rechaza, aceptada si no', async () => {
-    expect(await tenantResponse([], report(tx('OTRA', 'RJCT')))).toMatchObject({ unmatched: 1 });
-    expect(await tenantResponse([], report(tx('OTRA', 'ACCP')))).toMatchObject({
-      unmatched: 0,
-      accepted: 1,
+  it.each(['RJCT', 'ACCP'])('una referencia desconocida (%s) queda sin casar', async (bank) => {
+    expect(await tenantResponse([], report(tx('OTRA', bank)))).toMatchObject({
+      unmatched: 1,
+      accepted: 0,
     });
   });
 
-  it('remesa rechazada entera sin listar adeudos: todos los de la remesa', async () => {
-    const items = [item('pending'), item('cancelled', { id: 'i2', endToEndId: 'E2E-2' })];
+  it('remesa rechazada entera sin listar adeudos: solo los vivos', async () => {
+    const items = [
+      item('pending'),
+      item('cancelled', { id: 'i2', endToEndId: 'E2E-2' }),
+      item('unapplied', { id: 'i3', endToEndId: 'E2E-3' }),
+    ];
     expect(await tenantResponse(items, report('', 'RJCT'))).toMatchObject({
       rejected: 1,
-      already: 1,
+      returned: 1,
+      already: 0,
     });
   });
 });
@@ -167,19 +172,19 @@ describe('Respuesta del banco a una remesa de la plataforma', () => {
     ['pending', 'CANC', 'reject'],
     ['collected', 'RJCT', 'return'],
     ['bounced', 'RJCT', 'already'],
-    ['cancelled', 'RJCT', 'unmatched'],
+    ['cancelled', 'RJCT', 'already'],
     ['pending', 'ACCP', 'accept'],
     ['collected', 'ACCP', 'already'],
     ['bounced', 'ACCP', 'already'],
-    ['cancelled', 'ACCP', 'unmatched'],
+    ['cancelled', 'ACCP', 'already'],
   ];
   it.each(cases)('%s + %s → %s', async (status, bank, action) => {
     expect(await platformActions([item(status)], report(tx('E2E-1', bank)))).toEqual([action]);
   });
 
-  it('remesa cancelada o referencia desconocida: sin casar', async () => {
+  it('remesa cancelada: ya tratado; referencia desconocida: sin casar', async () => {
     const content = report(tx('E2E-1', 'RJCT'));
-    expect(await platformActions([item('pending')], content, 'cancelled')).toEqual(['unmatched']);
+    expect(await platformActions([item('pending')], content, 'cancelled')).toEqual(['already']);
     expect(await platformActions([], content)).toEqual(['unmatched']);
   });
 
@@ -247,5 +252,41 @@ describe('Reanudar la confirmación de una remesa (las dos vías)', () => {
 
     expect(await outcome(() => tenant.claimConfirmation('t1', remittance, []))).toBe(expected);
     expect(await outcome(() => platform.claimConfirmation(remittance))).toBe(expected);
+  });
+});
+
+describe('Confirmar la remesa de un negocio con rechazados que no tocan', () => {
+  it('un id que no es un adeudo pendiente de la remesa: 400 sin reclamarla', async () => {
+    const updateMany = jest.fn();
+    const service = new SepaService(
+      {
+        withTenant: async (fn: (t: unknown) => unknown) =>
+          fn({
+            tenant: { findUnique: async () => ({ timezone: 'Europe/Madrid' }) },
+            sepaRemittance: {
+              findFirst: async () => ({
+                id: 'r1',
+                status: 'generated',
+                collectionDate: new Date('2020-01-02T00:00:00Z'),
+              }),
+              updateMany,
+            },
+            sepaRemittanceItem: { count: async () => 0 },
+          }),
+      } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    await expect(
+      service.confirmRemittance('t1', 'u1', 'r1', { rejectedItemIds: ['otro'] }),
+    ).rejects.toMatchObject({ response: { code: 'invalid_rejected_items' } });
+    expect(updateMany).not.toHaveBeenCalled();
   });
 });

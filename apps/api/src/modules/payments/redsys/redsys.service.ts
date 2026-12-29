@@ -29,7 +29,7 @@ import { PaymentMethodsService } from '../payment-methods.service';
 import { PaymentsService } from '../payments.service';
 
 import { savedCardFromNotification } from './redsys-charge.service';
-import { decideRedsysNotice, isRedsysNoticeClosed } from './redsys-decision';
+import { decideRedsysNotice } from './redsys-decision';
 import { RedsysOrdersService } from './redsys-orders.service';
 import { RedsysSettingsService } from './redsys-settings.service';
 import {
@@ -456,7 +456,11 @@ export class RedsysService {
       this.logger.warn(`[redsys] order ${order} desconocida`);
       return;
     }
-    if (isRedsysNoticeClosed('tenant', orderRow.status)) return; // idempotente
+    if (orderRow.status === 'paid') {
+      // Reenvío de algo ya aplicado: no cambia nada, solo se comprueba.
+      await this.checkPaidOrderNotice(orderRow, mp, sig);
+      return;
+    }
 
     const cfg = await this.settings.getResolved(orderRow.tenantId);
     if (!cfg) {
@@ -473,12 +477,10 @@ export class RedsysService {
 
     const decision = decideRedsysNotice({
       side: 'tenant',
-      orderStatus: orderRow.status,
       params,
       amountCents: orderRow.amountCents,
       cfg,
     });
-    if (decision.action === 'ignore') return;
     const { dsResponse } = decision;
 
     // Lo cobrado no es lo que se pidió: no se aplica solo, lo revisa el equipo
@@ -498,6 +500,11 @@ export class RedsysService {
       }
       if (orderRow.saveCard) await this.saveCardFromNotification(orderRow, params);
       await this.orders.apply(orderRow.tenantId, order);
+      // El banco aprueba lo que antes denegó (o se dio por no cobrado): el
+      // equipo lo sabe, por si ya se había cobrado de otra forma.
+      if (orderRow.status === 'failed') {
+        await this.orders.notifyApprovedAfterDenial(orderRow);
+      }
       return;
     }
 
@@ -566,6 +573,42 @@ export class RedsysService {
     } catch (err) {
       this.logger.error(
         `[redsys] aviso de order ${order} sin verificar no enviado: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  /**
+   * Aviso sobre una orden ya pagada (Redsys reenvía). Si viene firmado y no
+   * cuadra con lo que se pidió, se avisa al equipo. Nunca lanza: el reenvío
+   * tiene que recibir su 200 aunque la comprobación no se pueda hacer.
+   */
+  private async checkPaidOrderNotice(
+    orderRow: { order: string; tenantId: string; amountCents: number },
+    mp: string,
+    sig: string,
+  ): Promise<void> {
+    try {
+      const cfg = await this.settings.getResolved(orderRow.tenantId);
+      if (!cfg) return;
+      const { valid, params } = verifyNotification(mp, sig, cfg.secretKey);
+      if (!valid) {
+        this.logger.warn(`[redsys] firma inválida en order ${orderRow.order} ya pagada`);
+        return;
+      }
+      const decision = decideRedsysNotice({
+        side: 'tenant',
+        params,
+        amountCents: orderRow.amountCents,
+        cfg,
+      });
+      if (decision.action !== 'mismatch') return;
+      this.logger.error(
+        `[redsys] order ${orderRow.order} ya pagada: el aviso no cuadra (${decision.mismatch})`,
+      );
+      await this.orders.noteMismatchOnPaid(orderRow.tenantId, orderRow.order, decision.mismatch);
+    } catch (err) {
+      this.logger.warn(
+        `[redsys] no se pudo comprobar el reenvío de la order ${orderRow.order}: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }
