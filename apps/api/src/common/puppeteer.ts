@@ -6,8 +6,9 @@ type Page = import('puppeteer').Page;
 
 /**
  * Puppeteer 25 solo se publica como ESM. Con `module: commonjs`, TypeScript
- * convierte `await import('puppeteer')` en `require()`, que Node 20 no admite
- * para ESM (fallaban todos los PDF). `new Function` conserva el `import()` nativo.
+ * convierte `await import('puppeteer')` en `require()`, que Node 20 no admitía
+ * para ESM (fallaban todos los PDF). `new Function` conserva el `import()` nativo
+ * y no depende del `require()` de módulos ESM de las versiones nuevas.
  */
 const nativeImport = new Function('specifier', 'return import(specifier)') as (
   specifier: string,
