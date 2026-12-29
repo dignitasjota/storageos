@@ -292,6 +292,8 @@ export class TenantDataExportService {
       { header: 'Reembolsado', value: (i) => num(i.amountRefunded) },
       { header: 'Veri*Factu', value: (i) => text(i.aeatStatus) },
       { header: 'CSV de la AEAT', value: (i) => i.aeatCsv },
+      { header: 'Notas', width: 32, value: (i) => i.notes },
+      { header: 'Notas internas', width: 32, value: (i) => i.internalNotes },
     ]);
     this.sheet(wb, 'Líneas de factura', items, [
       { header: 'Factura', value: (i) => i.invoice.invoiceNumber },
