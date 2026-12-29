@@ -3,13 +3,12 @@ import { ConfigService } from '@nestjs/config';
 
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 
+import { readRedsysRestResponse } from './redsys-decision';
 import { mismatchReason } from './redsys-review';
 import { RedsysSettingsService } from './redsys-settings.service';
 import {
   encodeMerchantParameters,
   generateRedsysOrder,
-  isApprovedDsResponse,
-  notificationMismatch,
   REDSYS_REST_ENDPOINTS,
   REDSYS_SIGNATURE_VERSION,
   signRequest,
@@ -304,63 +303,46 @@ export class RedsysChargeService {
       // notificación lo aplica; si no llega, el repaso de cobros lo cierra.
       return { gatewayPaymentId: order, status: 'unknown', failureReason: 'redsys_unreachable' };
     }
-    if (json?.errorCode) {
-      return {
-        gatewayPaymentId: order,
-        status: 'failed',
-        failureReason: `Redsys ${json.errorCode}`,
-      };
+    const read = readRedsysRestResponse({ body: json, amountCents: args.amountCents, cfg });
+    if (read.outcome === 'error_code') {
+      return { gatewayPaymentId: order, status: 'failed', failureReason: `Redsys ${read.code}` };
     }
-    // Sin una respuesta que se pueda leer no se sabe si el banco cobró: la orden
-    // queda `charging`, igual que sin respuesta.
-    const invalidResponse: ChargeResult = {
-      gatewayPaymentId: order,
-      status: 'unknown',
-      failureReason: 'redsys_invalid_response',
-    };
-    if (!json?.Ds_MerchantParameters || !json.Ds_Signature) return invalidResponse;
-    let verified: ReturnType<typeof verifyNotification>;
-    try {
-      verified = verifyNotification(json.Ds_MerchantParameters, json.Ds_Signature, cfg.secretKey);
-    } catch {
-      this.logger.error(`[redsys] respuesta ilegible del cobro ${order}`);
-      return invalidResponse;
-    }
-    const { valid, params: response } = verified;
-    if (!valid) {
-      this.logger.error(`[redsys] firma inválida en la respuesta del cobro ${order}`);
+    if (read.outcome === 'unknown') {
+      if (read.reason === 'unreadable') {
+        this.logger.error(`[redsys] respuesta ilegible del cobro ${order}`);
+      }
+      if (read.reason === 'invalid_signature') {
+        this.logger.error(`[redsys] firma inválida en la respuesta del cobro ${order}`);
+      }
+      // Sin una respuesta que se pueda leer no se sabe si el banco cobró: la
+      // orden queda `charging`, igual que sin respuesta.
       return {
         gatewayPaymentId: order,
         status: 'unknown',
-        failureReason: 'redsys_invalid_signature',
+        failureReason:
+          read.reason === 'invalid_signature'
+            ? 'redsys_invalid_signature'
+            : 'redsys_invalid_response',
       };
     }
-    const dsResponse = response.Ds_Response ?? response.DS_RESPONSE ?? '';
-    // Sin un código de 4 cifras el banco no ha dicho ni que sí ni que no.
-    if (!/^\d{4}$/.test(dsResponse)) return invalidResponse;
-    const approved = isApprovedDsResponse(dsResponse);
     // El banco ha cobrado algo distinto de lo pedido: el pago sigue en curso (no
     // se vuelve a cobrar) y el repaso de cobros avisa al equipo.
-    const mismatch = approved ? notificationMismatch(response, args.amountCents, cfg) : null;
-    if (mismatch) {
-      this.logger.error(`[redsys] cobro ${order}: la respuesta no cuadra (${mismatch})`);
+    if (read.outcome === 'mismatch') {
+      this.logger.error(`[redsys] cobro ${order}: la respuesta no cuadra (${read.mismatch})`);
       await this.admin.redsysOrder.updateMany({
         where: { order, tenantId: args.tenantId, status: 'charging' },
         data: {
           status: 'review',
           paidAt: new Date(),
-          dsResponse,
-          reviewReason: mismatchReason(order, mismatch),
+          dsResponse: read.dsResponse,
+          reviewReason: mismatchReason(order, read.mismatch),
         },
       });
       return { gatewayPaymentId: order, status: 'unknown', failureReason: 'redsys_mismatch' };
     }
-    return this.resolve(
-      order,
-      approved,
-      dsResponse,
-      approved ? undefined : `Denegada por el banco (${dsResponse || 'sin código'})`,
-    );
+    return read.outcome === 'approved'
+      ? this.resolve(order, true, read.dsResponse)
+      : this.resolve(order, false, read.dsResponse, `Denegada por el banco (${read.dsResponse})`);
   }
 
   /** El cobro ya está aplicado a la factura: la orden queda cerrada. */
