@@ -1,6 +1,8 @@
 import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 
+import { SCHEDULED_TASKS_DISABLED } from '../../../config/scheduled-tasks';
+
 import { SeoCrawlerService } from './seo-crawler.service';
 
 /**
@@ -16,6 +18,8 @@ export class SeoCrawlCron implements OnApplicationBootstrap {
   constructor(private readonly crawler: SeoCrawlerService) {}
 
   async onApplicationBootstrap(): Promise<void> {
+    // Modo recuperación: no se encolan descargas/rastreos al arrancar.
+    if (SCHEDULED_TASKS_DISABLED) return;
     try {
       const n = await this.crawler.resumePending();
       if (n > 0) this.logger.log(`SEO: ${n} rastreo(s) pendiente(s) vuelven a la cola`);

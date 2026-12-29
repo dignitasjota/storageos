@@ -3,6 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import { madridToday } from '@storageos/shared';
 
 import { claimDailyCronRun } from '../../../common/cron-claim';
+import { SCHEDULED_TASKS_DISABLED } from '../../../config/scheduled-tasks';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 
 import { SistrixSyncService } from './sistrix-sync.service';
@@ -26,6 +27,8 @@ export class SistrixCron implements OnApplicationBootstrap {
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
+    // Modo recuperación: no se encolan descargas/rastreos al arrancar.
+    if (SCHEDULED_TASKS_DISABLED) return;
     try {
       const n = await this.sync.resumePending();
       if (n > 0) this.logger.log(`SISTRIX: ${n} tanda(s) pendiente(s) vuelven a la cola`);

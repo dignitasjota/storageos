@@ -125,6 +125,19 @@ const envSchemaBase = z.object({
    *  En produccion con `apps/worker` separado, poner a `false` para evitar
    *  que los crons se disparen dos veces (API + worker) -> duplicados de
    *  facturas, emails, dunning, etc. Ver `config/workers-enabled.ts`. */
+  /** Modo recuperación de solo lectura: `true` responde 503 a toda escritura
+   *  (salvo login/refresh y la puerta) y a los webhooks. Ver common/http/recovery-mode.ts. */
+  RECOVERY_READ_ONLY: z
+    .union([z.literal('true'), z.literal('false')])
+    .default('false')
+    .transform((v) => v === 'true'),
+  /** Modo recuperación: `true` impide registrar tareas @Cron/@Interval/@Timeout y
+   *  las reanudaciones al arrancar. Independiente de `ENABLE_WORKERS_IN_API` y de
+   *  `RECOVERY_READ_ONLY`. Ver `config/scheduled-tasks.ts`. */
+  DISABLE_SCHEDULED_TASKS: z
+    .union([z.literal('true'), z.literal('false')])
+    .default('false')
+    .transform((v) => v === 'true'),
   ENABLE_WORKERS_IN_API: z
     .union([z.literal('true'), z.literal('false')])
     .default('true')

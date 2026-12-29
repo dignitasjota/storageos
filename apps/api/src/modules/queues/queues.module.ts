@@ -3,6 +3,7 @@ import { Global, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
 
+import { scheduleModuleOptions } from '../../config/scheduled-tasks';
 import { WORKERS_ENABLED_IN_API } from '../../config/workers-enabled';
 import { CronMonitorModule } from '../cron-monitor/cron-monitor.module';
 
@@ -83,7 +84,8 @@ export const JOB_WEBHOOK_DELIVER = 'deliver';
 @Global()
 @Module({
   imports: [
-    ScheduleModule.forRoot(),
+    // DISABLE_SCHEDULED_TASKS=true: no se registra ninguna tarea @Cron/@Interval/@Timeout.
+    ScheduleModule.forRoot(scheduleModuleOptions()),
     // Registra cada ejecución de las tareas programadas (panel del super admin).
     CronMonitorModule,
     BullModule.forRootAsync({

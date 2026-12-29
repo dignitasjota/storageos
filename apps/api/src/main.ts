@@ -19,6 +19,7 @@ import { createCorsOrigin, createTenantHostCheck } from './common/cors-origin';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { bankFileJsonParser } from './common/http/bank-file-body';
 import { importFileJsonParser } from './common/http/import-file-body';
+import { recoveryReadOnlyGuard, RECOVERY_READ_ONLY_ENABLED } from './common/http/recovery-mode';
 import { signatureJsonParser } from './common/http/signature-body';
 import { configureTrustProxy } from './common/http/trust-proxy';
 import { legacyRedirectHandler } from './common/middleware/legacy-redirect.middleware';
@@ -45,6 +46,8 @@ async function bootstrap() {
   configureTrustProxy(app, config.get('TRUST_PROXY_HOPS', { infer: true }));
 
   app.use(helmet());
+  // Modo recuperación de solo lectura: las escrituras y los webhooks responden 503.
+  if (RECOVERY_READ_ONLY_ENABLED) app.use(recoveryReadOnlyGuard);
   // Raw body para la verificacion de firma de webhooks Stripe.
   // DEBE ir antes de cualquier parser JSON; las demas rutas pasan a JSON
   // via el parser que aplica NestJS internamente.

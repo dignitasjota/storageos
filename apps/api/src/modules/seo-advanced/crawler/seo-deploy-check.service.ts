@@ -20,6 +20,7 @@ import {
 } from '@storageos/shared';
 import { Queue } from 'bullmq';
 
+import { SCHEDULED_TASKS_DISABLED } from '../../../config/scheduled-tasks';
 import { WORKERS_ENABLED_IN_API } from '../../../config/workers-enabled';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { JOB_SEO_DEPLOY_CHECK, QUEUE_SEO } from '../../queues/queue-names';
@@ -76,7 +77,8 @@ export class SeoDeployCheckService implements OnApplicationBootstrap {
 
   /** Solo en el proceso que atiende las colas (el worker), fuera de las pruebas. */
   async onApplicationBootstrap(): Promise<void> {
-    if (!WORKERS_ENABLED_IN_API || process.env.NODE_ENV === 'test') return;
+    if (!WORKERS_ENABLED_IN_API || SCHEDULED_TASKS_DISABLED || process.env.NODE_ENV === 'test')
+      return;
     const version = deployedVersion();
     if (!version) return;
     // Sin esperar al arranque: un fallo aquí no debe parar el worker.

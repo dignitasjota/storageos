@@ -38,6 +38,9 @@ name: storageos-prod
 # se interpola desde las Environment variables de Portainer.
 x-app-env: &app-env
   NODE_ENV: production
+  # Modo recuperación (false en operación normal). Ver config/scheduled-tasks.ts.
+  DISABLE_SCHEDULED_TASKS: ${DISABLE_SCHEDULED_TASKS:-false}
+  RECOVERY_READ_ONLY: ${RECOVERY_READ_ONLY:-false}
   DATABASE_URL: postgresql://${POSTGRES_APP_USER}:${POSTGRES_APP_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
   DATABASE_ADMIN_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
   REDIS_HOST: redis

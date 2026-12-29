@@ -2,6 +2,7 @@ import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common'
 import { Cron } from '@nestjs/schedule';
 
 import { claimDailyCronRun } from '../../common/cron-claim';
+import { SCHEDULED_TASKS_DISABLED } from '../../config/scheduled-tasks';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { SeoGscSyncService } from './seo-gsc-sync.service';
@@ -21,6 +22,8 @@ export class SeoGscCron implements OnApplicationBootstrap {
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
+    // Modo recuperación: no se encolan descargas/rastreos al arrancar.
+    if (SCHEDULED_TASKS_DISABLED) return;
     try {
       const n = await this.sync.resumePending();
       if (n > 0) this.logger.log(`SEO: ${n} descarga(s) pendiente(s) vuelven a la cola`);
