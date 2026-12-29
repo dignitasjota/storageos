@@ -1,0 +1,47 @@
+#!/bin/sh
+# Copia cifrada de la base de datos: el volcado no toca el disco sin cifrar.
+. /usr/local/lib/backup/lib.sh
+configure_remotes
+
+mkdir -p "$BACKUP_DIR"
+name="db-$(date -u +%Y%m%d-%H%M%S).dump.gpg"
+file="$BACKUP_DIR/$name"
+err="$(mktemp)"
+done_ok=''
+cleanup() {
+  rm -f -- "$err"
+  [ -n "$done_ok" ] || rm -f -- "$file"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+fail() {
+  reason="$1: $(tail -n 3 "$err" | tr '\n' ' ')"
+  record database '' '' '' "$reason"
+  die "$reason"
+}
+
+log "volcando la base de datos"
+pg_dump --format=custom --compress=9 --no-owner --no-privileges 2>"$err" |
+  gpg_pass --symmetric --cipher-algo AES256 -o "$file" 2>>"$err" ||
+  fail 'pg_dump o el cifrado han fallado'
+
+# Se comprueba lo que se va a subir: que se descifra y que es un volcado legible.
+pg_restore_from "$file" --list >/dev/null 2>"$err" ||
+  fail 'la copia no se puede volver a leer'
+size="$(stat -c %s "$file")"
+[ "$size" -ge "${BACKUP_MIN_BYTES:-10000}" ] || fail "la copia ocupa solo ${size} bytes"
+
+log "subiendo $name (${size} bytes)"
+rclone copyto "$file" "$REMOTE/postgres/$name" 2>"$err" || fail 'ha fallado la subida'
+remote_size="$(rclone size "$REMOTE/postgres/$name" --json 2>"$err" | jq -r '.bytes')"
+[ "$remote_size" = "$size" ] || fail "en destino hay ${remote_size:-0} bytes de ${size}"
+done_ok=1
+
+# Retención local. Los `.dump` sin cifrar que pudo dejar el guion anterior, fuera.
+find "$BACKUP_DIR" -maxdepth 1 -type f -name '*.dump' -delete
+find "$BACKUP_DIR" -maxdepth 1 -type f -name '*.dump.gpg' \
+  -mtime +"${BACKUP_RETENTION_DAYS:-30}" -delete
+
+record database "$size" '' "$name" ''
+log "base de datos copiada: $name"

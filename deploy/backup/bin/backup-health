@@ -1,0 +1,8 @@
+#!/bin/sh
+# Sano si la última copia completa tiene menos de 26 h (o si aún no ha dado tiempo).
+. /usr/local/lib/backup/lib.sh
+recovering && exit 0
+recent() { [ -n "$(find "$1" -mmin -"${BACKUP_HEALTH_MINUTES:-1560}" 2>/dev/null)" ]; }
+[ -f "$BACKUP_DIR/.last-ok" ] && recent "$BACKUP_DIR/.last-ok" && exit 0
+[ ! -f "$BACKUP_DIR/.last-ok" ] && [ -n "$(find "$BACKUP_DIR/.started" -mmin -60 2>/dev/null)" ] && exit 0
+exit 1

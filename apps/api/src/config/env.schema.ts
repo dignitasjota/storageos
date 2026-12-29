@@ -22,6 +22,8 @@ const envSchemaBase = z.object({
    * distinto impide arrancar. Ver `docs/RUNBOOK.md`.
    */
   RECOVERY_MODE: z.string().optional(),
+  /** Horas sin copia de seguridad antes de avisar (26 por defecto; 0 = sin aviso). */
+  BACKUP_MAX_AGE_HOURS: z.string().optional(),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(3001),
   /**
