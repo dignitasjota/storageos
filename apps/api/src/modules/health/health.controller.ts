@@ -2,11 +2,12 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Controller, Get, ServiceUnavailableException, VERSION_NEUTRAL } from '@nestjs/common';
 import { Queue } from 'bullmq';
 
+import { appVersion } from '../../common/app-version';
 import { Public } from '../../common/decorators/public.decorator';
 import { withTimeout } from '../../common/with-timeout';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { QUEUE_BILLING } from '../queues/queues.module';
-import { WORKERS_HEARTBEAT_KEY } from '../queues/workers-heartbeat.cron';
+import { WORKERS_HEARTBEAT_KEY, WORKERS_VERSION_KEY } from '../queues/workers-heartbeat.cron';
 
 /** Un monitor externo debe recibir un 503, no quedarse esperando. */
 const CHECK_TIMEOUT_MS = 3_000;
@@ -21,6 +22,9 @@ const CHECK_TIMEOUT_MS = 3_000;
  * - `GET /health/ready` — readiness: ademas comprueba Postgres y Redis.
  *   Es el que debe monitorizar Uptime Kuma: un `ok` aqui significa que la
  *   aplicacion puede servir requests de verdad, no solo que Node responde.
+ *
+ * Los tres dicen la version desplegada (el commit): `scripts/check-deploy.sh`
+ * la compara con la de la web.
  */
 @Public()
 @Controller({ path: 'health', version: VERSION_NEUTRAL })
@@ -34,6 +38,7 @@ export class HealthController {
   check() {
     return {
       status: 'ok',
+      version: appVersion(),
       timestamp: new Date().toISOString(),
     };
   }
@@ -69,9 +74,29 @@ export class HealthController {
     }
     return {
       status: 'ok',
+      version: appVersion(),
+      migration: await this.lastMigration(),
       checks,
       timestamp: new Date().toISOString(),
     };
+  }
+
+  /** Informativo: no poder leerla no deja el servicio como no listo. */
+  private async lastMigration(): Promise<string | null> {
+    try {
+      const rows = await withTimeout(
+        Promise.resolve(
+          this.admin.$queryRaw<Array<{ migration_name: string }>>`
+            SELECT migration_name FROM _prisma_migrations
+            WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL
+            ORDER BY migration_name DESC LIMIT 1`,
+        ),
+        CHECK_TIMEOUT_MS,
+      );
+      return rows[0]?.migration_name ?? null;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -84,9 +109,13 @@ export class HealthController {
   @Get('worker')
   async worker() {
     let lastHeartbeat: string | null = null;
+    let version: string | null = null;
     try {
-      lastHeartbeat = await withTimeout(
-        (async () => (await this.queue.client).get(WORKERS_HEARTBEAT_KEY))(),
+      [lastHeartbeat, version] = await withTimeout(
+        (async () => {
+          const client = await this.queue.client;
+          return Promise.all([client.get(WORKERS_HEARTBEAT_KEY), client.get(WORKERS_VERSION_KEY)]);
+        })(),
         CHECK_TIMEOUT_MS,
       );
     } catch {
@@ -100,6 +129,7 @@ export class HealthController {
     }
     return {
       status: 'ok',
+      version,
       lastHeartbeat,
       timestamp: new Date().toISOString(),
     };

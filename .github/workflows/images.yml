@@ -5,8 +5,9 @@ name: Imágenes Docker (GHCR)
 # en el VPS (4 GB) lo dejaba sin memoria y tumbaba la web durante el despliegue.
 #
 # - En cada push a `main` (cada PR fusionada): compila y sube
-#   `ghcr.io/dignitasjota/storageos-<servicio>:latest` y `:sha-<commit>`.
-#   Al terminar bien, `deploy.yml` avisa a Portainer para que las descargue.
+#   `ghcr.io/dignitasjota/storageos-<servicio>:sha-<commit>` y, solo cuando están
+#   todas, mueve `latest` a ese commit (nunca quedan mezcladas dos versiones).
+#   El redespliegue es a mano desde Portainer (docs/DEPLOYMENT.md).
 # - En una PR que toca los Dockerfiles, las dependencias o este flujo: solo
 #   compila (no sube nada), para no descubrir un Dockerfile roto tras fusionar.
 #
@@ -53,3 +54,26 @@ jobs:
     uses: ./.github/workflows/images-build.yml
     with:
       push: true
+
+  etiquetar:
+    name: Mover latest
+    needs: publicar
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Un servicio nuevo en images-build.yml se añade también a esta lista.
+      - name: latest = este commit
+        run: |
+          for service in api worker web wg-hub; do
+            image="ghcr.io/dignitasjota/storageos-${service}"
+            docker buildx imagetools create -t "${image}:latest" "${image}:sha-${GITHUB_SHA}"
+          done

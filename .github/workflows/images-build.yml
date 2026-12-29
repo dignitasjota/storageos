@@ -19,14 +19,17 @@ jobs:
       fail-fast: true
       matrix:
         include:
+          # APP_VERSION: el commit, que cada aplicación dice (`/health`, `/api/version`)
+          # y con el que el worker comprueba las webs tras cada despliegue.
           - service: api
-            build_args: ''
+            build_args: |
+              APP_VERSION=${{ github.sha }}
           - service: worker
-            # La versión desplegada: el worker comprueba las webs tras cada despliegue.
             build_args: |
               APP_VERSION=${{ github.sha }}
           - service: web
             build_args: |
+              APP_VERSION=${{ github.sha }}
               NEXT_PUBLIC_API_URL=${{ vars.NEXT_PUBLIC_API_URL }}
               NEXT_PUBLIC_SITE_URL=${{ vars.NEXT_PUBLIC_SITE_URL }}
               MINIO_PUBLIC_URL=${{ vars.MINIO_PUBLIC_URL }}
@@ -65,8 +68,9 @@ jobs:
           file: ${{ matrix.file || format('apps/{0}/Dockerfile', matrix.service) }}
           platforms: linux/amd64
           push: ${{ inputs.push }}
+          # Aquí solo la etiqueta del commit: `latest` la mueve `images.yml` cuando
+          # están todas.
           tags: |
-            ghcr.io/dignitasjota/storageos-${{ matrix.service }}:latest
             ghcr.io/dignitasjota/storageos-${{ matrix.service }}:sha-${{ github.sha }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}

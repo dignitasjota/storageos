@@ -3,9 +3,13 @@ import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common'
 import { Cron } from '@nestjs/schedule';
 import { Queue } from 'bullmq';
 
+import { appVersion } from '../../common/app-version';
+
 import { QUEUE_BILLING } from './queue-names';
 
 export const WORKERS_HEARTBEAT_KEY = 'workers:heartbeat';
+/** Commit del proceso que late (`APP_VERSION`), para comprobar un despliegue. */
+export const WORKERS_VERSION_KEY = 'workers:version';
 /** Horas de los últimos arranques del worker (para ver si se reinicia en bucle). */
 export const WORKERS_BOOTS_KEY = 'workers:boots';
 /** TTL 3 minutos: si faltan 3 ticks seguidos del cron, el worker esta caido. */
@@ -59,6 +63,12 @@ export class WorkersHeartbeatCron implements OnApplicationBootstrap {
         'EX',
         WORKERS_HEARTBEAT_TTL_SECONDS,
       );
+      const version = appVersion();
+      if (version) {
+        await client.set(WORKERS_VERSION_KEY, version, 'EX', WORKERS_HEARTBEAT_TTL_SECONDS);
+      } else {
+        await client.del(WORKERS_VERSION_KEY);
+      }
     } catch (err) {
       this.logger.error(`heartbeat fallo: ${(err as Error).message}`);
     }
