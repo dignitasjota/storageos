@@ -455,7 +455,7 @@ export class InvoiceToolsService {
         message: 'Solo se duplican facturas completas o simplificadas',
       });
     }
-    const justification = /^\[F2:([a-z_]+)\]/.exec(source.notes ?? '')?.[1];
+    const justification = source.simplifiedJustification;
     const notes = (source.notes ?? '').replace(/^\[F2:[a-z_]+\]\s*/, '').trim();
     const created = await this.invoices.create({
       tenantId: args.tenantId,
@@ -472,6 +472,7 @@ export class InvoiceToolsService {
           ? { simplifiedJustification: justification as never }
           : {}),
         ...(notes ? { notes } : {}),
+        ...(source.internalNotes ? { internalNotes: source.internalNotes } : {}),
         items: source.items.map((it) => ({
           description: it.description,
           quantity: it.quantity,

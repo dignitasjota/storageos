@@ -37,6 +37,7 @@ import { paymentHeadId } from '../../common/first-payment';
 import { emailLocale, todayInTimezone } from '../../common/format';
 import { browserPurchase } from '../../common/ga4-purchase';
 import { emailEquals, sameEmail, withSameEmail } from '../../common/insensitive-match';
+import { WRITTEN_OFF_PAYMENTS, writtenOffCents } from '../../common/invoice-kinds';
 import { applyMarketingOptOutByEmail } from '../../common/marketing/opt-out';
 import { planInstallmentDue, type PlanInstallmentDue } from '../../common/payment-plan-guard';
 import { withWildcardSubdomains } from '../../common/platform-subdomains';
@@ -1668,6 +1669,7 @@ export class PortalService {
         lateFeeForInvoice: { select: { invoiceNumber: true } },
         rectifiesInvoice: { select: { invoiceNumber: true } },
         items: { select: { description: true, total: true }, orderBy: { position: 'asc' } },
+        payments: WRITTEN_OFF_PAYMENTS,
       },
     });
     // Último cobro rechazado de cada factura pendiente: el motivo se enseña
@@ -1769,10 +1771,13 @@ export class PortalService {
       };
     };
     return rows.map((r) => {
-      const total = Number(r.total);
+      // Lo anulado de un saldo anterior ni se debe ni lo ha pagado.
+      const writtenOff = writtenOffCents(r) / 100;
+      const total = Math.round((Number(r.total) - writtenOff) * 100) / 100;
       const installment = installmentByInvoice.get(r.id);
       // La retención de IRPF no es dinero pagado por el inquilino.
-      const paid = Number(r.amountPaid) - Number(r.withholdingAmount);
+      const paid =
+        Math.round((Number(r.amountPaid) - Number(r.withholdingAmount) - writtenOff) * 100) / 100;
       // La factura se paga junto a su justificante de fianza (un solo pago).
       const bundledReceiptPending = rows
         .filter((x) => x.bundledWithInvoiceId === r.id)

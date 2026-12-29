@@ -59,6 +59,8 @@ function invoice(overrides: Partial<InvoiceDto> = {}): InvoiceDto {
     amountOverpaid: 0,
     currency: 'EUR',
     hasPdf: false,
+    internalNotes: null,
+    simplifiedJustification: null,
     notes: null,
     hash: 'abc',
     previousHash: null,
@@ -220,6 +222,24 @@ describe('PDF de la factura', () => {
     expect(html).toContain('<h1>Factura simplificada</h1>');
     expect(html).toContain('Venta en mostrador');
     expect(html).not.toContain('[F2:');
+  });
+
+  it('saldo anterior anulado en parte: dice cuánto ya no se debe y no enseña las notas internas', () => {
+    const html = renderInvoiceHtml({
+      invoice: invoice({
+        kind: 'legacy_balance',
+        status: 'paid',
+        voidedAt: '2026-12-01T10:00:00.000Z',
+        amountCompensated: 60,
+        internalNotes: 'No insistir',
+        legacy: { number: 'F-1', issueDate: null, source: null },
+      } as Partial<InvoiceDto>),
+      issuer,
+      customer: null,
+    });
+    expect(html).toContain('ANULADO');
+    expect(html).toContain('Se anularon 60,00');
+    expect(html).not.toContain('No insistir');
   });
 
   it('pagada: sello con el día y la forma, sin la caja de cómo pagar', () => {

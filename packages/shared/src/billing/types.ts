@@ -155,7 +155,12 @@ export interface InvoiceDto {
    * corta duración.
    */
   hasPdf: boolean;
+  /** Las que salen en la factura. */
   notes: string | null;
+  /** Solo para el negocio. */
+  internalNotes: string | null;
+  /** Motivo de una simplificada de más de 400 €. */
+  simplifiedJustification: string | null;
   hash: string | null;
   previousHash: string | null;
   qrCodeUrl: string | null;

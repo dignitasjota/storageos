@@ -242,7 +242,8 @@ export class RgpdService {
             },
           },
           reservations: true,
-          invoices: { include: { items: true, payments: true } },
+          // Sin las notas internas del negocio, como el resto de notas internas.
+          invoices: { include: { items: true, payments: true }, omit: { internalNotes: true } },
           paymentMethods: { select: { id: true, type: true, brand: true, last4: true } },
           consents: true,
           contacts: true,
@@ -458,6 +459,13 @@ export class RgpdService {
           message: 'No se puede anonimizar un cliente con contratos activos',
         });
       }
+      // Las notas internas de sus facturas (las que salen en ellas se
+      // conservan). Antes de bloquear los mandatos: la remesa bloquea primero las
+      // facturas y después los mandatos, y al revés habría interbloqueo.
+      await tx.invoice.updateMany({
+        where: { customerId: args.customerId, internalNotes: { not: null } },
+        data: { internalNotes: null },
+      });
       // Otra vez, ya con sus mandatos bloqueados: pudo entrar en una remesa.
       await assertNoDebitsBeforeAnonymize(tx, args.customerId);
       // Ficheros de sus documentos (DNI, justificantes…): se borran del almacén.

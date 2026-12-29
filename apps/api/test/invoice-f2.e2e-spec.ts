@@ -106,9 +106,9 @@ describe('Invoice F2 simplificada (e2e)', () => {
     expect(res.body.invoiceType).toBe('F2');
     expect(res.body.customerId).toBeNull();
     expect(Number(res.body.total)).toBeCloseTo(500, 2);
-    // La justificacion queda trazable como prefijo en `notes` (no tenemos
-    // columna dedicada). Es un detalle de implementacion del MVP.
-    expect(res.body.notes).toMatch(/^\[F2:transport\]/);
+    // La justificacion va en su campo, no en las notas que salen en la factura.
+    expect(res.body.simplifiedJustification).toBe('transport');
+    expect(res.body.notes).toBeNull();
   });
 
   it('rechaza F2 con total 3500 EUR aun con justificacion (>3000 EUR)', async () => {

@@ -29,14 +29,13 @@ import { PaymentMethodsService } from '../payment-methods.service';
 import { PaymentsService } from '../payments.service';
 
 import { savedCardFromNotification } from './redsys-charge.service';
+import { decideRedsysNotice, isRedsysNoticeClosed } from './redsys-decision';
 import { RedsysOrdersService } from './redsys-orders.service';
 import { RedsysSettingsService } from './redsys-settings.service';
 import {
   decodeMerchantParameters,
   encodeMerchantParameters,
   generateRedsysOrder,
-  isApprovedDsResponse,
-  notificationMismatch,
   REDSYS_ENDPOINTS,
   REDSYS_SIGNATURE_VERSION,
   signRequest,
@@ -457,7 +456,7 @@ export class RedsysService {
       this.logger.warn(`[redsys] order ${order} desconocida`);
       return;
     }
-    if (orderRow.status === 'paid') return; // idempotente
+    if (isRedsysNoticeClosed('tenant', orderRow.status)) return; // idempotente
 
     const cfg = await this.settings.getResolved(orderRow.tenantId);
     if (!cfg) {
@@ -472,18 +471,25 @@ export class RedsysService {
       return;
     }
 
-    const dsResponse = params.Ds_Response ?? params.DS_RESPONSE ?? '';
-    const approved = isApprovedDsResponse(dsResponse);
+    const decision = decideRedsysNotice({
+      side: 'tenant',
+      orderStatus: orderRow.status,
+      params,
+      amountCents: orderRow.amountCents,
+      cfg,
+    });
+    if (decision.action === 'ignore') return;
+    const { dsResponse } = decision;
 
-    if (approved) {
-      // Lo cobrado tiene que ser lo que se pidió. Si no, no se aplica solo: lo
-      // revisa el equipo (hay dinero cobrado).
-      const mismatch = notificationMismatch(params, orderRow.amountCents, cfg);
-      if (mismatch) {
-        this.logger.error(`[redsys] order ${order}: el aviso no cuadra (${mismatch})`);
-        await this.orders.holdForReview(orderRow.tenantId, order, dsResponse, mismatch);
-        return;
-      }
+    // Lo cobrado no es lo que se pidió: no se aplica solo, lo revisa el equipo
+    // (hay dinero cobrado).
+    if (decision.action === 'mismatch') {
+      this.logger.error(`[redsys] order ${order}: el aviso no cuadra (${decision.mismatch})`);
+      await this.orders.holdForReview(orderRow.tenantId, order, dsResponse, decision.mismatch);
+      return;
+    }
+
+    if (decision.action === 'approve') {
       // Solo una notificación aplica la orden (Redsys puede reenviarla); una que
       // se quedó a medias la retoma el reenvío o el repaso de cobros.
       if (!(await this.orders.claim(orderRow.tenantId, order, dsResponse))) {
@@ -498,7 +504,7 @@ export class RedsysService {
     const { count } = await this.prisma.withTenant(
       (tx) =>
         tx.redsysOrder.updateMany({
-          where: { order, status: { in: ['pending', 'charging', 'expired', 'replaced'] } },
+          where: { order, status: { in: decision.from } },
           data: { status: 'failed', dsResponse },
         }),
       orderRow.tenantId,

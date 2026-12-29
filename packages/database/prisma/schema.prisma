@@ -3010,7 +3010,12 @@ model Invoice {
   /// `common/invoice-parties.ts`). Null en borradores.
   issuerSnapshot      Json?             @map("issuer_snapshot")
   recipientSnapshot   Json?             @map("recipient_snapshot")
+  /// Notas que salen en la factura: solo se cambian en borrador.
   notes               String?
+  /// Notas del negocio: no salen en la factura ni las ve el inquilino.
+  internalNotes       String?           @map("internal_notes")
+  /// Motivo de una simplificada de más de 400 €; se fija al crearla.
+  simplifiedJustification String?       @map("simplified_justification")
   /// Lo que gastó al crearse (mes gratis, señal): vuelve al contrato si se cancela.
   consumedBenefits    Json?             @map("consumed_benefits")
   /// --- Verifactu ---
