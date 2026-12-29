@@ -112,6 +112,44 @@ export class RedsysOrdersService {
     await this.notifyReview(tenantId, order);
   }
 
+  /**
+   * Un aviso que no cuadra sobre una orden ya pagada: sigue pagada y queda
+   * anotado para el equipo (una vez; no pisa otra revisión).
+   */
+  async noteMismatchOnPaid(tenantId: string, order: string, mismatch: string): Promise<void> {
+    await this.prisma.withTenant(
+      (tx) =>
+        tx.redsysOrder.updateMany({
+          where: { order, status: 'paid', reviewReason: null },
+          data: { reviewReason: mismatchReason(order, mismatch), reviewNotifiedAt: null },
+        }),
+      tenantId,
+    );
+    await this.notifyReview(tenantId, order);
+  }
+
+  /** El banco aprobó una orden que antes había denegado. Nunca lanza. */
+  async notifyApprovedAfterDenial(row: {
+    order: string;
+    tenantId: string;
+    invoiceId: string;
+    amountCents: number;
+  }): Promise<void> {
+    try {
+      await this.notifications().create(row.tenantId, {
+        type: 'redsys.approved_after_denial',
+        title: 'Cobro de Redsys aprobado después de denegarse',
+        body: `El banco ha aprobado el pago de ${formatEur(row.amountCents / 100)} (orden ${row.order}), que antes había denegado o se dio por no cobrado. Si ya se cobró de otra forma, devuélvelo.`,
+        link: `/invoices/${row.invoiceId}`,
+        invoiceId: row.invoiceId,
+      });
+    } catch (err) {
+      this.logger.error(
+        `[redsys] aviso de la order ${row.order} sin crear: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
   /** Retoma una orden que se quedó a medias (repaso de cobros). */
   async resume(tenantId: string, order: string, now = new Date()): Promise<boolean> {
     const claimed = await this.claimStale(tenantId, order, now);

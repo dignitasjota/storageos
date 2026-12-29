@@ -11,8 +11,6 @@ import { isApprovedDsResponse, notificationMismatch, verifyNotification } from '
 export type RedsysSide = 'tenant' | 'platform';
 
 export interface RedsysNoticeRules {
-  /** Con la orden en estos estados el aviso se ignora sin más. */
-  closed: readonly string[];
   /** Desde qué estados vale un aviso aprobado. */
   approvedFrom: readonly string[];
   /** Desde qué estados un aviso denegado la deja fallida. */
@@ -23,7 +21,6 @@ export interface RedsysNoticeRules {
 
 export const REDSYS_NOTICE_RULES: Record<RedsysSide, RedsysNoticeRules> = {
   tenant: {
-    closed: ['paid'],
     // `charging` = cobro con tarjeta guardada cuya respuesta se perdió;
     // `expired` = se dio por no cobrada y luego llega el aviso; `replaced` =
     // sustituida por otra con el importe actualizado; `failed` = el titular
@@ -34,7 +31,6 @@ export const REDSYS_NOTICE_RULES: Record<RedsysSide, RedsysNoticeRules> = {
     mismatchFrom: ['pending', 'charging', 'expired', 'replaced', 'failed'],
   },
   platform: {
-    closed: [],
     // `failed`: el titular puede reintentar en la página del banco con el mismo
     // pedido y vale la primera autorización.
     approvedFrom: ['pending', 'replaced', 'charging', 'failed'],
@@ -44,25 +40,18 @@ export const REDSYS_NOTICE_RULES: Record<RedsysSide, RedsysNoticeRules> = {
   },
 };
 
-export function isRedsysNoticeClosed(side: RedsysSide, orderStatus: string): boolean {
-  return REDSYS_NOTICE_RULES[side].closed.includes(orderStatus);
-}
-
 export type RedsysNoticeDecision =
-  | { action: 'ignore' }
   | { action: 'approve' | 'deny'; dsResponse: string; from: string[] }
   | { action: 'mismatch'; dsResponse: string; mismatch: string; from: string[] };
 
 /** Qué hacer con un aviso del banco cuya firma ya se ha comprobado. */
 export function decideRedsysNotice(args: {
   side: RedsysSide;
-  orderStatus: string;
   params: Record<string, string>;
   amountCents: number;
   cfg: { merchantCode: string; terminal: string };
 }): RedsysNoticeDecision {
-  const { side, orderStatus, params } = args;
-  if (isRedsysNoticeClosed(side, orderStatus)) return { action: 'ignore' };
+  const { side, params } = args;
   const rules = REDSYS_NOTICE_RULES[side];
   const dsResponse = params.Ds_Response ?? params.DS_RESPONSE ?? '';
   if (!isApprovedDsResponse(dsResponse)) {
