@@ -302,7 +302,12 @@ export function renderInvoiceHtml(args: {
       : '';
 
   // La justificación de una simplificada se guarda delante de las notas.
+  // Las simplificadas antiguas llevan el motivo como prefijo de las notas.
   const notes = (i.notes ?? '').replace(/^\[F2:[a-z_]+\]\s*/, '').trim();
+  const writtenOff =
+    isLegacy && i.voidedAt && i.amountCompensated > 0
+      ? `Se anularon ${eur(i.amountCompensated)} de este saldo: ya no se deben.`
+      : '';
 
   // QR tributario, solo en los registros de Veri*Factu: al principio de la
   // factura y centrado, con «QR tributario:» encima y la frase debajo, del
@@ -491,6 +496,7 @@ ${
     ? `<div class="notes">${legalNotes.map(escapeHtml).join('<br />')}</div>`
     : ''
 }
+${writtenOff ? `<div class="notes">${writtenOff}</div>` : ''}
 ${notes ? `<div class="notes"><strong>Notas:</strong> ${escapeHtml(notes)}</div>` : ''}
 </body>
 </html>`;
