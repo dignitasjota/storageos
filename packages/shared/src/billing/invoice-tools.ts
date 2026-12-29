@@ -112,6 +112,8 @@ export interface InvoiceRefundRowDto {
   /** Cómo se devolvió el dinero (efectivo, transferencia, tarjeta…). */
   method: PaymentRecordMethodValue | null;
   reason: string | null;
+  /** Devolución de lo cobrado de más (no resta a la factura). */
+  excess: boolean;
   createdAt: string;
   createdByName: string | null;
 }
@@ -230,6 +232,11 @@ export interface InvoiceCancelPreviewDto {
 export interface InvoiceRefundOptionsDto {
   /** Lo que aún se puede devolver. */
   refundable: number;
+  /**
+   * Cobrado de más sin devolver. Si es mayor que cero, es lo que hay que
+   * devolver primero (y `refundable` vale lo mismo).
+   */
+  excess: number;
   /** Cómo vuelve el dinero: la pasarela, el TPV del banco o a mano. */
   how: 'gateway' | 'bank' | 'manual' | 'none';
   /** Forma del cobro que se devuelve. */

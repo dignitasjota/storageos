@@ -3186,6 +3186,8 @@ model InvoiceRefund {
   method          PaymentMethodType?
   reason          String?
   gatewayRefundId String?   @map("gateway_refund_id")
+  /// Devolución de lo cobrado de más: no resta a la factura ni se rectifica.
+  excess          Boolean   @default(false)
   createdByUserId String?   @map("created_by_user_id") @db.Uuid
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 

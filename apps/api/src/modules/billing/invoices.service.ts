@@ -93,6 +93,7 @@ import { isSimplifiedInvoice } from './aeat-client/verifactu-xml-builder';
 import { noticeCancelledContractCharge } from './cancelled-contract-notice';
 import { InvoiceSeriesService } from './invoice-series.service';
 import { InvoicingModeService } from './invoicing-mode.service';
+import { overpaidCents } from './overpayment';
 import { buildReminderSummary, remindersOfInvoice } from './reminder-summary';
 import { assertRefundRepeats, unconfirmedRefund } from './unconfirmed-refund';
 import { VerifactuDispatcher } from './verifactu-dispatcher.service';
@@ -4674,9 +4675,17 @@ export class InvoicesService {
     allowDepositReceipt?: boolean;
     /** Desde el panel: la misma devolución dos veces en unos segundos es un doble clic. */
     rejectDuplicate?: boolean;
+    /**
+     * La devolución va en la transacción de otra operación (cancelar una venta).
+     * Solo para cobros que se devuelven a mano: con pasarela no vale, porque su
+     * constancia se anota fuera. El rastro y la rectificativa salen al lanzar
+     * `afterCommit`.
+     */
+    joinTx?: { tx: Prisma.TransactionClient; afterCommit: (() => Promise<void>)[] };
   }): Promise<InvoiceDto> {
     // Alcance por local y existencia (fuera de la transacción: solo lectura).
     await this.findOrThrow(args.tenantId, args.invoiceId, args.facilityScope);
+    const excess = args.input.excess === true;
     const amount = args.input.amount;
     let fullyRefunded = false;
     let gatewayRefundId: string | null = null;
@@ -4691,383 +4700,465 @@ export class InvoicesService {
     // red: la pasarela devuelve el mismo reembolso en vez de crear otro. Si la
     // pasarela devuelve el dinero pero el commit fallara, el webhook
     // `charge.refunded` lo sincroniza por delta.
-    const updated = await this.prisma.withTenant(
-      async (tx) => {
-        await lockInvoiceRow(tx, args.invoiceId);
-        const existing = await tx.invoice.findUniqueOrThrow({
-          where: { id: args.invoiceId },
-          select: { status: true, total: true, amountRefunded: true, kind: true, contractId: true },
-        });
-        if (existing.kind === 'legacy_balance') {
+    const run = async (tx: Prisma.TransactionClient) => {
+      await lockInvoiceRow(tx, args.invoiceId);
+      const existing = await tx.invoice.findUniqueOrThrow({
+        where: { id: args.invoiceId },
+        select: {
+          status: true,
+          total: true,
+          amountPaid: true,
+          amountRefunded: true,
+          withholdingAmount: true,
+          kind: true,
+          contractId: true,
+        },
+      });
+      // Lo cobrado de más que sigue sin devolver.
+      const overpaid = await this.overpaidOf(tx, args.invoiceId, existing);
+      if (excess) {
+        if (args.input.method === 'credit') {
           throw new BadRequestException({
-            code: 'invoice_not_refundable',
-            message:
-              'Un saldo del sistema anterior no se reembolsa desde aquí: deshaz el cobro o devuélvelo a mano',
+            code: 'excess_refund_no_credit',
+            message: 'Lo cobrado de más se devuelve: no se deja como saldo a favor',
           });
         }
-        if (existing.kind === 'deposit_receipt' && !args.allowDepositReceipt) {
+        if (overpaid <= 0) {
           throw new BadRequestException({
-            code: 'invoice_not_refundable',
-            message: 'La fianza se devuelve al liquidarla desde el contrato',
+            code: 'nothing_overpaid',
+            message: 'No hay nada cobrado de más en esta factura',
           });
         }
-        if (existing.status !== 'paid' && existing.status !== 'partially_refunded') {
-          throw new BadRequestException({
-            code: 'invoice_not_refundable',
-            message: 'Solo se pueden reembolsar facturas pagadas',
-          });
-        }
-        const total = Number(existing.total);
-        const newRefunded = addAmounts(existing.amountRefunded, amount);
-        // Se devuelve, como mucho, el dinero realmente cobrado (una
-        // compensación con un abono no es dinero que devolver).
-        const realPayments = await tx.payment.findMany({
-          where: {
-            invoiceId: args.invoiceId,
-            status: { in: ['succeeded', 'partially_refunded', 'refunded'] },
-            methodType: { notIn: [...NON_CASH_PAYMENT_METHODS] },
-          },
-          select: { amount: true },
-        });
-        const collectedCents = realPayments.reduce((sum, p) => sum + toCents(p.amount), 0);
-        if (isGreaterThan(newRefunded, total) || toCents(newRefunded) > collectedCents) {
+        if (toCents(amount) > overpaid) {
           throw new BadRequestException({
             code: 'over_refund',
-            message: 'El importe excede el cobrado',
+            message: `El importe excede lo cobrado de más (${formatEur(overpaid / 100)})`,
           });
         }
-        fullyRefunded = isAtLeast(newRefunded, total);
-        if (args.rejectDuplicate) {
-          const twin = await tx.invoiceRefund.findFirst({
-            where: {
-              invoiceId: args.invoiceId,
-              amount,
-              createdAt: { gte: new Date(Date.now() - DUPLICATE_WINDOW_MS) },
-            },
-            select: { id: true },
-          });
-          if (twin) {
-            throw new ConflictException({
-              code: 'duplicate_refund',
-              message:
-                'Esta devolución ya se ha registrado hace un momento. Si es otra, espera unos segundos.',
-            });
-          }
-        }
-
-        // Si la factura se cobró por pasarela (Stripe/SEPA), devolvemos el dinero
-        // DE VERDAD: el payment con `gatewayPaymentId` que tenga saldo reembolsable.
-        // Con varios (cuotas de un plan), el más reciente en el que quepa.
-        const gatewayPayments = await tx.payment.findMany({
+      } else if (existing.kind === 'legacy_balance') {
+        throw new BadRequestException({
+          code: 'invoice_not_refundable',
+          message:
+            'Un saldo del sistema anterior no se reembolsa desde aquí: deshaz el cobro o devuélvelo a mano',
+        });
+      }
+      if (!excess && existing.kind === 'deposit_receipt' && !args.allowDepositReceipt) {
+        throw new BadRequestException({
+          code: 'invoice_not_refundable',
+          message: 'La fianza se devuelve al liquidarla desde el contrato',
+        });
+      }
+      if (!excess && existing.status !== 'paid' && existing.status !== 'partially_refunded') {
+        throw new BadRequestException({
+          code: 'invoice_not_refundable',
+          message: 'Solo se pueden reembolsar facturas pagadas',
+        });
+      }
+      // Desde el panel, primero lo que sobra: una devolución normal lo
+      // rectificaría como si se devolviera el servicio.
+      if (!excess && overpaid > 0 && args.rejectDuplicate) {
+        throw new BadRequestException({
+          code: 'overpayment_pending_refund',
+          message: `Hay ${formatEur(overpaid / 100)} cobrados de más: devuélvelos primero con «Devolver lo cobrado de más».`,
+          details: { excess: overpaid / 100 },
+        });
+      }
+      const total = Number(existing.total);
+      const newRefunded = excess
+        ? Number(existing.amountRefunded)
+        : addAmounts(existing.amountRefunded, amount);
+      // Se devuelve, como mucho, el dinero realmente cobrado (una
+      // compensación con un abono no es dinero que devolver).
+      const realPayments = await tx.payment.findMany({
+        where: {
+          invoiceId: args.invoiceId,
+          status: { in: ['succeeded', 'partially_refunded', 'refunded'] },
+          methodType: { notIn: [...NON_CASH_PAYMENT_METHODS] },
+        },
+        select: { amount: true },
+      });
+      const collectedCents =
+        realPayments.reduce((sum, p) => sum + toCents(p.amount), 0) -
+        (await this.excessRefundedCents(tx, args.invoiceId));
+      if (!excess && (isGreaterThan(newRefunded, total) || toCents(newRefunded) > collectedCents)) {
+        throw new BadRequestException({
+          code: 'over_refund',
+          message: 'El importe excede el cobrado',
+        });
+      }
+      fullyRefunded = !excess && isAtLeast(newRefunded, total);
+      if (args.rejectDuplicate) {
+        const twin = await tx.invoiceRefund.findFirst({
           where: {
             invoiceId: args.invoiceId,
-            gatewayPaymentId: { not: null },
-            status: { in: ['succeeded', 'partially_refunded'] },
+            amount,
+            createdAt: { gte: new Date(Date.now() - DUPLICATE_WINDOW_MS) },
           },
-          // Primero el que tenga una devolución sin confirmar.
-          orderBy: [
-            { refundUnconfirmedAt: { sort: 'desc', nulls: 'last' } },
-            { createdAt: 'desc' },
-          ],
+          select: { id: true },
         });
-        // Una devolución sin confirmar se repite en su mismo pago (misma clave)
-        // antes de devolver nada de otro.
-        const gatewayPayment =
-          gatewayPayments.find((p) => unconfirmedRefund(p)) ??
-          gatewayPayments.find(
-            (p) => toCents(p.amount) - toCents(p.refundedAmount) >= toCents(amount),
-          ) ??
-          gatewayPayments[0] ??
-          null;
-        const unconfirmed = unconfirmedRefund(gatewayPayment);
-        if (unconfirmed) assertRefundRepeats(unconfirmed, args.input);
-        const severalCharges =
-          gatewayPayments.length > 1
-            ? ' La factura se cobró en varios pagos: devuélvelos de uno en uno.'
-            : '';
+        if (twin) {
+          throw new ConflictException({
+            code: 'duplicate_refund',
+            message:
+              'Esta devolución ya se ha registrado hace un momento. Si es otra, espera unos segundos.',
+          });
+        }
+      }
 
-        let via: 'gateway' | 'bank' | 'manual' | 'credit' = 'manual';
-        let refundedPaymentId: string | null = null;
-        if (args.input.method === 'credit') {
-          // Saldo a favor: no sale dinero; su próxima factura lo descuenta.
-          if (!existing.contractId) {
-            throw new BadRequestException({
-              code: 'credit_needs_contract',
-              message: 'Solo se puede dejar como saldo a favor si la factura es de un contrato',
-            });
-          }
-          await tx.contract.update({
-            where: { id: existing.contractId },
-            data: { creditBalance: { increment: amount } },
+      // Si la factura se cobró por pasarela (Stripe/SEPA), devolvemos el dinero
+      // DE VERDAD: el payment con `gatewayPaymentId` que tenga saldo reembolsable.
+      // Con varios (cuotas de un plan), el más reciente en el que quepa.
+      const gatewayPayments = await tx.payment.findMany({
+        where: {
+          invoiceId: args.invoiceId,
+          gatewayPaymentId: { not: null },
+          status: { in: ['succeeded', 'partially_refunded'] },
+        },
+        // Primero el que tenga una devolución sin confirmar.
+        orderBy: [{ refundUnconfirmedAt: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
+      });
+      // Una devolución sin confirmar se repite en su mismo pago (misma clave)
+      // antes de devolver nada de otro.
+      const gatewayPayment =
+        gatewayPayments.find((p) => unconfirmedRefund(p)) ??
+        gatewayPayments.find(
+          (p) => toCents(p.amount) - toCents(p.refundedAmount) >= toCents(amount),
+        ) ??
+        gatewayPayments[0] ??
+        null;
+      const unconfirmed = unconfirmedRefund(gatewayPayment);
+      if (unconfirmed) assertRefundRepeats(unconfirmed, args.input);
+      const severalCharges =
+        gatewayPayments.length > 1
+          ? ' La factura se cobró en varios pagos: devuélvelos de uno en uno.'
+          : '';
+
+      let via: 'gateway' | 'bank' | 'manual' | 'credit' = 'manual';
+      let refundedPaymentId: string | null = null;
+      if (args.input.method === 'credit') {
+        // Saldo a favor: no sale dinero; su próxima factura lo descuenta.
+        if (!existing.contractId) {
+          throw new BadRequestException({
+            code: 'credit_needs_contract',
+            message: 'Solo se puede dejar como saldo a favor si la factura es de un contrato',
           });
-          via = 'credit';
-        } else if (
-          gatewayPayment?.gatewayPaymentId &&
-          gatewayPayment.gateway !== 'stripe' &&
-          gatewayPayment.gateway !== 'gocardless'
-        ) {
-          // Redsys (tarjeta guardada): la app no puede devolver el dinero. Se
-          // devuelve en el banco o en el panel del TPV y aquí se registra.
-          if (!args.input.registeredExternally) {
-            throw new BadRequestException({
-              code: 'refund_needs_bank',
-              message:
-                'Este cobro se hizo con el TPV del banco: devuélvelo allí y después regístralo aquí.',
-            });
-          }
-          const refundable = subtractAmounts(gatewayPayment.amount, gatewayPayment.refundedAmount);
-          if (isGreaterThan(amount, refundable)) {
-            throw new BadRequestException({
-              code: 'over_refund_gateway',
-              message: `El importe excede lo cobrado en ese pago.${severalCharges}`,
-            });
-          }
-          const newPaymentRefunded = addAmounts(gatewayPayment.refundedAmount, amount);
-          await tx.payment.update({
-            where: { id: gatewayPayment.id },
-            data: {
-              refundedAmount: newPaymentRefunded,
-              refundedAt: new Date(),
-              status: isAtLeast(newPaymentRefunded, gatewayPayment.amount)
-                ? 'refunded'
-                : 'partially_refunded',
-            },
+        }
+        await tx.contract.update({
+          where: { id: existing.contractId },
+          data: { creditBalance: { increment: amount } },
+        });
+        via = 'credit';
+      } else if (
+        gatewayPayment?.gatewayPaymentId &&
+        gatewayPayment.gateway !== 'stripe' &&
+        gatewayPayment.gateway !== 'gocardless'
+      ) {
+        // Redsys (tarjeta guardada): la app no puede devolver el dinero. Se
+        // devuelve en el banco o en el panel del TPV y aquí se registra.
+        if (!args.input.registeredExternally) {
+          throw new BadRequestException({
+            code: 'refund_needs_bank',
+            message:
+              'Este cobro se hizo con el TPV del banco: devuélvelo allí y después regístralo aquí.',
           });
-          via = 'bank';
-          refundedPaymentId = gatewayPayment.id;
-          refundMethod = gatewayPayment.methodType;
-        } else if (gatewayPayment?.gatewayPaymentId) {
-          const paymentRefundable = subtractAmounts(
-            gatewayPayment.amount,
-            gatewayPayment.refundedAmount,
+        }
+        const refundable = subtractAmounts(gatewayPayment.amount, gatewayPayment.refundedAmount);
+        if (isGreaterThan(amount, refundable)) {
+          throw new BadRequestException({
+            code: 'over_refund_gateway',
+            message: `El importe excede lo cobrado en ese pago.${severalCharges}`,
+          });
+        }
+        const newPaymentRefunded = addAmounts(gatewayPayment.refundedAmount, amount);
+        await tx.payment.update({
+          where: { id: gatewayPayment.id },
+          data: {
+            refundedAmount: newPaymentRefunded,
+            refundedAt: new Date(),
+            status: isAtLeast(newPaymentRefunded, gatewayPayment.amount)
+              ? 'refunded'
+              : 'partially_refunded',
+          },
+        });
+        via = 'bank';
+        refundedPaymentId = gatewayPayment.id;
+        refundMethod = gatewayPayment.methodType;
+      } else if (gatewayPayment?.gatewayPaymentId) {
+        const paymentRefundable = subtractAmounts(
+          gatewayPayment.amount,
+          gatewayPayment.refundedAmount,
+        );
+        if (isGreaterThan(amount, paymentRefundable)) {
+          throw new BadRequestException({
+            code: 'over_refund_gateway',
+            message: `El importe excede lo cobrado por la pasarela para este pago.${severalCharges}`,
+          });
+        }
+        const newPaymentRefunded = addAmounts(gatewayPayment.refundedAmount, amount);
+        // Misma clave para el mismo reembolso del mismo pago (lo ya devuelto +
+        // este importe): un reintento idéntico no crea un segundo reembolso.
+        const idempotencyKey = `refund-${gatewayPayment.id}-${toCents(newPaymentRefunded)}`;
+        // Stripe Connect: comisión de la plataforma que vuelve con este
+        // reembolso, en proporción a lo devuelto de ESTE documento (la fianza
+        // que iba en el mismo cargo no lleva comisión: no devuelve nada).
+        const feeRefundCents =
+          gatewayPayment.gateway === 'stripe' && gatewayPayment.stripeAccountId
+            ? applicationFeeRefundCents({
+                feeCents: toCents(gatewayPayment.applicationFeeAmount ?? 0),
+                feeRefundedCents: toCents(gatewayPayment.applicationFeeRefunded),
+                amountCents: toCents(gatewayPayment.amount),
+                refundedAfterCents: toCents(newPaymentRefunded),
+              })
+            : 0;
+        // Anotada ANTES de pedirla y fuera de esta transacción: si no llega la
+        // respuesta (o se cae el proceso), consta que puede haberse hecho.
+        const markUnconfirmed = (total: number | null) =>
+          this.prisma.withTenant(
+            (own) =>
+              own.payment.update({
+                where: { id: gatewayPayment.id },
+                data: {
+                  refundUnconfirmedTotal: total,
+                  refundUnconfirmedAt: total === null ? null : new Date(),
+                },
+              }),
+            args.tenantId,
           );
-          if (isGreaterThan(amount, paymentRefundable)) {
-            throw new BadRequestException({
-              code: 'over_refund_gateway',
-              message: `El importe excede lo cobrado por la pasarela para este pago.${severalCharges}`,
-            });
-          }
-          const newPaymentRefunded = addAmounts(gatewayPayment.refundedAmount, amount);
-          // Misma clave para el mismo reembolso del mismo pago (lo ya devuelto +
-          // este importe): un reintento idéntico no crea un segundo reembolso.
-          const idempotencyKey = `refund-${gatewayPayment.id}-${toCents(newPaymentRefunded)}`;
-          // Stripe Connect: comisión de la plataforma que vuelve con este
-          // reembolso, en proporción a lo devuelto de ESTE documento (la fianza
-          // que iba en el mismo cargo no lleva comisión: no devuelve nada).
-          const feeRefundCents =
-            gatewayPayment.gateway === 'stripe' && gatewayPayment.stripeAccountId
-              ? applicationFeeRefundCents({
-                  feeCents: toCents(gatewayPayment.applicationFeeAmount ?? 0),
-                  feeRefundedCents: toCents(gatewayPayment.applicationFeeRefunded),
-                  amountCents: toCents(gatewayPayment.amount),
-                  refundedAfterCents: toCents(newPaymentRefunded),
-                })
-              : 0;
-          // Anotada ANTES de pedirla y fuera de esta transacción: si no llega la
-          // respuesta (o se cae el proceso), consta que puede haberse hecho.
-          const markUnconfirmed = (total: number | null) =>
-            this.prisma.withTenant(
-              (own) =>
-                own.payment.update({
-                  where: { id: gatewayPayment.id },
-                  data: {
-                    refundUnconfirmedTotal: total,
-                    refundUnconfirmedAt: total === null ? null : new Date(),
-                  },
-                }),
-              args.tenantId,
-            );
-          if (!unconfirmed) await markUnconfirmed(newPaymentRefunded);
-          const checkExisting = unconfirmed ? { checkExisting: true } : {};
-          // GoCardless usa su propia API (SEPA, reembolso asíncrono); el resto
-          // (Stripe) va por el `PAYMENT_GATEWAY` inyectado.
-          const result =
-            gatewayPayment.gateway === 'gocardless'
-              ? await this.goCardlessCharge.refund({
-                  tenantId: args.tenantId,
-                  paymentId: gatewayPayment.gatewayPaymentId,
-                  amountCents: toCents(amount),
-                  // Suma total reembolsada del payment (incluido este) para la
-                  // salvaguarda `total_amount_confirmation` de GoCardless.
-                  totalAmountConfirmationCents: toCents(newPaymentRefunded),
-                  idempotencyKey,
-                  ...checkExisting,
-                  ...(args.input.reason ? { reason: args.input.reason } : {}),
-                })
-              : await this.gateway.refund({
-                  gatewayPaymentId: gatewayPayment.gatewayPaymentId,
-                  amountCents: toCents(amount),
-                  idempotencyKey,
-                  ...checkExisting,
-                  ...(args.input.reason ? { reason: args.input.reason } : {}),
-                  // Stripe Connect: el cobro está en la cuenta del tenant.
-                  ...(gatewayPayment.stripeAccountId
-                    ? {
-                        stripeAccount: gatewayPayment.stripeAccountId,
-                        applicationFeeRefundCents: feeRefundCents,
-                      }
-                    : {}),
-                });
-          if (result.status === 'unknown') {
-            throw new ConflictException({
-              code: 'refund_unconfirmed',
-              message: `No sabemos si la devolución de ${formatEur(amount)} se ha hecho: la pasarela no ha contestado. No la hagas por otra vía. Repítela aquí por el mismo importe dentro de un rato: si ya estaba hecha, no se devolverá dos veces.`,
-              details: { amount },
-            });
-          }
-          if (result.status === 'failed') {
-            await markUnconfirmed(null);
-            throw new BadRequestException({
-              code: 'gateway_refund_failed',
-              message: 'La pasarela rechazó el reembolso; no se ha devuelto el dinero',
-            });
-          }
-          gatewayRefundId = result.gatewayRefundId;
-          usedGateway = true;
-          via = 'gateway';
-          refundedPaymentId = gatewayPayment.id;
-          refundMethod = gatewayPayment.methodType;
-          if (result.applicationFeeRefundFailed) {
-            this.events.emit(DOMAIN_EVENTS.platform_fee_refund_failed, {
-              tenantId: args.tenantId,
-              paymentId: gatewayPayment.id,
-              invoiceId: args.invoiceId,
-              amount: feeRefundCents / 100,
-            } satisfies PlatformFeeRefundFailedPayload);
-          }
-          // `payment.refundedAmount` al día: el webhook `charge.refunded`
-          // sincroniza por delta contra este campo, así no se cuenta dos veces.
-          await tx.payment.update({
-            where: { id: gatewayPayment.id },
-            data: {
-              refundUnconfirmedTotal: null,
-              refundUnconfirmedAt: null,
-              refundedAmount: newPaymentRefunded,
-              refundedAt: new Date(),
-              status: isAtLeast(newPaymentRefunded, gatewayPayment.amount)
-                ? 'refunded'
-                : 'partially_refunded',
-            },
+        if (!unconfirmed) await markUnconfirmed(newPaymentRefunded);
+        const checkExisting = unconfirmed ? { checkExisting: true } : {};
+        // GoCardless usa su propia API (SEPA, reembolso asíncrono); el resto
+        // (Stripe) va por el `PAYMENT_GATEWAY` inyectado.
+        const result =
+          gatewayPayment.gateway === 'gocardless'
+            ? await this.goCardlessCharge.refund({
+                tenantId: args.tenantId,
+                paymentId: gatewayPayment.gatewayPaymentId,
+                amountCents: toCents(amount),
+                // Suma total reembolsada del payment (incluido este) para la
+                // salvaguarda `total_amount_confirmation` de GoCardless.
+                totalAmountConfirmationCents: toCents(newPaymentRefunded),
+                idempotencyKey,
+                ...checkExisting,
+                ...(args.input.reason ? { reason: args.input.reason } : {}),
+              })
+            : await this.gateway.refund({
+                gatewayPaymentId: gatewayPayment.gatewayPaymentId,
+                amountCents: toCents(amount),
+                idempotencyKey,
+                ...checkExisting,
+                ...(args.input.reason ? { reason: args.input.reason } : {}),
+                // Stripe Connect: el cobro está en la cuenta del tenant.
+                ...(gatewayPayment.stripeAccountId
+                  ? {
+                      stripeAccount: gatewayPayment.stripeAccountId,
+                      applicationFeeRefundCents: feeRefundCents,
+                    }
+                  : {}),
+              });
+        if (result.status === 'unknown') {
+          throw new ConflictException({
+            code: 'refund_unconfirmed',
+            message: `No sabemos si la devolución de ${formatEur(amount)} se ha hecho: la pasarela no ha contestado. No la hagas por otra vía. Repítela aquí por el mismo importe dentro de un rato: si ya estaba hecha, no se devolverá dos veces.`,
+            details: { amount },
           });
-          // Comisión devuelta: el total acumulado (lo de antes + este reembolso),
-          // nunca a la baja. El aviso `application_fee.refunded` de Stripe pone
-          // también su total: lleguen en el orden que lleguen, no se suma dos veces.
-          if (result.applicationFeeRefundedCents) {
-            const feeRefundedTotal =
-              (toCents(gatewayPayment.applicationFeeRefunded) +
-                result.applicationFeeRefundedCents) /
-              100;
-            await tx.$executeRaw`
+        }
+        if (result.status === 'failed') {
+          await markUnconfirmed(null);
+          throw new BadRequestException({
+            code: 'gateway_refund_failed',
+            message: 'La pasarela rechazó el reembolso; no se ha devuelto el dinero',
+          });
+        }
+        gatewayRefundId = result.gatewayRefundId;
+        usedGateway = true;
+        via = 'gateway';
+        refundedPaymentId = gatewayPayment.id;
+        refundMethod = gatewayPayment.methodType;
+        if (result.applicationFeeRefundFailed) {
+          this.events.emit(DOMAIN_EVENTS.platform_fee_refund_failed, {
+            tenantId: args.tenantId,
+            paymentId: gatewayPayment.id,
+            invoiceId: args.invoiceId,
+            amount: feeRefundCents / 100,
+          } satisfies PlatformFeeRefundFailedPayload);
+        }
+        // `payment.refundedAmount` al día: el webhook `charge.refunded`
+        // sincroniza por delta contra este campo, así no se cuenta dos veces.
+        await tx.payment.update({
+          where: { id: gatewayPayment.id },
+          data: {
+            refundUnconfirmedTotal: null,
+            refundUnconfirmedAt: null,
+            refundedAmount: newPaymentRefunded,
+            refundedAt: new Date(),
+            status: isAtLeast(newPaymentRefunded, gatewayPayment.amount)
+              ? 'refunded'
+              : 'partially_refunded',
+          },
+        });
+        // Comisión devuelta: el total acumulado (lo de antes + este reembolso),
+        // nunca a la baja. El aviso `application_fee.refunded` de Stripe pone
+        // también su total: lleguen en el orden que lleguen, no se suma dos veces.
+        if (result.applicationFeeRefundedCents) {
+          const feeRefundedTotal =
+            (toCents(gatewayPayment.applicationFeeRefunded) + result.applicationFeeRefundedCents) /
+            100;
+          await tx.$executeRaw`
               UPDATE payments
               SET application_fee_refunded = GREATEST(application_fee_refunded, ${feeRefundedTotal}::numeric)
               WHERE id = ${gatewayPayment.id}::uuid`;
-          }
-        } else {
-          // Cobros a mano (efectivo, transferencia, Bizum, TPV del local): no hay
-          // pasarela que devuelva el dinero; se anota en esos cobros (sin pasar
-          // de lo cobrado en cada uno), empezando por los de la misma forma en
-          // que se devuelve y por los más recientes.
-          const manualPayments = await tx.payment.findMany({
-            where: {
-              invoiceId: args.invoiceId,
-              gatewayPaymentId: null,
-              status: { in: ['succeeded', 'partially_refunded'] },
-              methodType: { notIn: [...NON_CASH_PAYMENT_METHODS] },
-            },
-            orderBy: { createdAt: 'desc' },
-          });
-          const first = manualPayments[0];
-          refundMethod =
-            args.input.refundMethod ??
-            (first && isManualPaymentMethod(first.methodType) ? first.methodType : 'bank_transfer');
-          const ordered = [
-            ...manualPayments.filter((p) => p.methodType === refundMethod),
-            ...manualPayments.filter((p) => p.methodType !== refundMethod),
-          ];
-          let left = toCents(amount);
-          for (const payment of ordered) {
-            if (left <= 0) break;
-            const room = toCents(payment.amount) - toCents(payment.refundedAmount);
-            if (room <= 0) continue;
-            const take = Math.min(room, left);
-            const newPaymentRefunded = addAmounts(payment.refundedAmount, take / 100);
-            await tx.payment.update({
-              where: { id: payment.id },
-              data: {
-                refundedAmount: newPaymentRefunded,
-                refundedAt: new Date(),
-                status: isAtLeast(newPaymentRefunded, payment.amount)
-                  ? 'refunded'
-                  : 'partially_refunded',
-              },
-            });
-            refundedPaymentId ??= payment.id;
-            left -= take;
-          }
         }
-        // Dinero devuelto en efectivo: sale del cajón de hoy (no con la caja cerrada).
-        if (refundMethod === 'cash') {
-          await assertCashDayOpen(tx, {
-            tenantId: args.tenantId,
-            facilityId: await invoiceFacilityId(tx, args.invoiceId),
-            at: [new Date()],
-            what: 'una devolución en efectivo',
-          });
-        }
-        // Constancia de cada devolución: cuánto, cómo y quién.
-        await tx.invoiceRefund.create({
-          data: {
-            tenantId: args.tenantId,
+      } else {
+        // Cobros a mano (efectivo, transferencia, Bizum, TPV del local): no hay
+        // pasarela que devuelva el dinero; se anota en esos cobros (sin pasar
+        // de lo cobrado en cada uno), empezando por los de la misma forma en
+        // que se devuelve y por los más recientes.
+        const manualPayments = await tx.payment.findMany({
+          where: {
             invoiceId: args.invoiceId,
-            paymentId: refundedPaymentId,
-            amount,
-            via,
-            method: refundMethod,
-            reason: args.input.reason?.trim() || null,
-            gatewayRefundId,
-            createdByUserId: args.userId,
+            gatewayPaymentId: null,
+            status: { in: ['succeeded', 'partially_refunded'] },
+            methodType: { notIn: [...NON_CASH_PAYMENT_METHODS] },
           },
+          orderBy: { createdAt: 'desc' },
         });
-        return tx.invoice.update({
-          where: { id: args.invoiceId },
-          data: {
-            amountRefunded: newRefunded,
-            status: fullyRefunded ? 'refunded' : 'partially_refunded',
-          },
-          include: this.includeRelations(),
+        const first = manualPayments[0];
+        refundMethod =
+          args.input.refundMethod ??
+          (first && isManualPaymentMethod(first.methodType) ? first.methodType : 'bank_transfer');
+        const ordered = [
+          ...manualPayments.filter((p) => p.methodType === refundMethod),
+          ...manualPayments.filter((p) => p.methodType !== refundMethod),
+        ];
+        let left = toCents(amount);
+        for (const payment of ordered) {
+          if (left <= 0) break;
+          const room = toCents(payment.amount) - toCents(payment.refundedAmount);
+          if (room <= 0) continue;
+          const take = Math.min(room, left);
+          const newPaymentRefunded = addAmounts(payment.refundedAmount, take / 100);
+          await tx.payment.update({
+            where: { id: payment.id },
+            data: {
+              refundedAmount: newPaymentRefunded,
+              refundedAt: new Date(),
+              status: isAtLeast(newPaymentRefunded, payment.amount)
+                ? 'refunded'
+                : 'partially_refunded',
+            },
+          });
+          refundedPaymentId ??= payment.id;
+          left -= take;
+        }
+      }
+      // Dinero devuelto en efectivo: sale del cajón de hoy (no con la caja cerrada).
+      if (refundMethod === 'cash') {
+        await assertCashDayOpen(tx, {
+          tenantId: args.tenantId,
+          facilityId: await invoiceFacilityId(tx, args.invoiceId),
+          at: [new Date()],
+          what: 'una devolución en efectivo',
         });
-      },
-      args.tenantId,
-      // Incluye la llamada a la pasarela.
-      { timeout: 30_000 },
-    );
+      }
+      // Constancia de cada devolución: cuánto, cómo y quién.
+      await tx.invoiceRefund.create({
+        data: {
+          tenantId: args.tenantId,
+          invoiceId: args.invoiceId,
+          paymentId: refundedPaymentId,
+          amount,
+          via,
+          method: refundMethod,
+          reason: args.input.reason?.trim() || null,
+          gatewayRefundId,
+          excess,
+          createdByUserId: args.userId,
+        },
+      });
+      return tx.invoice.update({
+        where: { id: args.invoiceId },
+        data: excess
+          ? { amountPaid: { decrement: amount } }
+          : {
+              amountRefunded: newRefunded,
+              status: fullyRefunded ? 'refunded' : 'partially_refunded',
+            },
+        include: this.includeRelations(),
+      });
+    };
+    const updated = args.joinTx
+      ? await run(args.joinTx.tx)
+      : // Incluye la llamada a la pasarela.
+        await this.prisma.withTenant(run, args.tenantId, { timeout: 30_000 });
 
-    await this.audit.write({
-      tenantId: args.tenantId,
-      userId: args.userId,
-      action: 'invoice.refunded',
-      entityType: 'Invoice',
-      entityId: args.invoiceId,
-      changes: {
-        amount,
-        fully: fullyRefunded,
-        reason: args.input.reason ?? null,
-        gateway: usedGateway,
-        gatewayRefundId,
-        method: args.input.method ?? 'original',
-        refundMethod,
-      },
-      ipAddress: args.meta.ipAddress ?? null,
-      userAgent: args.meta.userAgent ?? null,
-    });
-    // Dinero devuelto → rectificativa de abono por lo devuelto (si no, el IVA
-    // de lo reembolsado se seguía declarando).
-    this.events.emit(DOMAIN_EVENTS.invoice_refunded, {
-      tenantId: args.tenantId,
-      invoiceId: args.invoiceId,
-      amount,
-    } satisfies InvoiceRefundedPayload);
+    const announce = async (): Promise<void> => {
+      await this.audit.write({
+        tenantId: args.tenantId,
+        userId: args.userId,
+        action: excess ? 'invoice.overpayment_refunded' : 'invoice.refunded',
+        entityType: 'Invoice',
+        entityId: args.invoiceId,
+        changes: {
+          amount,
+          fully: fullyRefunded,
+          reason: args.input.reason ?? null,
+          gateway: usedGateway,
+          gatewayRefundId,
+          method: args.input.method ?? 'original',
+          refundMethod,
+        },
+        ipAddress: args.meta.ipAddress ?? null,
+        userAgent: args.meta.userAgent ?? null,
+      });
+      // Dinero devuelto → rectificativa de abono por lo devuelto (si no, el IVA
+      // de lo reembolsado se seguía declarando). Lo cobrado de más nunca se
+      // facturó: no lleva abono.
+      if (!excess) {
+        this.events.emit(DOMAIN_EVENTS.invoice_refunded, {
+          tenantId: args.tenantId,
+          invoiceId: args.invoiceId,
+          amount,
+        } satisfies InvoiceRefundedPayload);
+      }
+    };
+    if (args.joinTx) args.joinTx.afterCommit.push(announce);
+    else await announce();
     return this.toDto(updated);
+  }
+
+  /** Lo cobrado de más que aún se puede devolver, sin pasar del dinero que queda. */
+  private async overpaidOf(
+    tx: Prisma.TransactionClient,
+    invoiceId: string,
+    invoice: Parameters<typeof overpaidCents>[0],
+  ): Promise<number> {
+    // Sin descontar lo saldado con abono es el máximo posible: si es cero, no
+    // hace falta mirar los cobros.
+    if (!(overpaidCents(invoice) > 0)) return 0;
+    const payments = await tx.payment.findMany({
+      where: { invoiceId, status: { in: ['succeeded', 'partially_refunded'] } },
+      select: { amount: true, refundedAmount: true, methodType: true },
+    });
+    let held = 0;
+    let compensated = 0;
+    for (const p of payments) {
+      if (p.methodType === 'credit_note') compensated += toCents(p.amount);
+      else if (!(NON_CASH_PAYMENT_METHODS as readonly string[]).includes(p.methodType)) {
+        held += toCents(p.amount) - toCents(p.refundedAmount);
+      }
+    }
+    return Math.min(held, overpaidCents({ ...invoice, compensated: compensated / 100 }));
+  }
+
+  private async excessRefundedCents(
+    tx: Prisma.TransactionClient,
+    invoiceId: string,
+  ): Promise<number> {
+    const sum = await tx.invoiceRefund.aggregate({
+      where: { invoiceId, excess: true },
+      _sum: { amount: true },
+    });
+    return toCents(sum._sum.amount ?? 0);
   }
 
   /** Disputa ganada en la pasarela: el cobro revertido vuelve a contar. */
@@ -6154,6 +6245,15 @@ export class InvoicesService {
           ? Math.max(0, Math.round((total - amountPaid) * 100) / 100)
           : 0,
       amountCompensated: row.payments.reduce((sum, p) => sum + toCents(p.amount), 0) / 100,
+      amountOverpaid:
+        overpaidCents({
+          status: row.status,
+          total: row.total,
+          amountPaid: row.amountPaid,
+          amountRefunded: row.amountRefunded,
+          withholdingAmount: row.withholdingAmount,
+          compensated: row.payments.reduce((sum, p) => sum + toCents(p.amount), 0) / 100,
+        }) / 100,
       withholdingPct: Number(row.withholdingPct),
       ownerId: row.ownerId,
       ownerName: row.owner?.legalName ?? null,

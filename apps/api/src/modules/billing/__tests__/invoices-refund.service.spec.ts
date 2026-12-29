@@ -100,6 +100,7 @@ function buildService(deps: {
       update: jest.fn().mockResolvedValue(undefined),
     },
     invoiceRefund: {
+      aggregate: jest.fn().mockResolvedValue({ _sum: { amount: null } }),
       findFirst: jest.fn().mockResolvedValue(null),
       create: jest.fn().mockResolvedValue(undefined),
     },

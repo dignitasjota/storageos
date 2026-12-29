@@ -249,6 +249,7 @@ export class InvoiceToolsService {
           paymentMethod: (r.payment?.methodType as PaymentRecordMethodValue | undefined) ?? null,
           method: (r.method as PaymentRecordMethodValue | null) ?? null,
           reason: r.reason,
+          excess: r.excess,
           createdAt: r.createdAt.toISOString(),
           createdByName: r.createdBy?.fullName ?? null,
         })),
@@ -659,7 +660,22 @@ export class InvoiceToolsService {
         include: { paymentMethod: { select: { last4: true } } },
       });
       const collected = payments.reduce((sum, p) => sum + toCents(p.amount), 0);
-      const refundable = Math.max(0, collected - toCents(dto.amountRefunded)) / 100;
+      const excessBack = await tx.invoiceRefund.aggregate({
+        where: { invoiceId, excess: true },
+        _sum: { amount: true },
+      });
+      // Lo cobrado de más, sin pasar del dinero que queda en los cobros.
+      const held = payments
+        .filter((p) => p.status !== 'refunded')
+        .reduce((sum, p) => sum + toCents(p.amount) - toCents(p.refundedAmount), 0);
+      const excess = Math.min(toCents(dto.amountOverpaid), held) / 100;
+      const refundable =
+        excess > 0
+          ? excess
+          : Math.max(
+              0,
+              collected - toCents(excessBack._sum.amount ?? 0) - toCents(dto.amountRefunded),
+            ) / 100;
       const live = payments.find(
         (p) => p.status === 'succeeded' || p.status === 'partially_refunded',
       );
@@ -678,6 +694,7 @@ export class InvoiceToolsService {
       const pending = payments.map((p) => unconfirmedRefund(p)).find((p) => p !== null);
       return {
         refundable,
+        excess,
         how,
         methodType: (pick?.methodType as PaymentRecordMethodValue | undefined) ?? null,
         last4: pick?.paymentMethod?.last4 ?? null,

@@ -38,6 +38,7 @@ import {
 } from '../automations/domain-events';
 import { noticeCancelledContractCharge } from '../billing/cancelled-contract-notice';
 import { InvoicesService, lockInvoiceRow } from '../billing/invoices.service';
+import { overpaidCents } from '../billing/overpayment';
 import { PrismaService } from '../database/prisma.service';
 
 import { GoCardlessChargeService } from './gocardless/gocardless-charge.service';
@@ -1498,6 +1499,8 @@ export class PaymentsService {
   ): Promise<void> {
     const args = { tenantId, amountRefunded };
     let delta = 0;
+    /** La parte de lo devuelto que era un cobro de más (no se abona). */
+    let excessCents = 0;
     await this.prisma.withTenant(async (tx) => {
       // Pago bloqueado + lectura fresca: dos `charge.refunded` seguidos (o el
       // reembolso hecho desde la app a la vez) no calculan el delta sobre la
@@ -1510,6 +1513,21 @@ export class PaymentsService {
       delta = subtractAmounts(args.amountRefunded, fresh.refundedAmount);
       if (delta <= 0) return;
       const fullyRefunded = isAtLeast(args.amountRefunded, fresh.amount);
+      let invoice = null;
+      if (existing.invoiceId) {
+        await tx.$queryRaw`SELECT id FROM invoices WHERE id = ${existing.invoiceId}::uuid FOR NO KEY UPDATE`;
+        invoice = await tx.invoice.findUniqueOrThrow({
+          where: { id: existing.invoiceId },
+          include: {
+            payments: {
+              where: { methodType: 'credit_note', status: 'succeeded' },
+              select: { amount: true },
+            },
+          },
+        });
+        const compensated = invoice.payments.reduce((sum, p) => sum + toCents(p.amount), 0) / 100;
+        excessCents = Math.min(toCents(delta), overpaidCents({ ...invoice, compensated }));
+      }
       await tx.payment.update({
         where: { id: existing.id },
         data: {
@@ -1518,11 +1536,24 @@ export class PaymentsService {
           status: fullyRefunded ? 'refunded' : 'partially_refunded',
         },
       });
-      if (existing.invoiceId) {
-        await tx.$queryRaw`SELECT id FROM invoices WHERE id = ${existing.invoiceId}::uuid FOR NO KEY UPDATE`;
-        const invoice = await tx.invoice.findUniqueOrThrow({
-          where: { id: existing.invoiceId },
+      const record = {
+        tenantId,
+        paymentId: existing.id,
+        via: 'external',
+        method: fresh.methodType,
+        reason: 'Devuelto desde la pasarela',
+      };
+      if (invoice && excessCents > 0) {
+        await tx.invoice.update({
+          where: { id: invoice.id },
+          data: { amountPaid: { decrement: excessCents / 100 } },
         });
+        await tx.invoiceRefund.create({
+          data: { ...record, invoiceId: invoice.id, amount: excessCents / 100, excess: true },
+        });
+        delta = subtractAmounts(delta, excessCents / 100);
+      }
+      if (invoice && delta > 0) {
         const total = Number(invoice.total);
         const newInvoiceRefunded = Math.min(addAmounts(invoice.amountRefunded, delta), total);
         const invoiceFully = isAtLeast(newInvoiceRefunded, total);
@@ -1535,19 +1566,11 @@ export class PaymentsService {
         });
         // Devolución hecha fuera de la app (en el panel de la pasarela).
         await tx.invoiceRefund.create({
-          data: {
-            tenantId,
-            invoiceId: invoice.id,
-            paymentId: existing.id,
-            amount: delta,
-            via: 'external',
-            method: fresh.methodType,
-            reason: 'Devuelto desde la pasarela',
-          },
+          data: { ...record, invoiceId: invoice.id, amount: delta },
         });
       }
     }, args.tenantId);
-    if (delta <= 0) {
+    if (delta <= 0 && excessCents === 0) {
       this.logger.log(
         `charge.refunded ignorado para payment ${existing.id}: acumulado ${args.amountRefunded} ya registrado`,
       );
@@ -1558,7 +1581,7 @@ export class PaymentsService {
     );
     // Devolución hecha desde la pasarela → abono por lo devuelto (el listener
     // ignora los justificantes de fianza).
-    if (existing.invoiceId) {
+    if (existing.invoiceId && delta > 0) {
       this.events.emit(DOMAIN_EVENTS.invoice_refunded, {
         tenantId,
         invoiceId: existing.invoiceId,
