@@ -1,19 +1,18 @@
 // El primero: ver `helpers/recovery-env.ts`.
+import './helpers/recovery-env';
 
-import { getQueueToken } from '@nestjs/bullmq';
+import { WorkerHost } from '@nestjs/bullmq';
+import { DiscoveryService } from '@nestjs/core';
 import request from 'supertest';
 
 import { EmailService } from '../src/modules/email/email.service';
 import { RedsysService } from '../src/modules/payments/redsys/redsys.service';
-import { QUEUE_EMAIL } from '../src/modules/queues/queue-names';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
-import { previousRecoveryMode as previous } from './helpers/recovery-env';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
 import type { INestApplication } from '@nestjs/common';
-import type { Queue } from 'bullmq';
 
 /**
  * Arranque en modo recuperación (`RECOVERY_MODE`): lo que se usa para levantar
@@ -34,8 +33,6 @@ describe('Modo recuperación (e2e)', () => {
   });
 
   afterAll(async () => {
-    if (previous === undefined) delete process.env.RECOVERY_MODE;
-    else process.env.RECOVERY_MODE = previous;
     await app.close();
     await cleanupTestTenants();
   });
@@ -74,12 +71,15 @@ describe('Modo recuperación (e2e)', () => {
     expect(result.suppressed).toContain('modo recuperación');
   });
 
-  it('lo encolado se queda esperando: no hay workers', async () => {
-    const queue = app.get<Queue>(getQueueToken(QUEUE_EMAIL));
-    const job = await queue.add('recovery-probe', {});
-    await new Promise((resolve) => setTimeout(resolve, 1_500));
-    await expect(job.getState()).resolves.toBe('waiting');
-    await job.remove();
+  it('ningún procesador de colas tiene worker: lo encolado se queda esperando', () => {
+    // Se mira esta app y no la cola: en Redis puede quedar el worker de otra suite.
+    const hosts = app
+      .get(DiscoveryService, { strict: false })
+      .getProviders()
+      .map((wrapper) => wrapper.instance as unknown)
+      .filter((instance): instance is WorkerHost => instance instanceof WorkerHost);
+    expect(hosts.length).toBeGreaterThan(0);
+    for (const host of hosts) expect(() => host.worker).toThrow();
   });
 
   it('se ve que está puesto', async () => {
