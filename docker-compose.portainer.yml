@@ -519,7 +519,7 @@ services:
       GF_POSTGRES_USER: storageos_grafana
       GF_POSTGRES_PASSWORD: ${GRAFANA_DB_PASSWORD:-}
       GF_POSTGRES_DB: ${POSTGRES_DB}
-      GF_ALERT_EMAIL: ${GF_ALERT_EMAIL:-${SECURITY_ALERT_EMAIL:-}}
+      GF_ALERT_EMAIL: ${GF_ALERT_EMAIL:-${SECURITY_ALERT_EMAIL:-sin-configurar@example.invalid}}
       GF_SMTP_ENABLED: ${GF_SMTP_ENABLED:-false}
       GF_SMTP_HOST: ${GF_SMTP_HOST:-}
       GF_SMTP_USER: ${GF_SMTP_USER:-}
