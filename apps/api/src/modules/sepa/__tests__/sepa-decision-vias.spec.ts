@@ -254,3 +254,39 @@ describe('Reanudar la confirmación de una remesa (las dos vías)', () => {
     expect(await outcome(() => platform.claimConfirmation(remittance))).toBe(expected);
   });
 });
+
+describe('Confirmar la remesa de un negocio con rechazados que no tocan', () => {
+  it('un id que no es un adeudo pendiente de la remesa: 400 sin reclamarla', async () => {
+    const updateMany = jest.fn();
+    const service = new SepaService(
+      {
+        withTenant: async (fn: (t: unknown) => unknown) =>
+          fn({
+            tenant: { findUnique: async () => ({ timezone: 'Europe/Madrid' }) },
+            sepaRemittance: {
+              findFirst: async () => ({
+                id: 'r1',
+                status: 'generated',
+                collectionDate: new Date('2020-01-02T00:00:00Z'),
+              }),
+              updateMany,
+            },
+            sepaRemittanceItem: { count: async () => 0 },
+          }),
+      } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    await expect(
+      service.confirmRemittance('t1', 'u1', 'r1', { rejectedItemIds: ['otro'] }),
+    ).rejects.toMatchObject({ response: { code: 'invalid_rejected_items' } });
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+});

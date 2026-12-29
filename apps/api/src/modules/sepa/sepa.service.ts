@@ -1639,12 +1639,26 @@ export class SepaService {
         details: { collectionDate: collectionDay },
       });
     }
+    const rejected = [...new Set(input.rejectedItemIds ?? [])];
+    if (rejected.length > 0) {
+      const own = await this.prisma.withTenant(
+        (tx) =>
+          tx.sepaRemittanceItem.count({
+            where: { id: { in: rejected }, remittanceId: id, status: 'pending' },
+          }),
+        tenantId,
+      );
+      if (own !== rejected.length) {
+        throw new BadRequestException({
+          code: 'invalid_rejected_items',
+          message: 'Algún adeudo rechazado no es de esta remesa o ya no está pendiente',
+        });
+      }
+    }
     // Reclamar la remesa ANTES de cobrar sus facturas (un doble clic recibe
     // 400), con los rechazados marcados a la vez: si se corta, al reanudarla no
     // se cobran.
-    const claimedAt = await this.claimConfirmation(tenantId, remittance, [
-      ...new Set(input.rejectedItemIds ?? []),
-    ]);
+    const claimedAt = await this.claimConfirmation(tenantId, remittance, rejected);
     const items = await this.prisma.withTenant(
       (tx) =>
         tx.sepaRemittanceItem.findMany({
