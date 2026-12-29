@@ -3,6 +3,7 @@ import { Controller, Get, Logger, UseGuards } from '@nestjs/common';
 import { Queue } from 'bullmq';
 
 import { Public } from '../../common/decorators/public.decorator';
+import { isRecoveryMode } from '../../common/recovery/recovery-mode';
 import { withTimeout } from '../../common/with-timeout';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
@@ -19,6 +20,14 @@ import type { AdminSystemHealthDto, AdminSystemServiceDto } from '@storageos/sha
 const CHECK_TIMEOUT_MS = 4_000;
 
 const mb = (bytes: number) => Math.round(bytes / 1_048_576);
+
+const RECOVERY_SERVICE: AdminSystemServiceDto = {
+  key: 'recovery',
+  label: 'Modo recuperación',
+  status: 'down',
+  detail: 'Activo: sin cobros, envíos, escalado de impagos ni órdenes a equipos',
+  latencyMs: null,
+};
 
 /**
  * Estado en vivo de las dependencias (Postgres, Redis, MinIO y el worker). Cada
@@ -65,7 +74,13 @@ export class AdminSystemController {
     ]);
     return {
       checkedAt: new Date().toISOString(),
-      services: [database, redis, minio, await this.checkWorker(detailed, memory)],
+      services: [
+        database,
+        redis,
+        minio,
+        await this.checkWorker(detailed, memory),
+        ...(isRecoveryMode() ? [RECOVERY_SERVICE] : []),
+      ],
     };
   }
 

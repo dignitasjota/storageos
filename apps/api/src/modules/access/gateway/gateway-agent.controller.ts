@@ -35,6 +35,7 @@ import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../../common/decorators/public.decorator';
 import { ThrottleLogin } from '../../../common/decorators/throttle-presets';
+import { RecoveryModeGuard } from '../../../common/recovery/recovery-mode.guard';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 
 import { GatewayAgentService } from './gateway-agent.service';
@@ -70,6 +71,7 @@ class GatewayMaintenanceClosedDto extends createZodDto(GatewayMaintenanceClosedS
  */
 @Public()
 @Throttle({ default: { limit: 600, ttl: 60_000 } })
+@UseGuards(RecoveryModeGuard)
 @Controller('gateway')
 export class GatewayAgentController {
   constructor(

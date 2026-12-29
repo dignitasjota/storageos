@@ -20,6 +20,7 @@ import {
 } from '../../common/insensitive-match';
 import { addAmounts, isAtLeast, isGreaterThan, subtractAmounts, toCents } from '../../common/money';
 import { pageArgs, type PageRequest } from '../../common/pagination';
+import { assertNotRecovering } from '../../common/recovery/recovery-mode';
 import {
   PAYABLE_INVOICE_WHERE,
   assertNotInSepaRemittance,
@@ -210,6 +211,7 @@ export class PaymentsService {
     allowAuthentication?: boolean;
     meta: RequestMeta;
   }): Promise<PaymentDto & { authentication?: PortalChargeResultDto['authentication'] }> {
+    assertNotRecovering();
     const invoice = await this.prisma.withTenant(
       (tx) =>
         tx.invoice.findFirst({

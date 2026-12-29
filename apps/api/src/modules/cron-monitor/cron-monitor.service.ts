@@ -5,8 +5,10 @@ import { CRON_HISTORY_SIZE, type AdminCronRunDto } from '@storageos/shared';
 import {
   captureCronErrors,
   cronRunContext,
+  markCronRunSkipped,
   type CronRunStore,
 } from '../../common/cron-run-context';
+import { isRecoveryMode } from '../../common/recovery/recovery-mode';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import type { Prisma } from '@storageos/database';
@@ -22,6 +24,9 @@ interface CronInternals {
 
 /** Proceso que ejecuta las tareas: el worker lo indica al arrancar. */
 const PROCESS_NAME = process.env.APP_PROCESS === 'worker' ? 'worker' : 'api';
+
+const RUNS_WHILE_RECOVERING = new Set(['workers.heartbeat']);
+const markRunSkipped = () => markCronRunSkipped();
 
 /** Las tareas más frecuentes que esto se recuperan solas: no se dan por perdidas. */
 const MISSABLE_PERIOD_SECONDS = 3600;
@@ -47,7 +52,12 @@ export class CronMonitorService implements OnApplicationBootstrap {
   async onApplicationBootstrap(): Promise<void> {
     captureCronErrors();
     const jobs = this.registry.getCronJobs();
-    for (const [name, job] of jobs) this.instrument(name, job);
+    for (const [name, job] of jobs) {
+      // Si no se puede envolver, en modo recuperación se para: nunca sin freno.
+      if (!this.instrument(name, job) && isRecoveryMode() && !RUNS_WHILE_RECOVERING.has(name)) {
+        void job.stop();
+      }
+    }
     // Sin esperar: el arranque no depende de esto.
     void Promise.all([...jobs].map(([name, job]) => this.register(name, job))).then(() =>
       this.forgetRemoved([...jobs.keys()]),
@@ -55,20 +65,23 @@ export class CronMonitorService implements OnApplicationBootstrap {
   }
 
   /** Envuelve la ejecución para saber cuándo termina y con qué resultado. */
-  instrument(name: string, job: CronJob): void {
+  instrument(name: string, job: CronJob): boolean {
     const internals = job as unknown as CronInternals;
     const callbacks = internals._callbacks;
     if (!Array.isArray(callbacks) || callbacks.length === 0) {
       this.logger.warn(`[cron-monitor] no se puede seguir el resultado de ${name}`);
-      return;
+      return false;
     }
-    const originals = [...callbacks];
+    // Modo recuperación: la tarea no se ejecuta (salvo la señal de vida).
+    const originals =
+      isRecoveryMode() && !RUNS_WHILE_RECOVERING.has(name) ? [markRunSkipped] : [...callbacks];
     internals._callbacks = [
       (...args: unknown[]) =>
         this.track(name, job, async () => {
           for (const callback of originals) await callback.apply(internals.context ?? job, args);
         }),
     ];
+    return true;
   }
 
   async track(name: string, job: CronJob, run: () => Promise<void>): Promise<void> {

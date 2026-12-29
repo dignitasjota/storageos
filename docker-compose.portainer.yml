@@ -38,6 +38,9 @@ name: storageos-prod
 # se interpola desde las Environment variables de Portainer.
 x-app-env: &app-env
   NODE_ENV: production
+  # Modo recuperación (docs/RUNBOOK.md): `true` arranca sin cobros, envíos, escalado
+  # de impagos ni órdenes a equipos. Para probar o levantar una copia restaurada.
+  RECOVERY_MODE: ${RECOVERY_MODE:-}
   DATABASE_URL: postgresql://${POSTGRES_APP_USER}:${POSTGRES_APP_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
   DATABASE_ADMIN_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
   REDIS_HOST: redis

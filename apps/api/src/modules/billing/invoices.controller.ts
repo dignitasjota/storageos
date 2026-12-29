@@ -41,6 +41,7 @@ import {
 } from '../../common/decorators/current-user.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { assertUuid, parsePageRequest, toPage } from '../../common/pagination';
+import { assertNotRecovering } from '../../common/recovery/recovery-mode';
 
 import { BillingJobsService } from './billing-jobs.service';
 import { type InvoiceListQuery, parseInvoiceListQuery } from './invoice-list-query';
@@ -489,6 +490,7 @@ export class InvoicesController {
   @Post('jobs/run-recurring')
   @HttpCode(HttpStatus.OK)
   async runRecurring(@CurrentUser() user: AuthenticatedUser): Promise<{ jobId: string }> {
+    assertNotRecovering();
     return this.billingJobs.enqueueForTenant(user.tenantId);
   }
 }

@@ -3,6 +3,7 @@ import { Controller, Get, ServiceUnavailableException, VERSION_NEUTRAL } from '@
 import { Queue } from 'bullmq';
 
 import { Public } from '../../common/decorators/public.decorator';
+import { isRecoveryMode } from '../../common/recovery/recovery-mode';
 import { withTimeout } from '../../common/with-timeout';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { QUEUE_BILLING } from '../queues/queues.module';
@@ -70,6 +71,8 @@ export class HealthController {
     return {
       status: 'ok',
       checks,
+      // Visible a propósito: que nadie se deje el freno puesto.
+      ...(isRecoveryMode() ? { recoveryMode: true } : {}),
       timestamp: new Date().toISOString(),
     };
   }

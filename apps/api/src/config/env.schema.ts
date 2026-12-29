@@ -16,6 +16,12 @@ const optionalWhenEmpty = <T extends z.ZodTypeAny>(schema: T) =>
   );
 
 const envSchemaBase = z.object({
+  /**
+   * Arranque sin efectos externos (copia restaurada): sin cobros, envíos, escalado
+   * de impagos ni órdenes a equipos. `true`/`false`; vacía = apagado. Un valor
+   * distinto impide arrancar. Ver `docs/RUNBOOK.md`.
+   */
+  RECOVERY_MODE: z.string().optional(),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(3001),
   /**
