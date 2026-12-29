@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import JSZip from 'jszip';
 
+import { WRITTEN_OFF_PAYMENTS, writtenOffCents } from '../../common/invoice-kinds';
 import { InvoicePdfService } from '../billing/invoice-pdf.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
@@ -61,7 +62,10 @@ export class PortalInvoiceExportService {
         },
       },
       orderBy: [{ issueDate: 'asc' }, { invoiceNumber: 'asc' }],
-      include: { items: { select: { description: true }, orderBy: { position: 'asc' }, take: 1 } },
+      include: {
+        items: { select: { description: true }, orderBy: { position: 'asc' }, take: 1 },
+        payments: WRITTEN_OFF_PAYMENTS,
+      },
     });
     if (rows.length === 0) {
       throw new NotFoundException({
@@ -92,11 +96,11 @@ export class PortalInvoiceExportService {
                 ' ',
               )
             : (r.items[0]?.description ?? ''),
-        num(r.subtotal),
+        num(Number(r.subtotal) - writtenOffCents(r) / 100),
         num(r.taxAmount),
         num(r.withholdingAmount),
-        num(r.total),
-        num(Number(r.amountPaid) - Number(r.withholdingAmount)),
+        num(Number(r.total) - writtenOffCents(r) / 100),
+        num(Number(r.amountPaid) - Number(r.withholdingAmount) - writtenOffCents(r) / 100),
         STATUS_LABELS[r.status] ?? r.status,
       ]
         .map((v) => csvCell(String(v)))

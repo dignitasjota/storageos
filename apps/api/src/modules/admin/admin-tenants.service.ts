@@ -2777,6 +2777,11 @@ export class AdminTenantsService {
         },
       });
       await tx.customerInteraction.updateMany({ where: { tenantId }, data: { content: ANON } });
+      // Las notas internas de las facturas (las que salen en ellas se conservan).
+      await tx.invoice.updateMany({
+        where: { tenantId, internalNotes: { not: null } },
+        data: { internalNotes: null },
+      });
       // Histórico de facturación de otro programa: se conservan número, fechas e
       // importes; el concepto y el trastero tal como venían, no.
       await tx.legacyInvoice.updateMany({
