@@ -9,8 +9,6 @@ import { isRejectedStatus, type Pain002Report } from './sepa-pain002';
 /** Una confirmación cortada se puede reanudar pasado este tiempo. */
 export const REMITTANCE_RESUME_AFTER_MS = 5 * 60_000;
 
-export type SepaSide = 'tenant' | 'platform';
-
 export interface BankEntry {
   endToEndId: string;
   status: string | null;
@@ -86,45 +84,22 @@ export interface SepaBankItem {
   status: string;
   /** Cobrado sin aplicar que ya se resolvió (solo remesas de negocios). */
   unappliedResolved?: boolean;
-  /** Su remesa está cancelada (solo la plataforma lo mira). */
+  /** Su remesa está cancelada. */
   remittanceCancelled?: boolean;
 }
 
 /**
- * Qué hacer con un adeudo de la respuesta del banco. Las dos vías coinciden con
- * un adeudo pendiente o cobrado que el banco rechaza; difieren en el resto:
- * - negocios: lo aceptado cuenta como aceptado sin buscar el adeudo; uno
- *   cancelado que se rechaza, ya tratado; y existe «cobrado sin aplicar».
- * - plataforma: un adeudo cancelado (o de una remesa cancelada) queda sin
- *   casar, y lo aceptado solo cuenta si seguía pendiente.
+ * Qué hacer con un adeudo de la respuesta del banco. Una referencia que no es
+ * de ningún adeudo queda sin casar; la de uno cancelado es nuestra, así que
+ * cuenta como ya tratada.
  */
-export function decideSepaBankAction(
-  side: 'platform',
-  rejected: boolean,
-  item: SepaBankItem | null,
-): Exclude<SepaBankAction, 'return_unapplied'>;
-export function decideSepaBankAction(
-  side: SepaSide,
-  rejected: boolean,
-  item: SepaBankItem | null,
-): SepaBankAction;
-export function decideSepaBankAction(
-  side: SepaSide,
-  rejected: boolean,
-  item: SepaBankItem | null,
-): SepaBankAction {
-  if (side === 'platform') {
-    if (!item || item.remittanceCancelled || item.status === 'cancelled') return 'unmatched';
-    if (!rejected) return item.status === 'pending' ? 'accept' : 'already';
-  } else {
-    if (!rejected) return 'accept';
-    if (!item) return 'unmatched';
-    if (item.status === 'unapplied') {
-      return item.unappliedResolved ? 'already' : 'return_unapplied';
-    }
-  }
+export function decideSepaBankAction(rejected: boolean, item: SepaBankItem | null): SepaBankAction {
+  if (!item) return 'unmatched';
+  if (item.remittanceCancelled) return 'already';
+  if (!rejected) return item.status === 'pending' ? 'accept' : 'already';
   if (item.status === 'pending') return 'reject';
   if (item.status === 'collected') return 'return';
+  if (item.status === 'unapplied' && !item.unappliedResolved) return 'return_unapplied';
   return 'already';
 }
 

@@ -1854,8 +1854,7 @@ export class PlatformSepaRemittanceService {
             i.remittance.status !== 'cancelled',
         ) ?? items.find((i) => i.endToEndId === e.endToEndId);
       const { returnCode, detail } = bankReason(e);
-      const action = decideSepaBankAction(
-        'platform',
+      const decided = decideSepaBankAction(
         isRejectedStatus(e.status),
         item
           ? {
@@ -1864,6 +1863,8 @@ export class PlatformSepaRemittanceService {
             }
           : null,
       );
+      // La plataforma no tiene «cobrado sin aplicar».
+      const action = decided === 'return_unapplied' ? 'already' : decided;
       return {
         endToEndId: e.endToEndId,
         itemId: item?.id ?? null,

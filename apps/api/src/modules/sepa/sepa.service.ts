@@ -1431,33 +1431,28 @@ export class SepaService {
 
     const tz = await this.tenantTimezone(tenantId);
     for (const e of entries) {
-      const rejected = isRejectedStatus(e.status);
-      // Lo aceptado cuenta sin buscar el adeudo.
-      const item = rejected
-        ? await this.prisma.withTenant(
-            (tx) =>
-              tx.sepaRemittanceItem.findFirst({
-                where: {
-                  tenantId,
-                  endToEndId: e.endToEndId,
-                  ...(remittance ? { remittanceId: remittance.id } : {}),
-                },
-                orderBy: { id: 'desc' },
-              }),
-            tenantId,
-          )
-        : null;
+      const item = await this.prisma.withTenant(
+        (tx) =>
+          tx.sepaRemittanceItem.findFirst({
+            where: {
+              tenantId,
+              endToEndId: e.endToEndId,
+              ...(remittance ? { remittanceId: remittance.id } : {}),
+            },
+            orderBy: { id: 'desc' },
+          }),
+        tenantId,
+      );
       const action = decideSepaBankAction(
-        'tenant',
-        rejected,
+        isRejectedStatus(e.status),
         item ? { status: item.status, unappliedResolved: !!item.unappliedResolvedAt } : null,
       );
-      if (action === 'accept') {
-        result.accepted++;
-        continue;
-      }
       if (!item) {
         result.unmatched.push(e.endToEndId);
+        continue;
+      }
+      if (action === 'accept') {
+        result.accepted++;
         continue;
       }
       const { knownCode, returnCode, detail } = bankReason(e);

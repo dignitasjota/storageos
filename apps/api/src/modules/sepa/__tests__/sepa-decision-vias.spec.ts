@@ -122,8 +122,8 @@ describe('Respuesta del banco a una remesa de un negocio', () => {
     ['returned', 'RJCT', 0, 0, 0, 1],
     ['cancelled', 'RJCT', 0, 0, 0, 1],
     ['pending', 'ACCP', 0, 0, 1, 0],
-    ['collected', 'ACCP', 0, 0, 1, 0],
-    ['cancelled', 'ACCP', 0, 0, 1, 0],
+    ['collected', 'ACCP', 0, 0, 0, 1],
+    ['cancelled', 'ACCP', 0, 0, 0, 1],
   ];
   it.each(cases)('%s + %s', async (status, bank, rejected, returned, accepted, already) => {
     expect(await tenantResponse([item(status)], report(tx('E2E-1', bank)))).toEqual({
@@ -143,11 +143,10 @@ describe('Respuesta del banco a una remesa de un negocio', () => {
     });
   });
 
-  it('una referencia desconocida: sin casar si se rechaza, aceptada si no', async () => {
-    expect(await tenantResponse([], report(tx('OTRA', 'RJCT')))).toMatchObject({ unmatched: 1 });
-    expect(await tenantResponse([], report(tx('OTRA', 'ACCP')))).toMatchObject({
-      unmatched: 0,
-      accepted: 1,
+  it.each(['RJCT', 'ACCP'])('una referencia desconocida (%s) queda sin casar', async (bank) => {
+    expect(await tenantResponse([], report(tx('OTRA', bank)))).toMatchObject({
+      unmatched: 1,
+      accepted: 0,
     });
   });
 
@@ -167,19 +166,19 @@ describe('Respuesta del banco a una remesa de la plataforma', () => {
     ['pending', 'CANC', 'reject'],
     ['collected', 'RJCT', 'return'],
     ['bounced', 'RJCT', 'already'],
-    ['cancelled', 'RJCT', 'unmatched'],
+    ['cancelled', 'RJCT', 'already'],
     ['pending', 'ACCP', 'accept'],
     ['collected', 'ACCP', 'already'],
     ['bounced', 'ACCP', 'already'],
-    ['cancelled', 'ACCP', 'unmatched'],
+    ['cancelled', 'ACCP', 'already'],
   ];
   it.each(cases)('%s + %s → %s', async (status, bank, action) => {
     expect(await platformActions([item(status)], report(tx('E2E-1', bank)))).toEqual([action]);
   });
 
-  it('remesa cancelada o referencia desconocida: sin casar', async () => {
+  it('remesa cancelada: ya tratado; referencia desconocida: sin casar', async () => {
     const content = report(tx('E2E-1', 'RJCT'));
-    expect(await platformActions([item('pending')], content, 'cancelled')).toEqual(['unmatched']);
+    expect(await platformActions([item('pending')], content, 'cancelled')).toEqual(['already']);
     expect(await platformActions([], content)).toEqual(['unmatched']);
   });
 
