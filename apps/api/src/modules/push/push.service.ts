@@ -13,6 +13,7 @@ import {
 } from '@storageos/shared';
 import webpush from 'web-push';
 
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import {
   noticeSilencedByTenant,
   shouldReceiveNotice,
@@ -401,7 +402,15 @@ export class PushService {
    * Envía un aviso a una suscripción. `gone` = el navegador ya no la acepta
    * (404/410) y quien la guarda debe borrarla. No lanza.
    */
-  async sendOne(sub: PushTarget, payload: PushPayload): Promise<'sent' | 'gone' | 'failed'> {
+  async sendOne(
+    sub: PushTarget,
+    payload: PushPayload,
+  ): Promise<'sent' | 'gone' | 'failed' | 'blocked'> {
+    // Modo recuperación: no sale ningún aviso y NO se cuenta como enviado.
+    if (recoveryBlocksExternal()) {
+      this.logger.warn('[push] modo recuperación: aviso bloqueado, no enviado');
+      return 'blocked';
+    }
     if (!this.enabled) return 'failed';
     // Una guardada antes de que se comprobara la dirección: fuera.
     if (!isAllowedPushEndpoint(sub.endpoint)) return 'gone';

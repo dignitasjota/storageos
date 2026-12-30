@@ -11,6 +11,7 @@ import {
   type PushSubscribeInput,
 } from '@storageos/shared';
 
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { PushService, type PushPayload } from './push.service';
@@ -81,6 +82,8 @@ export class SuperAdminPushService {
    * silencio solo salen los críticos y los personales; el resto espera.
    */
   async sendPending(now = new Date()): Promise<{ notifications: number; sent: number }> {
+    // Modo recuperación: no se reclama ningún aviso (`pushed_at` quedaría marcado sin enviar).
+    if (recoveryBlocksExternal()) return { notifications: 0, sent: 0 };
     if (!this.push.getPublicKey()) return { notifications: 0, sent: 0 };
     const { channelsOff, quiet, quietEnabled } = await this.preferences(now);
     const maxAge = quietEnabled ? MAX_AGE_WITH_QUIET_MINUTES : MAX_AGE_MINUTES;
