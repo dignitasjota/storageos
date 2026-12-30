@@ -5766,7 +5766,7 @@ Complementa la §308 con lo que se corta, en el código, cuando `RECOVERY_WORKER
 - `apps/api/src/common/recovery/recovery-webhook-block.ts:21` (patrón de rutas: `/webhooks/stripe`, `/webhooks/stripe-connect`, `/webhooks/gocardless/:tenantId`, `/webhooks/redsys` y `/webhooks/redsys/platform`; cualquier método).
 - Montaje: `apps/api/src/main.ts:67` y `apps/api/test/helpers/test-app.factory.ts:64`.
 - Controladores protegidos: `payments/stripe-webhook.controller.ts:62`, `payments/stripe-connect/stripe-connect-webhook.controller.ts:56`, `payments/gocardless/gocardless-webhook.controller.ts:51`, `payments/redsys/redsys-webhook.controller.ts:40` y `billing-saas/platform-redsys/platform-redsys.controller.ts:215`.
-- No se bloquean (no cambian dinero): correo entrante y eventos de entrega (`/webhooks/email-*`), WhatsApp, Telegram y cámaras. Ver «Pendiente de decisión».
+- Correo, WhatsApp, Telegram y cámaras también se cortan (503 `recovery_webhooks_blocked`, `Retry-After`, sin escribir): pueden tocar datos de negocio, disparar automatizaciones, enviar comunicaciones o generar acciones físicas. Patrones añadidos en `recovery-webhook-block.ts:22` (`whatsapp`, `email-inbound`, `email-events`, `telegram`, `cameras`). Lista con archivo:línea en «Webhooks entrantes» más abajo.
 
 **2. Cobros, sesiones de pago y remesas nuevas (`503` con código `recovery_blocked`, antes de crear ningún registro).** Guarda `assertRecoveryChargeAllowed` (`apps/api/src/common/recovery/recovery-charge-guard.ts`) al inicio de cada método:
 
@@ -5800,7 +5800,7 @@ Además, el SDK de Stripe sale SIEMPRE por un transporte que ya bloquea la red (
 - Proveedores con guarda propia, por si se llaman directamente: `providers/http-lock.provider.ts:37` y `:92`; `providers/gateway-lock.provider.ts:58` y `:110` (no crea ningún pedido de apertura); `providers/stub-lock.provider.ts:25`, `:31` y `:39`; MQTT ya estaba en la §308.
 - `apps/api/src/modules/access/gateway/gateway-agent.service.ts:260`: el gateway no recibe pedidos (ni de apertura ni de cierre) y no se marca nada como entregado. Espera el tiempo del long-poll para no reconsultar en bucle.
 - Cámaras: `apps/api/src/modules/cameras/camera-control.service.ts:41` (snapshot) y `:101` (armar y desarmar).
-- Lo que SÍ sigue operativo: facturación, registro manual de pagos (`mark-paid`, conciliación, remesa confirmada a mano) y la generación del PDF de la factura (`invoice-pdf`, permitido por la allowlist de la §308). El `/access/verify` sigue respondiendo la decisión (acceso permitido o no), pero la cerradura no se abre.
+- Lo que SÍ sigue operativo: facturación, registro manual de pagos (`mark-paid`, conciliación, remesa confirmada a mano) y la generación del PDF de la factura (`invoice-pdf`, permitido por la allowlist de la §308). El `/access/verify` NO responde decisiones en recuperación (503 `recovery_blocked`; ver la sección siguiente).
 
 ### Pruebas
 
@@ -5827,10 +5827,65 @@ La aplicación NO reenvía nada al salir de la recuperación. Cada notificación
 
 **Accesos.** Las facturas pagadas durante la recuperación no reactivaron accesos. Revisar los accesos suspendidos de esos inquilinos y reactivarlos desde Accesos con su confirmación. No se emitieron credenciales nuevas automáticamente.
 
+### Bloqueos de negocio añadidos en la revisión (2026-12-30)
+
+Lo que sigue se corta ANTES de crear ningún registro local, con `503` y código `recovery_blocked`:
+
+- **Tienda de accesorios y pase nocturno del portal.** `apps/api/src/modules/portal/portal.service.ts` (`purchaseProducts`, primera línea) y `apps/api/src/modules/portal/night-pass.service.ts` (`buy`, primera línea). Antes de la guarda no se crea nada; después, ni venta, ni factura, ni stock, ni PIN. La compensación `revertSale` ya no se alcanza en recuperación.
+- **Credenciales que se crean o cambian desde el portal.** `apps/api/src/modules/access/access-credentials.service.ts`: `createExtraForCustomer` (acceso adicional), `regenerateForCustomer` (regenerar PIN o QR, que sustituye al anterior) y `createNightPassForCustomer`. Las altas que hace el staff a mano no cambian.
+- **Listeners de accesos** (`apps/api/src/modules/access/access-integrations.service.ts`), cada uno sale sin tocar nada:
+  - `onContractSigned` (línea ~242): no emite PIN.
+  - `onInvoiceVoided` (línea ~415): no reactiva accesos.
+  - `onPreOpeningStarted` (línea ~604): no emite ni amplía accesos.
+  - `onContractUnitChanged` (línea ~656): no cambia el alcance de las credenciales ni renumera el plan de órdenes del terminal.
+  - `onContractEnded` (línea ~738): no revoca credenciales.
+  - `suspendForDunning` (línea ~485): devuelve `{ applied: false, skipped: 'recovery_blocked' }`. No suspende ni envía comandos; el impago no corta el acceso mientras dure la recuperación.
+  - `onInvoicePaid` ya estaba bloqueado (línea ~336).
+- **Stripe en los extras del SaaS.** `apps/api/src/modules/billing-saas/saas-addons.service.ts`: las siete funciones que llaman al SDK de Stripe tienen guarda al principio (`attachExtraUnitsItem`, `ensureStripePrice`, `ensureStripeProduct`, `createStripeLine`, `syncStripePriceForAddon`, `deleteStripeItem`, `syncStripeItemQuantity`); cubren los nueve puntos de llamada. En los flujos que escriben en BD (`setBillingMode`, `remove`, `suspend`, `cancelPlanFor`, `applyScheduledCancellations`) la llamada a Stripe va ANTES que la escritura, así que una llamada bloqueada no deja filas cambiadas. En `tryAttachToStripe` el error bloqueado se trata como cualquier fallo de Stripe y solo genera el aviso al super admin `saas_addon.stripe_attach_failed`, que no es un cobro.
+- **Fuera de guarda propia.** `apps/api/src/modules/access/gateway/gateway-maintenance-hub.ts:148` hace `fetch` sin guarda local; queda cubierto por el guard global de `fetch`.
+
+### Webhooks entrantes bloqueados en la revisión (2026-12-30)
+
+Todos responden 503 con `Retry-After: 3600` y código `recovery_webhooks_blocked` antes de leer el cuerpo o la firma (`apps/api/src/common/recovery/recovery-webhook-block.ts:22`):
+
+| Webhook                                         | Controlador (archivo:línea)                                            | Por qué se corta                                                                                            |
+| ----------------------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| WhatsApp (verificación `GET` y mensajes `POST`) | `modules/inbound-messages/whatsapp-inbound.controller.ts:102` y `:118` | Crea clientes, mensajes, leads y reservas del asistente (`[[RESERVA]]`); dispara avisos y automatizaciones. |
+| Correo entrante                                 | `modules/inbound-messages/email-inbound.controller.ts:45`              | Crea mensajes de inquilino y avisos al equipo.                                                              |
+| Correo, eventos de entrega Brevo y Resend       | `modules/email-events/email-events.controller.ts:51` y `:65`           | Cambia el estado de las comunicaciones y añade bloqueos y bajas de marketing a los clientes.                |
+| Telegram                                        | `modules/telegram/telegram.controllers.ts:197`                         | Vincula chats y ejecuta comandos (`/stop`) que cambian datos de aviso.                                      |
+| Cámaras (eventos de alarma y movimiento)        | `modules/cameras/camera-ingest.controller.ts:32`                       | Crea eventos, incidencias y avisos desde el hardware.                                                       |
+
+No bloqueados por esta revisión (sin efecto sobre datos de negocio ni sobre el hardware): `POST /me/telegram/*`, `settings/telegram` y `admin/telegram` (los usa el personal desde el panel; solo guardan configuración y no envían nada al exterior salvo la prueba, que ya cae en `fetch`).
+
+### Control de accesos: `/access/verify` no concede entradas en recuperación
+
+- `POST /access/verify` (`modules/access/access-verify.controller.ts:52`) y `GET /access/verify` (`:100`) pasan por `run()`, que en recuperación responde `503 recovery_blocked` (`access-verify.controller.ts:129`) antes de autenticar el dispositivo, decidir o escribir en `access_logs`.
+- Razón: el gateway y los terminales que integran por URL reciben el «permitido» de esta respuesta y pueden abrir localmente. El bloqueo del proveedor de cerraduras (`lock-provider.registry.ts:95`) y del long-poll del gateway (`gateway/gateway-agent.service.ts:260`) no alcanzan a una apertura decidida en el propio equipo. Por eso el corte va en la respuesta de verificación.
+- El software del gateway no está en este repositorio: se revisa por separado antes de reactivar el acceso físico. La Raspberry de GUÁRDALO permanece apagada.
+
+### Firma de contratos y mostrador en recuperación
+
+- La firma de contratos sigue permitida: el evento `contract_signed` no crea credenciales (`access-integrations.service.ts:242`) y no emite PIN. El acceso se emitirá al salir de la recuperación.
+- La venta de accesorios y el pase nocturno del portal se bloquean antes de cualquier escritura (503 `recovery_blocked`). La venta presencial de mostrador (`ProductSalesService`, cobro manual por el personal) NO se bloquea: sigue operativa.
+- Suscripciones de Stripe del SaaS: ninguna llamada a Stripe de `saas-addons.service.ts` se ejecuta en recuperación ni escribe antes de la guarda (nueve puntos de llamada, todos dentro de métodos guardados). No se cancela, reprograma ni cambia precio de ninguna suscripción existente.
+
+### Riesgo sin bloquear: entradas que pueden crear reservas en recuperación
+
+Estos caminos no se bloquean en esta revisión. Pueden crear un contrato en borrador con el trastero retenido (`createBooking`) aunque no cobren nada:
+
+- WhatsApp y correo entrante ya se cortan en la sección anterior, así que no crean reservas en recuperación.
+- Chat de la web: `apps/api/src/modules/web-chat/web-chat.service.ts` hace lo mismo desde la web pública.
+- Reserva pública: `apps/api/src/modules/move-in/move-in-public.controller.ts` crea contrato y reserva sin cobro, como en modo normal.
+
+Decisión pendiente: si en recuperación debe impedirse crear reservas por estos caminos (503 `recovery_blocked` antes de `createBooking`). Hasta decidirlo, la reserva queda retenida y se revisa a mano al salir de la recuperación; caduca sola si no se paga.
+
 ### Pendiente de decisión del dueño
 
 - Stripe cobra por sí mismo las renovaciones de las suscripciones (no las controlamos). La recuperación bloquea sus efectos locales y sus webhooks; el cobro en Stripe ocurre o no según su propio calendario. Confirmar la postura antes de activar la recuperación.
 - Reembolsos por la pasarela: quedan bloqueados (503 `recovery_blocked`, `invoices.service.ts:4431`) antes de llamar a Stripe o GoCardless. Si el dueño prefiere permitirlos en recuperación, retirar esa línea y revisar el reembolso contra el panel del proveedor.
-- Webhooks de correo, WhatsApp, Telegram y cámaras: no cambian dinero y no se bloquean. Decidir si deben cortarse también.
-- `/access/verify` sigue respondiendo la decisión de acceso; la cerradura no se abre en recuperación. Confirmar que es lo deseado para los inquilinos durante la recuperación.
+- Webhooks de correo, WhatsApp, Telegram y cámaras: cortados en la revisión (ver «Webhooks entrantes bloqueados»). Confirmar con el dueño que el corte temporal es el deseado.
+- `/access/verify` responde 503 en recuperación: ningún inquilino entra con el código durante la recuperación. Confirmar que es lo deseado.
 - Gateway de accesos: el API ya no entrega pedidos en recuperación. El software del gateway no está en este repositorio; confirmar que no ejecuta órdenes guardadas localmente.
+- Chat de la web y reserva pública: siguen abiertos en recuperación (ver «Riesgo sin bloquear»). Decidir si se cortan.
+- Revisar el software del gateway de accesos antes de reactivar la Raspberry de GUÁRDALO.
