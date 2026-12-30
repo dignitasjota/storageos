@@ -5870,15 +5870,46 @@ No bloqueados por esta revisión (sin efecto sobre datos de negocio ni sobre el 
 - La venta de accesorios y el pase nocturno del portal se bloquean antes de cualquier escritura (503 `recovery_blocked`). La venta presencial de mostrador (`ProductSalesService`, cobro manual por el personal) NO se bloquea: sigue operativa.
 - Suscripciones de Stripe del SaaS: ninguna llamada a Stripe de `saas-addons.service.ts` se ejecuta en recuperación ni escribe antes de la guarda (nueve puntos de llamada, todos dentro de métodos guardados). No se cancela, reprograma ni cambia precio de ninguna suscripción existente.
 
-### Riesgo sin bloquear: entradas que pueden crear reservas en recuperación
+### Escrituras públicas y del área de clientes (bloqueadas)
 
-Estos caminos no se bloquean en esta revisión. Pueden crear un contrato en borrador con el trastero retenido (`createBooking`) aunque no cobren nada:
+`503` con código `recovery_blocked`, antes de leer el cuerpo y de escribir: `apps/api/src/common/recovery/recovery-public-write-block.ts`. Los patrones no distinguen mayúsculas y admiten la barra final (también los de webhooks y gateway, que antes se esquivaban así).
 
-- WhatsApp y correo entrante ya se cortan en la sección anterior, así que no crean reservas en recuperación.
-- Chat de la web: `apps/api/src/modules/web-chat/web-chat.service.ts` hace lo mismo desde la web pública.
-- Reserva pública: `apps/api/src/modules/move-in/move-in-public.controller.ts` crea contrato y reserva sin cobro, como en modo normal.
+- Área de clientes (`/portal/**`): se deniega **toda** escritura salvo esta lista: entrada y recuperación de acceso (`login/*`, `me/password`, `me/logout`, `me/session/renew`, `me/sessions/close-all`, `email-change/confirm`), `me/push/subscribe|unsubscribe`, `me/preferences`, `me/interest`, `me/contracts|annexes/:id/sign-link`, `me/contracts/:id/general-terms` y `me/units/:unitId/quote`. Un endpoint nuevo queda bloqueado mientras no se añada a la lista.
+- Públicas: registro de negocios, contacto de trasteros.pro, contacto y formularios de landing y blog, chat web (menos `history` y `updates`), widget, reserva online y captura de leads, lista de espera (alta y confirmación), valoraciones, NPS, valoración de soporte, clics de campaña, apertura de propuestas y firma de mandato SEPA.
+- Siguen operativas: login, refresh, logout y recuperación de acceso (equipo, portal y admin), 2FA, aceptar invitación, verificar el email, confirmar cambios de email, bajas de comunicaciones, contadores sin efectos (analítica web, visitas de landing, clics del blog y de casos de éxito, enlace corto de marketing), resumen de reserva, lectura y firma por enlace de contratos y anexos, y todas las lecturas.
+- Los correos de recuperación de acceso (contraseña, enlace mágico, verificación, «olvidé mi empresa») **no salen**: el transporte está bloqueado. Los endpoints responden 204 igual. Para dar acceso durante la recuperación, el personal copia el enlace desde la ficha del inquilino («Acceso al portal» → enlace de acceso o de contraseña).
 
-Decisión pendiente: si en recuperación debe impedirse crear reservas por estos caminos (503 `recovery_blocked` antes de `createBooking`). Hasta decidirlo, la reserva queda retenida y se revisa a mano al salir de la recuperación; caduca sola si no se paga.
+### Mandatos SEPA existentes
+
+No se cancelan, dan de baja, sustituyen ni caducan: cancelar un mandato del negocio o de la plataforma (también desde el panel admin, antes de cambiar el modo de cobro), dar de baja un método de pago `sepa_debit` (Stripe o GoCardless), desconectar Stripe Connect, las altas e importaciones, y las caducidades automáticas (36 meses) que se hacían al preparar una remesa.
+
+Quedan posibles, porque son apuntes de lo que ya hizo el banco: confirmar una remesa, registrar devoluciones (cambian `FRST`/`RCUR` y la fecha del último cobro). Anonimizar un inquilino o un negocio y fusionar inquilinos también tocan sus mandatos: son manuales y excepcionales, **no hacerlos durante la recuperación**.
+
+### Credenciales del personal
+
+Bloqueado en `access-credentials.service.ts`: crear (PIN, QR, tarjeta, facial, temporal, visita, cesión), rotar, reactivar, desbloquear un código y cambiar alcance, horario o caducidad (renombrar sí). Suspender y revocar siguen permitidos. Ceder un trastero funciona sin emitir el código (se crea después desde la ficha).
+
+Atención: una revocación o suspensión hecha durante la recuperación **no llega a los terminales** (el gateway no recibe órdenes y las llamadas a cerraduras están bloqueadas). Si hay que retirar un acceso físico ya, borrarlo también en el propio terminal.
+
+### Otras escrituras que se saltan
+
+- Holded (copia y emisión): no se reserva ni se envía nada; queda pendiente. Emitir una factura en modo Holded responde 503.
+- Lista de espera: un trastero liberado no se guarda ni se ofrece a nadie (no se le podría avisar).
+- GA4 (Measurement Protocol): el evento queda pendiente sin gastar intentos.
+- Enviar el acceso al portal por email desde la ficha: 503 (el alta del inquilino sí se hace).
+
+### Correos que encola la operativa del panel
+
+Altas, reservas, firmas, facturas y cobros manuales encolan `communications:dispatch` (comprobado en `test/recovery-operations.e2e-spec.ts`): «Te guardamos el trastero», «Tu contrato está firmado», «Firma tu contrato» (solicitud de firma), «falta el primer pago», «Nueva factura» y «Pago recibido». Según la configuración del negocio pueden sumarse `automations`, `webhooks`, `email` (avisos al equipo), `telegram` y `billing:invoice-pdf`. El worker no los envía. Caducan a las 48 h: `communications`, `email`, `automations`, `payments`, `dunning`. **Los webhooks salientes no caducan** y se entregarán al salir del modo; revisar la cola antes. El enlace de firma se devuelve en el panel: copiarlo y darlo a mano.
+
+### Arranque comprobado (2026-12-30, local y aislado)
+
+Worker y API compilados, con `DISABLE_SCHEDULED_TASKS=true`, `RECOVERY_WORKER_MODE=true`, `RECOVERY_QUEUE_ALLOWLIST=billing`, base vacía propia y Redis desechable:
+
+- Tareas registradas: 0 crons, 0 intervals y 0 timeouts (control sin la variable: 65 crons en la API).
+- Temporizadores propios del worker: latido (60 s), vigilante de recuperación (15 s), vigilante del proceso (10 s, solo `NODE_ENV=production`) y dos relecturas de ajustes desde la base, sin salida externa (ajustes de IA y precios de IA de WhatsApp, 60 s). La API solo tiene las dos relecturas.
+- 13 colas pausadas y `billing` activa. `workers:ready` aparece con el segundo latido: hasta 60 s después de arrancar, `GET /health/worker` puede dar no listo (el primer repaso del vigilante corre antes de que Redis esté conectado).
+- MQTT (`LOCK_PROVIDER=mqtt` contra un broker falso): ninguna conexión.
 
 ### Pendiente de decisión del dueño
 
@@ -5887,5 +5918,4 @@ Decisión pendiente: si en recuperación debe impedirse crear reservas por estos
 - Webhooks de correo, WhatsApp, Telegram y cámaras: cortados en la revisión (ver «Webhooks entrantes bloqueados»). Confirmar con el dueño que el corte temporal es el deseado.
 - `/access/verify` responde 503 en recuperación: ningún inquilino entra con el código durante la recuperación. Confirmar que es lo deseado.
 - Gateway de accesos: el API ya no entrega pedidos en recuperación. El software del gateway no está en este repositorio; confirmar que no ejecuta órdenes guardadas localmente.
-- Chat de la web y reserva pública: siguen abiertos en recuperación (ver «Riesgo sin bloquear»). Decidir si se cortan.
 - Revisar el software del gateway de accesos antes de reactivar la Raspberry de GUÁRDALO.
