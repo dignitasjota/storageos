@@ -24,6 +24,7 @@ import { gatewayCutPendingSince } from '../../common/gateway-cut';
 import { insensitiveContains, insensitiveEquals } from '../../common/insensitive-match';
 import { pageArgs, type PageRequest } from '../../common/pagination';
 import { STARTED_CONTRACT_WHERE } from '../../common/pre-opening';
+import { assertRecoveryChargeAllowed } from '../../common/recovery/recovery-charge-guard';
 import { AuditService } from '../auth/audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
@@ -1800,6 +1801,7 @@ export class AccessCredentialsService {
     customerId: string,
     credentialId: string,
   ): Promise<PortalAccessCredentialDto> {
+    assertRecoveryChargeAllowed('regenerar un código de acceso');
     const existing = await this.prisma.withTenant(
       (tx) => tx.accessCredential.findFirst({ where: { id: credentialId, customerId } }),
       tenantId,
@@ -1910,6 +1912,7 @@ export class AccessCredentialsService {
     customerId: string,
     input: { label: string; expiresOn?: string | undefined; window?: AccessWindow | undefined },
   ): Promise<PortalAccessCredentialDto> {
+    assertRecoveryChargeAllowed('crear un acceso adicional');
     return this.serialized(customerId, () => this.addExtra(tenantId, customerId, input));
   }
 
@@ -2134,6 +2137,7 @@ export class AccessCredentialsService {
     customerId: string,
     facilityId?: string,
   ): Promise<PortalAccessCredentialDto> {
+    assertRecoveryChargeAllowed('emitir un pase nocturno');
     await this.assertNotCutForDebt(tenantId, customerId);
     const scope = await this.requireCustomerScope(tenantId, customerId, facilityId);
     const passFacilityId = facilityId ?? (scope.allowedFacilityIds[0] as string);

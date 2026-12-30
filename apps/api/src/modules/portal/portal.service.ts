@@ -38,6 +38,7 @@ import { emailEquals, sameEmail, withSameEmail } from '../../common/insensitive-
 import { applyMarketingOptOutByEmail } from '../../common/marketing/opt-out';
 import { planInstallmentDue, type PlanInstallmentDue } from '../../common/payment-plan-guard';
 import { withWildcardSubdomains } from '../../common/platform-subdomains';
+import { assertRecoveryChargeAllowed } from '../../common/recovery/recovery-charge-guard';
 import { escapeHtml, tenantEmailShell } from '../../common/tenant-email-layout';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { tenantPublicUrl } from '../../common/tenant-web-origin';
@@ -1994,6 +1995,8 @@ export class PortalService {
     customerId: string,
     items: PortalPurchaseInput['items'],
   ): Promise<ProductSaleDto> {
+    // Recuperación: antes de crear la venta, la factura o el stock.
+    assertRecoveryChargeAllowed('comprar accesorios');
     await this.requireCustomer(tenantId, customerId);
     const contract = await this.admin.contract.findFirst({
       where: { tenantId, customerId, deletedAt: null, status: { in: ['active', 'ending'] } },

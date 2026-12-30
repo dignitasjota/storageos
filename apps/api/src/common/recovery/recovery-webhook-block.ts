@@ -15,10 +15,12 @@ import type { NextFunction, Request, Response } from 'express';
  * 503 con `Retry-After` hace que el proveedor reintente más tarde. Es
  * independiente de `RECOVERY_READ_ONLY`.
  *
- * Otros webhooks (correo, WhatsApp, Telegram, cámaras) no cambian dinero y no
- * se bloquean aquí; ver docs/DEPLOYMENT.md §308.
+ * Webhooks de correo entrante y de entrega, WhatsApp, Telegram y cámaras: pueden
+ * tocar datos de negocio, disparar automatizaciones o generar acciones físicas,
+ * así que también se cortan aquí (ver docs/DEPLOYMENT.md §309).
  */
-const BLOCKED_CALLBACK_PATH = /^\/(v1\/)?webhooks\/(stripe|stripe-connect|gocardless|redsys)(\/|$)/;
+const BLOCKED_CALLBACK_PATH =
+  /^\/(v1\/)?webhooks\/(stripe|stripe-connect|gocardless|redsys|whatsapp|email-inbound|email-events|telegram|cameras)(\/|$)/;
 
 export const RECOVERY_WEBHOOK_RETRY_AFTER_SECONDS = 3600;
 

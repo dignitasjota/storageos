@@ -239,6 +239,10 @@ export class AccessIntegrationsService {
   @OnEvent(DOMAIN_EVENTS.contract_signed, { async: true, promisify: true })
   async onContractSigned(payload: DomainEventPayload): Promise<void> {
     if (!payload.customerId) return;
+    if (recoveryBlocksExternal()) {
+      this.logger.warn('[access] contract_signed en recuperación: sin emitir credenciales');
+      return;
+    }
     const scope = (payload.scope ?? {}) as {
       customer?: { firstName?: string };
       contract?: { number?: string };
@@ -408,6 +412,10 @@ export class AccessIntegrationsService {
   /** Anulada o sustituida: esa factura ya no se debe. */
   @OnEvent(DOMAIN_EVENTS.invoice_voided, { async: true, promisify: true })
   async onInvoiceVoided(payload: InvoiceVoidedPayload): Promise<void> {
+    if (recoveryBlocksExternal()) {
+      this.logger.warn('[access] invoice_voided en recuperación: sin tocar accesos');
+      return;
+    }
     try {
       const invoice = await this.admin.invoice.findFirst({
         where: { id: payload.invoiceId, tenantId: payload.tenantId },
@@ -475,6 +483,9 @@ export class AccessIntegrationsService {
     customerId: string;
     invoiceId: string;
   }): Promise<AccessCutOutcome> {
+    if (recoveryBlocksExternal()) {
+      return { applied: false, skipped: 'recovery_blocked' };
+    }
     const tenant = await this.admin.tenant.findUnique({
       where: { id: args.tenantId },
       select: { accessCutMode: true },
@@ -590,6 +601,10 @@ export class AccessIntegrationsService {
    */
   @OnEvent(DOMAIN_EVENTS.contract_pre_opening_started, { async: true, promisify: true })
   async onPreOpeningStarted(payload: ContractPreOpeningStartedPayload): Promise<void> {
+    if (recoveryBlocksExternal()) {
+      this.logger.warn('[access] pre_opening en recuperación: sin emitir ni ampliar accesos');
+      return;
+    }
     try {
       const unpaid = await this.prisma.withTenant(
         (tx) =>
@@ -638,6 +653,12 @@ export class AccessIntegrationsService {
   /** Traslado de trastero: el acceso del inquilino pasa a abrir el trastero nuevo. */
   @OnEvent(DOMAIN_EVENTS.contract_unit_changed, { async: true, promisify: true })
   async onContractUnitChanged(payload: ContractUnitChangedPayload): Promise<void> {
+    if (recoveryBlocksExternal()) {
+      this.logger.warn(
+        '[access] contract_unit_changed en recuperación: sin tocar accesos ni planes de órdenes',
+      );
+      return;
+    }
     try {
       const changed = await this.credentials.rescopeForCustomer(
         payload.tenantId,
@@ -716,6 +737,10 @@ export class AccessIntegrationsService {
   async onContractEnded(payload: DomainEventPayload): Promise<void> {
     const customerId = payload.customerId;
     if (!customerId) return;
+    if (recoveryBlocksExternal()) {
+      this.logger.warn('[access] contract_ended en recuperación: sin revocar accesos');
+      return;
+    }
     // ¿Le queda algún contrato vivo? El que acaba de terminar ya está en BD como
     // ended/cancelled, así que un count de active/ending lo excluye.
     const liveContracts = await this.prisma.withTenant(

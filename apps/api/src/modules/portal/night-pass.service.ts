@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 
 import { STARTED_CONTRACT_WHERE } from '../../common/pre-opening';
+import { assertRecoveryChargeAllowed } from '../../common/recovery/recovery-charge-guard';
 import { AccessCredentialsService } from '../access/access-credentials.service';
 import { InvoiceSeriesService } from '../billing/invoice-series.service';
 import { InvoicesService } from '../billing/invoices.service';
@@ -197,6 +198,8 @@ export class NightPassService {
     customerId: string,
     requestedFacilityId?: string,
   ): Promise<PortalAccessCredentialDto> {
+    // Recuperación: antes de emitir el PIN, la factura o cualquier cobro.
+    assertRecoveryChargeAllowed('comprar un pase nocturno');
     const tenant = await this.admin.tenant.findUnique({ where: { id: tenantId } });
     if (!tenant || tenant.deletedAt || !tenant.nightPassEnabled) {
       throw new ConflictException({

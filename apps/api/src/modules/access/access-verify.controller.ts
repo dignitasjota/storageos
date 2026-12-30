@@ -8,6 +8,7 @@ import {
   Post,
   Query,
   Req,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
@@ -19,6 +20,7 @@ import {
 import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../common/decorators/public.decorator';
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 
 import { AccessVerifyService } from './access-verify.service';
 
@@ -121,6 +123,16 @@ export class AccessVerifyController {
     ipAddress: string | undefined;
   }): Promise<VerifyAccessResultDto> {
     const { apiKey, credential, deviceRef, ipAddress } = args;
+    // Recuperación: ninguna respuesta favorable. El gateway y los terminales que
+    // consultan esta ruta abren localmente con un «permitido»; aquí no se
+    // decide nada (ni se registra) hasta que termine la recuperación.
+    if (recoveryBlocksExternal()) {
+      throw new ServiceUnavailableException({
+        statusCode: 503,
+        code: 'recovery_blocked',
+        message: 'Modo recuperación: el control de accesos no concede entradas.',
+      });
+    }
     if (!apiKey) {
       throw new UnauthorizedException({
         code: 'device_key_required',

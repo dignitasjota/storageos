@@ -84,14 +84,9 @@ describe('recoveryWebhookBlockGuard', () => {
     expect(res.statusCode).toBe(503);
   });
 
-  it('deja pasar el resto de rutas en recuperación (correo, WhatsApp, salud)', () => {
+  it('deja pasar el resto de rutas en recuperación (salud, API de negocio)', () => {
     process.env = { ...process.env, ...RECOVERY };
-    for (const path of [
-      '/webhooks/whatsapp',
-      '/webhooks/email-events/brevo',
-      '/health/ready',
-      '/v1/invoices',
-    ]) {
+    for (const path of ['/health/ready', '/v1/invoices', '/access/verify']) {
       const next = jest.fn();
       recoveryWebhookBlockGuard({ method: 'POST', path }, fakeRes() as never, next);
       expect(next).toHaveBeenCalledTimes(1);

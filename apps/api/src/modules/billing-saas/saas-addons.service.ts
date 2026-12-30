@@ -32,6 +32,7 @@ import { addonFitsPlan } from '../../common/addon-plan';
 import { packGrant } from '../../common/ai-reply-packs';
 import { reconcileCustomDomainPause } from '../../common/custom-domain-pause';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
+import { assertRecoveryChargeAllowed } from '../../common/recovery/recovery-charge-guard';
 import { isPayingSubscription, listPriceWithoutVat } from '../../common/saas-metrics';
 import { tenantFeatures } from '../../common/tenant-features';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -886,6 +887,7 @@ export class SaasAddonsService {
     addon: Parameters<SaasAddonsService['ensureStripePrice']>[0],
     quantity: number,
   ): Promise<void> {
+    assertRecoveryChargeAllowed('ajustar el extra en la suscripción de Stripe');
     const row = await this.admin.tenantSubscriptionAddon.findUnique({
       where: { id: tenantAddonId },
       select: { stripeSubscriptionItemId: true, priceMonthly: true },
@@ -2567,6 +2569,7 @@ export class SaasAddonsService {
     stripePriceId: string | null;
     stripeProductId: string | null;
   }): Promise<string> {
+    assertRecoveryChargeAllowed('crear el precio del extra en Stripe');
     if (addon.stripePriceId) return addon.stripePriceId;
     const productId = await this.ensureStripeProduct(addon);
     const price = await this.stripe.prices.create({
@@ -2590,6 +2593,7 @@ export class SaasAddonsService {
     name: string;
     stripeProductId: string | null;
   }): Promise<string> {
+    assertRecoveryChargeAllowed('crear el producto del extra en Stripe');
     if (addon.stripeProductId) return addon.stripeProductId;
     const product = await this.stripe.products.create({
       name: addonPaymentDescription(addon.name),
@@ -2626,6 +2630,7 @@ export class SaasAddonsService {
     subscriptionId: string,
     prorate: boolean,
   ): Promise<{ id: string }> {
+    assertRecoveryChargeAllowed('añadir el extra a la suscripción de Stripe');
     const cents = Math.round(num(row.priceMonthly) * 100);
     const atTariff = cents === Math.round(num(row.addon.priceMonthly) * 100);
     const pricing = atTariff
@@ -2948,6 +2953,7 @@ export class SaasAddonsService {
    * nuevas activaciones usarán el nuevo. Best-effort: no rompe la edición.
    */
   private async syncStripePriceForAddon(addonId: string): Promise<void> {
+    assertRecoveryChargeAllowed('crear el precio nuevo del extra en Stripe');
     if (!this.stripeGateway.isConfigured()) return;
     try {
       const addon = await this.admin.subscriptionAddon.findUnique({ where: { id: addonId } });
@@ -2984,6 +2990,7 @@ export class SaasAddonsService {
    * Stripe la siga cobrando. Una línea que ya no existe en Stripe vale.
    */
   private async deleteStripeItem(itemId: string, prorate = true): Promise<void> {
+    assertRecoveryChargeAllowed('quitar el extra de la suscripción de Stripe');
     if (!this.stripeGateway.isConfigured()) return;
     try {
       await this.stripe.subscriptionItems.del(itemId, {
@@ -3006,6 +3013,7 @@ export class SaasAddonsService {
 
   /** Cambia la cantidad de la línea en Stripe; si Stripe no la acepta, lanza (502). */
   private async syncStripeItemQuantity(itemId: string, quantity: number): Promise<void> {
+    assertRecoveryChargeAllowed('cambiar la cantidad del extra en Stripe');
     if (!this.stripeGateway.isConfigured()) return;
     try {
       await this.stripe.subscriptionItems.update(itemId, {
