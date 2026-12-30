@@ -8,6 +8,7 @@ import type { INestApplication } from '@nestjs/common';
 
 const VERIFY_TOKEN = 'verify-token-e2e';
 const EMAIL_SECRET = 'email-inbound-secret-e2e';
+const WA_PHONE = '6' + String(Date.now()).slice(-8);
 
 /**
  * Inbound de mensajes: respuestas del inquilino por WhatsApp/email que entran
@@ -48,13 +49,16 @@ describe('Inbound de mensajes (e2e)', () => {
     const owner = await registerVerifiedUser(app, 'inbound-wa');
     const auth = { Authorization: `Bearer ${owner.accessToken}` };
 
-    const customer = await request(app.getHttpServer()).post('/customers').set(auth).send({
-      customerType: 'individual',
-      firstName: 'Wasap',
-      lastName: 'Cliente',
-      phone: '+34600123456',
-      country: 'ES',
-    });
+    const customer = await request(app.getHttpServer())
+      .post('/customers')
+      .set(auth)
+      .send({
+        customerType: 'individual',
+        firstName: 'Wasap',
+        lastName: 'Cliente',
+        phone: '+34' + WA_PHONE,
+        country: 'ES',
+      });
     const customerId = customer.body.id as string;
 
     // Meta postea con el teléfono del remitente (formato internacional sin +).
@@ -68,7 +72,7 @@ describe('Inbound de mensajes (e2e)', () => {
               {
                 value: {
                   messages: [
-                    { from: '34600123456', type: 'text', text: { body: 'Hola, ¿está libre?' } },
+                    { from: '34' + WA_PHONE, type: 'text', text: { body: 'Hola, ¿está libre?' } },
                   ],
                 },
               },
