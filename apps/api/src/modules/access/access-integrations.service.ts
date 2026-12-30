@@ -7,6 +7,7 @@ import { CryptoService } from '../../common/crypto/crypto.service';
 import { todayInTimezone, zonedDayStart } from '../../common/format';
 import { tenantPortalLoginUrl } from '../../common/portal-url';
 import { STARTED_CONTRACT_WHERE } from '../../common/pre-opening';
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import { PAYABLE_INVOICE_WHERE } from '../../common/sepa-remittance-guard';
 import {
   type ContractPreOpeningStartedPayload,
@@ -326,6 +327,12 @@ export class AccessIntegrationsService {
   @OnEvent(DOMAIN_EVENTS.invoice_paid, { async: true, promisify: true })
   async onInvoicePaid(payload: DomainEventPayload): Promise<void> {
     if (!payload.customerId) return;
+    // Modo recuperación: un pago no reactiva accesos ni emite credenciales. Los
+    // accesos suspendidos siguen suspendidos y no se revoca ni borra nada.
+    if (recoveryBlocksExternal()) {
+      this.logger.warn('[access] invoice_paid en recuperación: sin reactivar ni emitir accesos');
+      return;
+    }
     const customerId = payload.customerId;
     try {
       // 1. Devuelve el acceso cortado por impago, si ya no queda deuda por él.

@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { assertFacilityAllowed } from '../../common/facility-scope';
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import { PrismaService } from '../database/prisma.service';
 import { FilesService } from '../files/files.service';
 
@@ -9,6 +10,13 @@ import { type CameraControlDevice } from './providers/camera-control-provider';
 import { CameraControlRegistry } from './providers/camera-control.registry';
 
 import type { CameraControlResultDto } from '@storageos/shared';
+
+/** Respuesta de una acción saliente de cámara en modo recuperación: no sale nada. */
+const RECOVERY_CAMERA_BLOCKED: CameraControlResultDto = {
+  dispatched: false,
+  message: 'Modo recuperación: el equipo no recibe órdenes.',
+  snapshotUrl: null,
+};
 
 /**
  * Orquesta las acciones SALIENTES sobre un equipo de cámara (snapshot on-demand,
@@ -30,6 +38,7 @@ export class CameraControlService {
     deviceId: string,
     facilityScope?: string[] | null,
   ): Promise<CameraControlResultDto> {
+    if (recoveryBlocksExternal()) return RECOVERY_CAMERA_BLOCKED;
     const { device, control } = await this.resolve(tenantId, deviceId, facilityScope);
     if (!control) return { dispatched: false, message: 'provider_sin_acciones', snapshotUrl: null };
 
@@ -89,6 +98,7 @@ export class CameraControlService {
     action: 'arm' | 'disarm',
     facilityScope?: string[] | null,
   ): Promise<CameraControlResultDto> {
+    if (recoveryBlocksExternal()) return RECOVERY_CAMERA_BLOCKED;
     const { device, control } = await this.resolve(tenantId, deviceId, facilityScope);
     if (!control) return { dispatched: false, message: 'provider_sin_acciones', snapshotUrl: null };
     const res = await control[action](this.toControlDevice(device, tenantId));

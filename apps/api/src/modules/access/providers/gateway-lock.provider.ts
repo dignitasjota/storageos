@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { GATEWAY_OFFLINE_SECONDS, GATEWAY_OPEN_TTL_SECONDS } from '@storageos/shared';
 
+import { assertRecoveryExternalAllowed } from '../../../common/recovery/recovery-gate';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { GatewaySignalService } from '../gateway/gateway-signal.service';
 
@@ -54,6 +55,7 @@ export class GatewayLockProvider extends LockProvider {
   }
 
   async open(args: OpenLockArgs): Promise<OpenLockResult> {
+    assertRecoveryExternalAllowed(`la apertura por ${this.name} de ${args.deviceId}`);
     const target = await this.door(args);
     if (!target) return { dispatched: false, message: 'La puerta no está conectada' };
     if (!target.gatewayOnline) {
@@ -105,6 +107,7 @@ export class GatewayLockProvider extends LockProvider {
   }
 
   override async ping(args: OpenLockArgs): Promise<PingLockResult> {
+    assertRecoveryExternalAllowed(`la comprobación del gateway de ${args.deviceId}`);
     const target = await this.door(args);
     return {
       supported: true,

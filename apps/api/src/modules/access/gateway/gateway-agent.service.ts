@@ -14,6 +14,7 @@ import {
 
 import { PASS_VISIT_MINUTES } from '../../../common/access-pass';
 import { CryptoService } from '../../../common/crypto/crypto.service';
+import { recoveryBlocksExternal } from '../../../common/recovery/recovery-gate';
 import { claimAlert } from '../../admin/alert-state';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { PrismaService } from '../../database/prisma.service';
@@ -253,6 +254,15 @@ export class GatewayAgentService {
     args: { waitMs: number; configVersion?: string | undefined },
     onClosed: (fn: () => void) => void,
   ): Promise<GatewayOrdersDto> {
+    // Modo recuperación: no se entrega ningún pedido (ni apertura ni cierre) y
+    // no se marca nada como entregado. Se espera el tiempo del long-poll para que
+    // el gateway no reconsulte en bucle.
+    if (recoveryBlocksExternal()) {
+      await new Promise<void>((resolve) =>
+        setTimeout(resolve, Math.min(Math.max(args.waitMs, 0), 25_000)),
+      );
+      return { orders: [], configVersion: args.configVersion ?? '' };
+    }
     let wake: () => void = () => undefined;
     const woken = new Promise<void>((resolve) => {
       wake = resolve;

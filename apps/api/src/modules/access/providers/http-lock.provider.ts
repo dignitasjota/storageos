@@ -2,6 +2,8 @@ import { createHmac } from 'node:crypto';
 
 import { Injectable, Logger } from '@nestjs/common';
 
+import { assertRecoveryExternalAllowed } from '../../../common/recovery/recovery-gate';
+
 import {
   LockProvider,
   type OpenLockArgs,
@@ -32,6 +34,7 @@ export class HttpLockProvider extends LockProvider {
   }
 
   async open(args: OpenLockArgs): Promise<OpenLockResult> {
+    assertRecoveryExternalAllowed(`la apertura por ${this.name} de ${args.deviceId}`);
     if (!args.controlUrl) {
       return { dispatched: false, message: 'device_sin_control_url' };
     }
@@ -86,6 +89,7 @@ export class HttpLockProvider extends LockProvider {
    * orden, y cualquier respuesta (también un 401 o un 405) dice que está vivo.
    */
   override async ping(args: OpenLockArgs): Promise<PingLockResult> {
+    assertRecoveryExternalAllowed(`la comprobación HTTP de ${args.deviceId}`);
     if (!args.controlUrl) return { supported: false, online: false };
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
