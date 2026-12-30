@@ -5675,3 +5675,63 @@ Solo web (y `@storageos/shared`), sin migración ni variables nuevas. Los númer
 - Los textos nuevos de la portada están en el código: si en Panel admin → Web de TrasterOS → Textos de la portada hay un subtítulo o unas preguntas guardadas, mandan los del panel y hay que cambiarlos allí.
 - El logo de la web se sirve ya redimensionado, pero la imagen para redes se sirve tal cual: conviene subir un JPG de 1200×630 de menos de 300 KB.
 - En las webs de los negocios cambian los textos de «qué cabe» de las plantillas Cabe y Trstrom y de la página de ciudad.
+
+## §308. Recuperación controlada del worker (2026-12-30)
+
+Procedimiento para volver a procesar trabajos sin efectos externos no revisados. Nada de esto se ejecuta sin autorización explícita del dueño. Son cuatro partes: el modo (`RECOVERY_WORKER_MODE`), las pausas de colas, el bloqueo de salidas externas y el aplazamiento de facturación.
+
+### Semántica
+
+- `RECOVERY_WORKER_MODE` ausente, vacío o `false` = operación normal. La lista se ignora y solo se deshacen las pausas que dejó este modo.
+- `true` = recuperación. `RECOVERY_QUEUE_ALLOWLIST=none` no autoriza ninguna cola; `billing` autoriza la cola, pero dentro de ella solo el PDF de factura (`invoice-pdf`).
+- Lista ausente, vacía, mal escrita o con una cola desconocida, o un valor de modo que no sea `true`/`false`: plan inválido. Se pausan las 14 colas y el worker no procesa nada. Un valor inesperado nunca deja nada activo.
+- `RECOVERY_ALLOWED_OUTBOUND_HOSTS` (vacío por defecto): únicos hosts a los que se permite salir con `fetch` en recuperación.
+- Independiente de `DISABLE_SCHEDULED_TASKS` (crons) y de `RECOVERY_READ_ONLY` (HTTP). Con el modo recuperación activo, las salidas externas siguen bloqueadas aunque `RECOVERY_READ_ONLY=false`.
+
+### Qué se bloquea y cómo
+
+- Pausas de colas: `apps/worker/src/main.ts` llama a `applyRecoveryBeforeStart` ANTES de crear la aplicación Nest. Los `Worker` de BullMQ se crean en `onModuleInit`, así que no existe ninguno cuando se escribe la pausa. Solo se pausan (y se marcan con `recovery:paused-by-us:<cola>`) las colas que no están autorizadas. Al desactivar el modo se reanudan únicamente las que tienen ese marcador. Una pausa ajena nunca se toca.
+- Si Redis falla al aplicar las pausas, reintenta 5 veces y después el proceso sale con error. No arranca en un estado sin pausas.
+- Salidas externas: `installRecoveryFetchGuard` rechaza cualquier `fetch` a un host que no esté en `RECOVERY_ALLOWED_OUTBOUND_HOSTS`. Además, `assertRecoveryExternalAllowed` cubre las llamadas que no van por `fetch` (webhooks salientes, AEAT por mTLS, SMTP, Stripe por el SDK, Redsys, GoCardless, rastreo de webs). Una llamada bloqueada lanza `RecoveryBlockedError` y el llamador NUNCA la trata como éxito.
+- Facturación: en `billing`, un trabajo no autorizado (`generate-recurring`) no se ejecuta. Se aplaza con `moveToDelayed(ahora + 6 h, token)` y se lanza `DelayedError`. Eso no incrementa `attemptsMade` (confirmado en el Lua de BullMQ 5.76.10). Por eso no agota reintentos ni se marca como fallido o completado.
+- Readiness: `workers:heartbeat` dice que el proceso está vivo. `workers:ready` solo existe con plan válido y pausas aplicadas. `GET /health/worker` devuelve 200 con `ready: true|false`. El healthcheck del contenedor sigue midiendo solo que el proceso está vivo.
+
+### Caducidad de 48 h (colas caducables)
+
+Caducan a las 48 h contando desde `timestamp + delay`: `dunning` (execute-action), `payments` (auto-charge), `email` (todo), `communications` (dispatch) y `automations` (run). Lo que caduca se descarta sin ejecutarse y queda trazado: auto-charge en la auditoría del negocio y las automatizaciones en su registro de ejecuciones (ambos en BD), comunicaciones y correo en BD (`status='failed'` con el motivo), dunning en el registro del trabajo BullMQ. Las demás colas no caducan (`billing`, `verifactu`, `reports`, `webhooks`, `seo*`). `telegram` descarta por su cuenta a las 6 h.
+
+No se modifica `timestamp` ni `delay` de ningún trabajo para evitar la caducidad ni para retrasarlo. La única excepción es el aplazamiento de `billing` (ver arriba), que solo toca trabajos de una cola sin caducidad. Antes de reanudar una cola caducable hay que listar lo que caducaría:
+
+    node dist/scripts/recovery-expiring-report.js
+
+Es de solo lectura. Hay que revisar cada trabajo listado y decidir a mano si la acción sigue haciendo falta. El recordatorio de impago caducado vuelve a encolarse en el repaso diario mientras su acción siga pendiente en BD.
+
+### Despliegue aislado (NO ejecutado)
+
+1. Compilar la imagen del worker en local. No publicarla en GHCR ni usar la etiqueta `latest`.
+2. Levantar un stack aislado (Postgres y Redis de pruebas, base vacía sin migrar ni datos reales) con `RECOVERY_WORKER_MODE=true`, `RECOVERY_QUEUE_ALLOWLIST=none`, `DISABLE_SCHEDULED_TASKS=true` y `ENABLE_WORKERS_IN_API=false`.
+3. Comprobar: `GET /health/worker` con `ready: true`; ninguna cola activa salvo las autorizadas; ningún cron registrado en el panel.
+4. Ejecutar las pruebas de la sección 8 del informe de recuperación en ese stack, sin conectarse a producción.
+
+### Despliegue en producción (NO ejecutado)
+
+Solo con autorización del dueño y tras la prueba aislada:
+
+1. Servicio `worker` sin el `depends_on: migrate`: la recuperación nunca ejecuta migraciones ni bootstrap.
+2. API con `ENABLE_WORKERS_IN_API=false`. Si no, la API aborta al arrancar en recuperación.
+3. Worker con `RECOVERY_QUEUE_ALLOWLIST=none`, y después, una a una, las colas autorizadas.
+4. Antes de autorizar una cola caducable, ejecutar el script de caducidad y revisar la lista.
+
+### Rollback (sin FLUSHALL, sin obliterate, sin borrado masivo)
+
+- Parar el worker: `docker stop <contenedor-worker>`. Las colas quedan pausadas en Redis.
+- Volver al modo solo lectura de la API: `RECOVERY_READ_ONLY=true` y reiniciar la API.
+- Identificar qué pausó la recuperación: `redis-cli --scan --pattern 'recovery:paused-by-us:*'`.
+- Reanudar una cola concreta: revisar primero su lista de caducidad y después `RECOVERY_WORKER_MODE=false` con el worker arrancado (solo deshace sus propias pausas), o incluirla en la allowlist.
+- Conservar los pendientes: las colas pausadas guardan los trabajos. No borrarlos.
+- Reconciliar lo acumulado: revisar `paused`/`waiting` y los `delayed` de `billing` antes de reanudar. Los aplazados se pueden promover con `job.promote()`, uno a uno, tras revisarlos.
+- Volver a la imagen anterior de la API: retirar la imagen de recuperación y redesplegar la etiqueta anterior desde Portainer (`IMAGE_TAG`).
+
+### Pendiente de decisión del dueño
+
+- Dispositivos de acceso (cerraduras por HTTP y Dahua): en recuperación quedan bloqueados por el guard de `fetch` salvo que su host esté en `RECOVERY_ALLOWED_OUTBOUND_HOSTS`. Si se necesita abrir puertas remotamente durante la recuperación, hay que añadirlos explícitamente.
