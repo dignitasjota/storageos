@@ -41,6 +41,10 @@ x-app-env: &app-env
   # Modo recuperación (false en operación normal). Ver config/scheduled-tasks.ts.
   DISABLE_SCHEDULED_TASKS: ${DISABLE_SCHEDULED_TASKS:-false}
   RECOVERY_READ_ONLY: ${RECOVERY_READ_ONLY:-false}
+  # Recuperación controlada del worker (false = normal). Ver DEPLOYMENT.md.
+  RECOVERY_WORKER_MODE: ${RECOVERY_WORKER_MODE:-false}
+  RECOVERY_QUEUE_ALLOWLIST: ${RECOVERY_QUEUE_ALLOWLIST:-}
+  RECOVERY_ALLOWED_OUTBOUND_HOSTS: ${RECOVERY_ALLOWED_OUTBOUND_HOSTS:-}
   DATABASE_URL: postgresql://${POSTGRES_APP_USER}:${POSTGRES_APP_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
   DATABASE_ADMIN_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
   REDIS_HOST: redis

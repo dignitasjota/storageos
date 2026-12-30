@@ -131,6 +131,12 @@ const envSchemaBase = z.object({
     .union([z.literal('true'), z.literal('false')])
     .default('false')
     .transform((v) => v === 'true'),
+  /** Modo recuperación controlada del worker. Parseo fail-safe en config/recovery-worker.ts:
+   *  la validación aquí es permisiva a propósito (un valor mal escrito debe dejar el worker
+   *  parado, no impedir que arranque en estado seguro). */
+  RECOVERY_WORKER_MODE: z.string().optional(),
+  RECOVERY_QUEUE_ALLOWLIST: z.string().optional(),
+  RECOVERY_ALLOWED_OUTBOUND_HOSTS: z.string().optional(),
   /** Modo recuperación: `true` impide registrar tareas @Cron/@Interval/@Timeout y
    *  las reanudaciones al arrancar. Independiente de `ENABLE_WORKERS_IN_API` y de
    *  `RECOVERY_READ_ONLY`. Ver `config/scheduled-tasks.ts`. */

@@ -18,6 +18,8 @@ import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { Logger } from 'nestjs-pino';
 
+import { applyRecoveryBeforeStart } from '../../api/src/modules/queues/recovery-queue-control';
+
 import { startWatchdog } from './watchdog';
 import { WorkerModule } from './worker.module';
 
@@ -35,6 +37,12 @@ import { WorkerModule } from './worker.module';
  *   terminen los jobs en curso. Necesario para deploys con downtime cero.
  */
 async function bootstrap(): Promise<void> {
+  // Modo recuperación: las pausas de colas se escriben en Redis ANTES de crear
+  // ningún Worker de BullMQ (los Worker se crean en onModuleInit). Si no se
+  // pueden aplicar, el proceso no arranca y no procesa nada. En modo normal
+  // solo deshace las pausas que este mismo modo hubiera dejado.
+  await applyRecoveryBeforeStart(process.env, { log: (msg) => console.log(msg) });
+
   const app = await NestFactory.createApplicationContext(WorkerModule, {
     bufferLogs: true,
     abortOnError: false,
