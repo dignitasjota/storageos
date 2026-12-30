@@ -40,8 +40,6 @@ describe('RECOVERY_READ_ONLY', () => {
       ['POST', '/auth/refresh'],
       ['POST', '/v1/admin/auth/login'],
       ['POST', '/admin/auth/2fa/challenge'],
-      ['POST', '/v1/access/verify'],
-      ['POST', '/gateway/heartbeat'],
     ])('%s %s pasa', (method, path) => {
       expect(isRecoveryWriteAllowed(method, path)).toBe(true);
     });
@@ -60,6 +58,8 @@ describe('RECOVERY_READ_ONLY', () => {
       ['POST', '/v1/auth/register'],
       ['POST', '/v1/auth/password/forgot'],
       ['POST', '/v1/access/devices/1/open'],
+      ['POST', '/v1/access/verify'],
+      ['POST', '/gateway/heartbeat'],
     ])('%s %s responde 503 recovery_read_only', (method, path) => {
       const { res, next } = run(method, path);
       expect(next).not.toHaveBeenCalled();

@@ -5,8 +5,10 @@ import {
   CopyObjectCommand,
   CreateBucketCommand,
   DeleteObjectCommand,
+  GetBucketVersioningCommand,
   GetObjectCommand,
   HeadBucketCommand,
+  HeadObjectCommand,
   ListObjectsV2Command,
   PutBucketPolicyCommand,
   PutObjectCommand,
@@ -417,6 +419,33 @@ export class FilesService implements OnModuleInit {
     const stream =
       body instanceof Readable ? body : Readable.from(body as AsyncIterable<Uint8Array>);
     return { stream, size: res.ContentLength ?? null };
+  }
+
+  /** Si el objeto existe. Cualquier error que no sea «no existe» se propaga. */
+  async objectExists(bucket: PresignArgs['bucket'], key: string): Promise<boolean> {
+    try {
+      await this.s3.send(new HeadObjectCommand({ Bucket: this.bucketMap[bucket], Key: key }));
+      return true;
+    } catch (err) {
+      const e = err as { name?: string; $metadata?: { httpStatusCode?: number } };
+      if (e.name === 'NotFound' || e.name === 'NoSuchKey' || e.$metadata?.httpStatusCode === 404) {
+        return false;
+      }
+      throw err;
+    }
+  }
+
+  /** Si el bucket guarda las versiones anteriores al sobrescribir. */
+  async keepsVersions(bucket: PresignArgs['bucket']): Promise<boolean> {
+    try {
+      const res = await this.s3.send(
+        new GetBucketVersioningCommand({ Bucket: this.bucketMap[bucket] }),
+      );
+      return res.Status === 'Enabled';
+    } catch {
+      // El almacén no lo admite o no deja consultarlo: como si no las guardara.
+      return false;
+    }
   }
 
   /** Copia un objeto dentro del mismo bucket (p. ej. a su sitio definitivo). */

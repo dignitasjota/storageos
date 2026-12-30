@@ -33,14 +33,14 @@ import type { Env } from './config/env.schema';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 
 async function bootstrap() {
-  // Modo recuperación del worker (RECOVERY_WORKER_MODE=true). La API no debe
+  // Modo recuperación (RECOVERY_WORKER_MODE o RECOVERY_READ_ONLY). La API no debe
   // consumir colas: si ENABLE_WORKERS_IN_API no está en false, se aborta (fallo
   // seguro, sin procesar nada). Con el modo activo, las salidas externas por
   // fetch quedan bloqueadas en este proceso también.
   if (recoveryBlocksExternal()) {
     if (process.env.ENABLE_WORKERS_IN_API !== 'false') {
       console.error(
-        '[recovery] RECOVERY_WORKER_MODE=true exige ENABLE_WORKERS_IN_API=false en la API; no se arranca.',
+        '[recovery] El modo recuperación exige ENABLE_WORKERS_IN_API=false en la API; no se arranca.',
       );
       process.exit(1);
     }

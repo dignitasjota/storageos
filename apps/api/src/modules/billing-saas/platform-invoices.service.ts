@@ -34,6 +34,7 @@ import { csvCell } from '../../common/csv';
 import { todayInTimezone, zonedDayStart, zonedNextDayStart } from '../../common/format';
 import { isUniqueViolation } from '../../common/prisma-errors';
 import { IdlePdfBrowser } from '../../common/puppeteer';
+import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
 import { assertTaxIdFree } from '../../common/tax-id-unique';
 import { DOMAIN_EVENTS, type DomainEventPayload } from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -1401,6 +1402,8 @@ export class PlatformInvoicesService implements OnModuleDestroy {
   async getPdfUrl(id: string): Promise<{ url: string }> {
     const inv = await this.admin.platformInvoice.findUnique({ where: { id } });
     if (!inv) throw new NotFoundException({ code: 'invoice_not_found', message: 'No encontrada' });
+    // Un GET no genera ni escribe en recuperación.
+    if (!inv.pdfUrl) assertRecoveryWriteAllowed('generar el PDF de una factura de suscripción');
     const key = inv.pdfUrl ?? (await this.ensurePdf(id));
     return { url: await this.files.getPresignedGetUrl('invoices', key, 300) };
   }
@@ -1409,6 +1412,8 @@ export class PlatformInvoicesService implements OnModuleDestroy {
   async getPdfUrlForTenant(id: string, tenantId: string): Promise<{ url: string }> {
     const inv = await this.admin.platformInvoice.findFirst({ where: { id, tenantId } });
     if (!inv) throw new NotFoundException({ code: 'invoice_not_found', message: 'No encontrada' });
+    // Un GET no genera ni escribe en recuperación.
+    if (!inv.pdfUrl) assertRecoveryWriteAllowed('generar el PDF de una factura de suscripción');
     const key = inv.pdfUrl ?? (await this.ensurePdf(id));
     return { url: await this.files.getPresignedGetUrl('invoices', key, 300) };
   }

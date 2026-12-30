@@ -8,20 +8,19 @@ import type { NextFunction, Request, Response } from 'express';
  * pasarelas, reservas públicas, cambios de precio, anonimizaciones…
  *
  * Solo pasan las lecturas (GET/HEAD/OPTIONS) y, para poder entrar al panel,
- * las rutas de inicio de sesión y renovación de sesión, más el acceso físico
- * de los terminales (`/access/verify`, `/gateway`), que sólo abre puertas con
- * un código válido y no modifica datos de negocio.
+ * las rutas de inicio de sesión y renovación de sesión. El acceso físico de los
+ * terminales (`/access/verify`, `/gateway`) se corta: abre puertas, consume usos
+ * y escribe en el registro. Los GET que escriben tienen su propia guarda
+ * (`recoveryBlocksExternal`), que también se activa con esta variable.
  *
  * Todo lo demás responde `503` con `Retry-After`. Un webhook NO se da por
  * procesado con `200`: el proveedor reintenta más tarde.
  */
 
-/** Rutas que cambian datos pero son necesarias para entrar o para la puerta. */
+/** Rutas que cambian datos pero son necesarias para entrar. */
 const WRITE_ALLOWED: readonly RegExp[] = [
   /^\/(v1\/)?auth\/(login|refresh|logout|2fa\/challenge)$/,
   /^\/(v1\/)?admin\/auth\/(login|refresh|logout|2fa\/challenge)$/,
-  /^\/(v1\/)?access\/verify$/,
-  /^\/(v1\/)?gateway(\/|$)/,
 ];
 
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);

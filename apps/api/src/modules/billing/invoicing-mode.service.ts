@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 
 import { todayInTimezone } from '../../common/format';
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import { HoldedSettingsService } from '../accounting/holded-settings.service';
 import { AuditService } from '../auth/audit.service';
 import { DOMAIN_EVENTS, type StaffNoticePayload } from '../automations/domain-events';
@@ -36,9 +37,14 @@ export class InvoicingModeService {
 
   /**
    * Modo vigente hoy. Si había un cambio programado y ya llegó su fecha, lo
-   * aplica (no hace falta un cron: se resuelve al emitir o al consultar).
+   * aplica (no hace falta un cron: se resuelve al emitir o al consultar). Con
+   * `apply: false` solo lo lee (consultas en recuperación).
    */
-  async current(tx: Prisma.TransactionClient, tenantId: string): Promise<InvoicingModeValue> {
+  async current(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    opts: { apply?: boolean } = {},
+  ): Promise<InvoicingModeValue> {
     const t = await tx.tenant.findUniqueOrThrow({
       where: { id: tenantId },
       select: {
@@ -49,6 +55,7 @@ export class InvoicingModeService {
       },
     });
     if (
+      opts.apply !== false &&
       t.invoicingModePending &&
       t.invoicingModePendingFrom &&
       t.invoicingModePendingFrom <= todayInTimezone(t.timezone)
@@ -100,7 +107,7 @@ export class InvoicingModeService {
   async get(tenantId: string): Promise<InvoicingModeDto> {
     const { mode, pending, pendingFrom, canChangeNow, hasCertificate, verifactuEnabled } =
       await this.prisma.withTenant(async (tx) => {
-        const m = await this.current(tx, tenantId);
+        const m = await this.current(tx, tenantId, { apply: !recoveryBlocksExternal() });
         const t = await tx.tenant.findUniqueOrThrow({
           where: { id: tenantId },
           select: {

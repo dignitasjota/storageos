@@ -1,4 +1,5 @@
 import { parseRecoveryWorkerPlan } from '../../config/recovery-worker';
+import { recoveryReadOnlyEnabled } from '../http/recovery-mode';
 
 /**
  * Bloqueo central de llamadas externas en modo recuperación del worker.
@@ -22,9 +23,13 @@ export class RecoveryBlockedError extends Error {
   }
 }
 
-/** true si el proceso está en modo recuperación (válido o no). */
+/**
+ * true si el proceso está en recuperación (válida o no), con cualquiera de las
+ * dos variables: `RECOVERY_WORKER_MODE` o `RECOVERY_READ_ONLY`. Todas las guardas
+ * salen de aquí: el modo de solo lectura no puede permitir más que el otro.
+ */
 export function recoveryBlocksExternal(env: NodeJS.ProcessEnv = process.env): boolean {
-  return parseRecoveryWorkerPlan(env).active;
+  return parseRecoveryWorkerPlan(env).active || recoveryReadOnlyEnabled(env);
 }
 
 /** Lanza `RecoveryBlockedError` si el modo recuperación está activo. */

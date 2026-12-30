@@ -18,8 +18,10 @@ import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { Logger } from 'nestjs-pino';
 
-import { applyRecoveryBeforeStart } from '../../api/src/modules/queues/recovery-queue-control';
+import { recoveryReadOnlyEnabled } from '../../api/src/common/http/recovery-mode';
+import { parseRecoveryWorkerPlan } from '../../api/src/config/recovery-worker';
 import { installRecoveryWorkerGate } from '../../api/src/modules/queues/recovery-job-gate';
+import { applyRecoveryBeforeStart } from '../../api/src/modules/queues/recovery-queue-control';
 import { startRecoveryWatchdog } from '../../api/src/modules/queues/recovery-watchdog';
 
 import { startWatchdog } from './watchdog';
@@ -39,16 +41,24 @@ import { WorkerModule } from './worker.module';
  *   terminen los jobs en curso. Necesario para deploys con downtime cero.
  */
 async function bootstrap(): Promise<void> {
+  // Solo lectura sin el modo del worker: las colas correrían con las salidas
+  // bloqueadas y gastarían los reintentos. No se arranca.
+  if (recoveryReadOnlyEnabled() && !parseRecoveryWorkerPlan().active) {
+    console.error(
+      '[recovery] RECOVERY_READ_ONLY en el worker exige RECOVERY_WORKER_MODE=true; no se arranca.',
+    );
+    process.exit(1);
+  }
   // Modo recuperación: las pausas de colas se escriben en Redis ANTES de crear
   // ningún Worker de BullMQ (los Worker se crean en onModuleInit). Si no se
   // pueden aplicar, el proceso no arranca y no procesa nada. En modo normal
   // solo deshace las pausas que este mismo modo hubiera dejado.
-  await applyRecoveryBeforeStart(process.env, { log: (msg) => console.log(msg) });
+  await applyRecoveryBeforeStart(process.env, { log: (msg) => console.info(msg) });
   // Puerta de ejecución (primera capa, preventiva): se instala ANTES de crear la
   // aplicación, porque los Worker de BullMQ se crean al arrancar sus módulos.
   // Vigilancia periódica (segunda capa) y readiness. En modo normal no hacen nada.
-  installRecoveryWorkerGate(process.env, (msg) => console.log(msg));
-  startRecoveryWatchdog(process.env, (msg) => console.log(msg));
+  installRecoveryWorkerGate(process.env, (msg) => console.info(msg));
+  startRecoveryWatchdog(process.env, (msg) => console.info(msg));
 
   const app = await NestFactory.createApplicationContext(WorkerModule, {
     bufferLogs: true,

@@ -42,6 +42,7 @@ import {
   assertRecoveryChargeAllowed,
   assertRecoveryWriteAllowed,
 } from '../../common/recovery/recovery-charge-guard';
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import { escapeHtml, tenantEmailShell } from '../../common/tenant-email-layout';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { tenantPublicUrl } from '../../common/tenant-web-origin';
@@ -1577,7 +1578,12 @@ export class PortalService {
     }
     // Una factura emitida antes de que el PDF se generara solo: se genera ahora.
     let pdfUrl = invoice.pdfUrl;
-    if (!pdfUrl && invoice.status !== 'draft' && invoice.status !== 'cancelled') {
+    if (
+      !pdfUrl &&
+      invoice.status !== 'draft' &&
+      invoice.status !== 'cancelled' &&
+      !recoveryBlocksExternal()
+    ) {
       await this.invoicePdf.ensure(tenantId, invoiceId).catch(() => undefined);
       pdfUrl =
         (

@@ -8,6 +8,7 @@ import {
   invoiceIdFromDownloadToken,
   verifyInvoiceDownloadToken,
 } from '../../common/invoice-download-token';
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
 
@@ -69,7 +70,10 @@ export class InvoiceDownloadController {
       return;
     }
     // Sin PDF todavía (recién emitida): se genera ahora.
-    if (!invoice.pdfUrl) await this.pdf.generate(invoice.tenantId, invoice.id);
+    // En recuperación un GET no genera ni escribe nada: 404 `pdf_not_available`.
+    if (!invoice.pdfUrl && !recoveryBlocksExternal()) {
+      await this.pdf.generate(invoice.tenantId, invoice.id);
+    }
     const fresh = await this.admin.invoice.findUniqueOrThrow({
       where: { id: invoice.id },
       select: { pdfUrl: true },

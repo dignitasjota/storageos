@@ -15,6 +15,7 @@ import { isSignatureImageDataUrl } from '@storageos/shared';
 
 import { assertFacilityAllowed, type FacilityScope } from '../../common/facility-scope';
 import { loadPuppeteer } from '../../common/puppeteer';
+import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
 import { AuditService } from '../auth/audit.service';
 import { CommunicationsService } from '../communications/communications.service';
 import { termsHash } from '../contracts/contract-terms';
@@ -653,6 +654,8 @@ export class ContractAnnexesService {
     }
     let key = annex.pdfKey;
     if (!key) {
+      // En recuperación no se genera ni se sobrescribe un PDF desde una lectura.
+      assertRecoveryWriteAllowed('generar el PDF del anexo');
       key = `${annex.tenantId}/contracts/${annex.contractId}/annexes/${annex.id}.pdf`;
       const body = await this.renderPdf(annex);
       await this.files.putObject({

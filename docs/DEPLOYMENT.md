@@ -5686,7 +5686,7 @@ Procedimiento para volver a procesar trabajos sin efectos externos no revisados.
 - `true` = recuperación. `RECOVERY_QUEUE_ALLOWLIST=none` no autoriza ninguna cola; `billing` autoriza la cola, pero dentro de ella solo el PDF de factura (`invoice-pdf`).
 - Lista ausente, vacía, mal escrita o con una cola desconocida, o un valor de modo que no sea `true`/`false`: plan inválido. Se pausan las 14 colas y el worker no procesa nada. Un valor inesperado nunca deja nada activo.
 - `RECOVERY_ALLOWED_OUTBOUND_HOSTS` (vacío por defecto): únicos hosts a los que se permite salir con `fetch` en recuperación.
-- Independiente de `DISABLE_SCHEDULED_TASKS` (crons) y de `RECOVERY_READ_ONLY` (HTTP). Con el modo recuperación activo, las salidas externas siguen bloqueadas aunque `RECOVERY_READ_ONLY=false`.
+- Independiente de `DISABLE_SCHEDULED_TASKS` (crons). `RECOVERY_READ_ONLY` (HTTP) activa las mismas guardas (§310). Con el modo recuperación activo, las salidas externas siguen bloqueadas aunque `RECOVERY_READ_ONLY=false`.
 
 ### Qué se bloquea y cómo
 
@@ -5757,7 +5757,7 @@ Solo con autorización del dueño y tras la prueba aislada:
 
 ## §309. Recuperación: callbacks de pasarela, cobros, avisos y accesos bloqueados (2026-12-30)
 
-Complementa la §308 con lo que se corta, en el código, cuando `RECOVERY_WORKER_MODE=true`. Es independiente de `RECOVERY_READ_ONLY`: con el modo recuperación activo se bloquea también con `RECOVERY_READ_ONLY=false`. Con `RECOVERY_WORKER_MODE=false` no cambia nada.
+Complementa la §308 con lo que se corta, en el código, cuando `RECOVERY_WORKER_MODE=true`. Desde la §310, `RECOVERY_READ_ONLY=true` activa las mismas guardas: con el modo recuperación activo se bloquea también con `RECOVERY_READ_ONLY=false`. Con `RECOVERY_WORKER_MODE=false` no cambia nada.
 
 ### Qué se bloquea
 
@@ -5923,3 +5923,31 @@ Worker y API compilados, con `DISABLE_SCHEDULED_TASKS=true`, `RECOVERY_WORKER_MO
 ### §309 (ampliación): acciones manuales bloqueadas en recuperación
 
 Con `RECOVERY_WORKER_MODE=true` responden 503 `recovery_blocked`, sin escribir nada: reinicio de la cuenta demo; reenviar reseñas, pedirlas en Google y envíos de campañas, encuestas y anuncios; cambios de suscripción (también el pago manual de la suscripción) en negocios que pagan por Stripe; vaciar datos, anonimizar negocios o inquilinos y fusionar inquilinos; correo directo a un negocio y plan de retención; ejecutar a mano los correos de ciclo de vida y los recordatorios de impago; y reintentar una comunicación. El cobro manual de facturas de inquilinos sigue operativo.
+
+## §310. Recuperación: lecturas que escribían y PDF de facturas (2026-12-30)
+
+`RECOVERY_READ_ONLY` dejaba pasar todos los `GET`, y algunos escriben. El más grave: con `pdf_url` a NULL, descargar una factura generaba el PDF y **sobrescribía el que ya hubiera** en el almacén (la clave es siempre la misma).
+
+- **Una sola regla.** `RECOVERY_READ_ONLY` y `RECOVERY_WORKER_MODE` activan las mismas guardas. El modo de solo lectura ya no permite `/access/verify` ni `/gateway`.
+- **Arranque.** Con cualquiera de las dos, la API exige `ENABLE_WORKERS_IN_API=false`. El worker no arranca con `RECOVERY_READ_ONLY=true` si no tiene también `RECOVERY_WORKER_MODE=true`.
+- **Descargas.** Sin PDF vinculado, la descarga pública y la del área de clientes responden 404 `pdf_not_available`. El ZIP anual y los PDF de anexos y de facturas de suscripción que aún no existen responden 503 `recovery_blocked`.
+- **PDF sin vincular.** Generar una factura cuyo PDF ya está guardado sin vincular da 409 `invoice_pdf_unlinked`. En el worker, el trabajo queda en fallidos, sin reintentos.
+- **Rehacer un PDF** (pago, devolución, anulación) conserva el anterior: con el versionado del bucket si está activo y, si no, con una copia en `<tenant>/invoices-previos/`. Si no se puede copiar, no se escribe.
+- **Consultas.** `GET settings/invoicing-mode` no aplica el cambio programado y `GET settings/saas-billing/redsys` no recalcula los trasteros de más.
+
+Fuera de recuperación nada cambia. **Quedan `GET` con escrituras de menor gravedad sin bloquear**: números de teclado en las listas de credenciales, informes caducados, SEO, propuestas, comisiones, marcas de leído y contadores de clics.
+
+### Volver a vincular un PDF
+
+`pdf_url` a NULL puede ser deliberado: la migración `20270102100000_verifactu_toggle` lo vació en las facturas cuyo PDF llevaba un QR tributario simulado. **Esos PDF no se vuelven a vincular.**
+
+1. Guardar fuera del almacén una copia de cada PDF, con su SHA256, y abrirla.
+2. Preparar `entrada.json`: `[{"tenantId","invoiceId","invoiceNumber","sha256"}]`. Si el PDF es anterior a esa migración y se ha comprobado que no lleva el QR ni la leyenda, añadir `"reviewedWithoutQr": true`.
+3. Simulacro y, si es correcto, aplicar, dentro del contenedor de la API:
+
+```bash
+node dist/scripts/link-invoice-pdf.js entrada.json
+node dist/scripts/link-invoice-pdf.js entrada.json --apply
+```
+
+Solo escribe `invoices.pdf_url`, comprueba en la misma transacción que no cambia nada más y no toca el almacén.

@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto';
+
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NON_CASH_PAYMENT_METHODS, type InvoiceDto } from '@storageos/shared';
 
@@ -9,6 +11,7 @@ import { todayInTimezone } from '../../common/format';
 import { invoiceDownloadKey, invoiceDownloadUrl } from '../../common/invoice-download-token';
 import { loadInvoicePaymentHint, type InvoicePaymentHint } from '../../common/invoice-payment-hint';
 import { IdlePdfBrowser } from '../../common/puppeteer';
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import { HoldedSyncService } from '../accounting/holded-sync.service';
 import { PrismaService } from '../database/prisma.service';
 import { FilesService } from '../files/files.service';
@@ -17,6 +20,14 @@ import { renderInvoiceHtml } from './invoice-pdf-template';
 import { InvoicesService } from './invoices.service';
 
 import type { Env } from '../../config/env.schema';
+
+/** Ya hay un PDF guardado y la factura no lo tiene vinculado (409). */
+export const INVOICE_PDF_UNLINKED = 'invoice_pdf_unlinked';
+
+/** Clave del PDF de una factura en el almacén (siempre la misma). */
+export function invoicePdfKey(tenantId: string, invoiceId: string, invoiceNumber: string): string {
+  return `${tenantId}/invoices/${invoiceId}-${invoiceNumber.replace(/[/\\]/g, '_')}.pdf`;
+}
 
 @Injectable()
 export class InvoicePdfService implements OnModuleDestroy {
@@ -68,6 +79,7 @@ export class InvoicePdfService implements OnModuleDestroy {
     if (invoice.status === 'draft') {
       throw new Error('No se puede generar PDF de un borrador');
     }
+    await this.assertNotOverwritingUnlinked(tenantId, invoice);
     if (invoice.issuedBy === 'holded') {
       // Emitida en Holded: su PDF es el legal (número y QR de Veri*Factu de Holded).
       return this.store(
@@ -301,13 +313,50 @@ export class InvoicePdfService implements OnModuleDestroy {
     }
   }
 
+  /**
+   * En recuperación, un objeto guardado cuya factura no lo tiene vinculado
+   * (`pdf_url` a NULL) puede ser el original: no se sobrescribe. Se resuelve a
+   * mano (`scripts/link-invoice-pdf`). Se comprueba antes de abrir Chromium y
+   * de llamar a Holded.
+   */
+  private async assertNotOverwritingUnlinked(tenantId: string, invoice: InvoiceDto): Promise<void> {
+    if (!recoveryBlocksExternal() || invoice.hasPdf) return;
+    const key = invoicePdfKey(tenantId, invoice.id, invoice.invoiceNumber);
+    if (!(await this.files.objectExists('invoices', key))) return;
+    this.logger.error(`recovery_pdf_unlinked factura ${invoice.id}: ya hay un PDF sin vincular`);
+    throw new ConflictException({
+      code: INVOICE_PDF_UNLINKED,
+      message:
+        'Esta factura ya tiene un PDF guardado que no está vinculado. No se sobrescribe durante la recuperación: hay que revisarlo a mano.',
+    });
+  }
+
+  /**
+   * En recuperación, rehacer un PDF (pagada, devuelta…) conserva el anterior: lo
+   * hace el almacén si guarda versiones y, si no, se copia antes. Si la copia
+   * falla, no se escribe.
+   */
+  private async keepPrevious(tenantId: string, key: string): Promise<void> {
+    if (!recoveryBlocksExternal()) return;
+    if (!(await this.files.objectExists('invoices', key))) return;
+    if (await this.files.keepsVersions('invoices')) return;
+    const name = key.slice(key.lastIndexOf('/') + 1).replace(/\.pdf$/, '');
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    await this.files.copyObject(
+      'invoices',
+      key,
+      `${tenantId}/invoices-previos/${name}/${stamp}-${randomUUID().slice(0, 8)}.pdf`,
+    );
+  }
+
   private async store(
     tenantId: string,
     invoiceId: string,
     invoiceNumber: string,
     pdfBuffer: Uint8Array,
   ): Promise<{ pdfUrl: string }> {
-    const key = `${tenantId}/invoices/${invoiceId}-${invoiceNumber.replace(/[/\\]/g, '_')}.pdf`;
+    const key = invoicePdfKey(tenantId, invoiceId, invoiceNumber);
+    await this.keepPrevious(tenantId, key);
     await this.s3.send(
       new PutObjectCommand({
         Bucket: this.bucket,

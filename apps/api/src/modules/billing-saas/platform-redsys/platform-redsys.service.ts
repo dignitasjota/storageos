@@ -16,7 +16,10 @@ import {
 import { CryptoService } from '../../../common/crypto/crypto.service';
 import { toCents } from '../../../common/money';
 import { assertRecoveryChargeAllowed } from '../../../common/recovery/recovery-charge-guard';
-import { assertRecoveryExternalAllowed } from '../../../common/recovery/recovery-gate';
+import {
+  assertRecoveryExternalAllowed,
+  recoveryBlocksExternal,
+} from '../../../common/recovery/recovery-gate';
 import { claimAlert } from '../../admin/alert-state';
 import { SuperAdminAuditService } from '../../admin/super-admin-audit.service';
 import { AuditService } from '../../auth/audit.service';
@@ -423,8 +426,10 @@ export class PlatformRedsysService {
     // devueltos o, si salió de las remesas, todo lo vencido), y nunca con un
     // adeudo en el banco (se cobraría dos veces). Lo demás lo cobra la remesa.
     let sepaArrears = 0;
+    // En recuperación esta consulta no recalcula los trasteros de más (escribe).
+    const syncUnits = !recoveryBlocksExternal();
     if (sub.billingMode === 'sepa') {
-      const sepaDue = await this.dueFor(tenantId);
+      const sepaDue = await this.dueFor(tenantId, { syncUnits });
       const o = sepaDue?.overdue;
       if (!o || o.pendingAmount <= 0 || o.installments.some((i) => i.inBank)) {
         return { ...base, reason: 'not_manual' };
@@ -434,7 +439,7 @@ export class PlatformRedsysService {
     } else if (sub.billingMode !== 'manual' && sub.billingMode !== 'redsys') {
       return { ...base, reason: 'not_manual' };
     }
-    const due = await this.dueFor(tenantId);
+    const due = await this.dueFor(tenantId, { syncUnits });
     const charge = due ? chargeForPeriods(due, 1) : null;
     if (!due || !charge || charge.gross <= 0) return { ...base, reason: 'free_plan' };
     const now = new Date();

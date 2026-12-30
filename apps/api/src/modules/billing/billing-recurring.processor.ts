@@ -1,7 +1,7 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { DelayedError, Job } from 'bullmq';
+import { DelayedError, Job, UnrecoverableError } from 'bullmq';
 
 import {
   parseRecoveryWorkerPlan,
@@ -15,7 +15,7 @@ import {
 } from '../queues/queues.module';
 
 import { BillingJobsService, type GenerateRecurringJobData } from './billing-jobs.service';
-import { InvoicePdfService } from './invoice-pdf.service';
+import { INVOICE_PDF_UNLINKED, InvoicePdfService } from './invoice-pdf.service';
 
 import type { InvoicePdfRequestedPayload } from './invoices.service';
 
@@ -98,8 +98,17 @@ export class BillingRecurringProcessor extends WorkerHost {
     if (job.name === JOB_BILLING_INVOICE_PDF) {
       const data = job.data as InvoicePdfRequestedPayload;
       // Rehacerlo (pagada, devuelta…) o, si ya lo tiene, no repetirlo.
-      if (data.refresh) await this.pdf.generate(data.tenantId, data.invoiceId);
-      else await this.pdf.ensure(data.tenantId, data.invoiceId);
+      try {
+        if (data.refresh) await this.pdf.generate(data.tenantId, data.invoiceId);
+        else await this.pdf.ensure(data.tenantId, data.invoiceId);
+      } catch (err) {
+        // Hay un PDF sin vincular: reintentar no cambia nada. Queda en fallidos.
+        const body = (err as { response?: { code?: string } }).response;
+        if (body?.code === INVOICE_PDF_UNLINKED) {
+          throw new UnrecoverableError(`${INVOICE_PDF_UNLINKED}: ${data.invoiceId}`);
+        }
+        throw err;
+      }
       return { created: 0 };
     }
     if (job.name !== JOB_BILLING_GENERATE_RECURRING) {

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import JSZip from 'jszip';
 
+import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
 import { InvoicePdfService } from '../billing/invoice-pdf.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
@@ -46,6 +47,8 @@ export class PortalInvoiceExportService {
     customerId: string,
     year: number,
   ): Promise<PortalAnnualInvoicesDto> {
+    // Es un GET, pero genera los PDF que faltan y sube un ZIP.
+    assertRecoveryWriteAllowed('preparar el ZIP de facturas del año');
     if (!Number.isInteger(year) || year < 2000 || year > 2100) {
       throw new BadRequestException({ code: 'invalid_year', message: 'Año no válido' });
     }
