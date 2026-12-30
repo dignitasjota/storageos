@@ -51,6 +51,7 @@ import { pageArgs, type PageRequest } from '../../common/pagination';
 import { invoiceInActivePlan } from '../../common/payment-plan-guard';
 import { tenantPortalLoginUrl } from '../../common/portal-url';
 import { isUniqueViolation } from '../../common/prisma-errors';
+import { assertRecoveryChargeAllowed } from '../../common/recovery/recovery-charge-guard';
 import {
   assertNotInSepaRemittance,
   CHARGEABLE_MANDATE_WHERE,
@@ -4424,6 +4425,10 @@ export class InvoicesService {
                   refundedAfterCents: toCents(newPaymentRefunded),
                 })
               : 0;
+          // Un reembolso por pasarela mueve dinero hacia fuera: en recuperación se
+          // corta antes de la llamada (503, sin cambios). El manual (efectivo,
+          // transferencia) no sale de la app y sigue operativo.
+          assertRecoveryChargeAllowed('devolver un cobro por la pasarela');
           // GoCardless usa su propia API (SEPA, reembolso asíncrono); el resto
           // (Stripe) va por el `PAYMENT_GATEWAY` inyectado.
           const result =
