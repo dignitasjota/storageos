@@ -41,25 +41,43 @@ export function assertRecoveryExternalAllowed(
  * `applyRecoveryBeforeStart`). Antes de eso, en modo recuperación el proceso
  * está vivo pero NO listo.
  */
-let restrictionsApplied = false;
+let restrictionsAppliedAt: number | null = null;
 
-export function markRecoveryRestrictionsApplied(): void {
-  restrictionsApplied = true;
+/** Antigüedad máxima de la última verificación para declarar el worker listo. */
+export const RECOVERY_READY_MAX_AGE_MS = 30_000;
+
+/** Marca que las pausas y el plan se han aplicado y verificado ahora mismo. */
+export function markRecoveryRestrictionsApplied(now: number = Date.now()): void {
+  restrictionsAppliedAt = now;
+}
+
+/**
+ * Retira la marca (p. ej. Redis perdió el estado o no responde). Hasta la
+ * siguiente verificación correcta el worker NO está listo.
+ */
+export function unmarkRecoveryRestrictionsApplied(): void {
+  restrictionsAppliedAt = null;
 }
 
 /** Solo para tests: vuelve al estado inicial. */
 export function resetRecoveryRestrictionsForTests(): void {
-  restrictionsApplied = false;
+  restrictionsAppliedAt = null;
 }
 
 /**
  * Listo para procesar trabajos. En modo normal siempre; en modo recuperación
- * solo con un plan válido Y las restricciones aplicadas.
+ * solo con un plan válido Y una verificación de las restricciones reciente
+ * (≤ RECOVERY_READY_MAX_AGE_MS). Así la marca caduca sola si el vigilante deja
+ * de verificar, sin depender de que alguien la retire.
  */
-export function recoveryWorkerReady(env: NodeJS.ProcessEnv = process.env): boolean {
+export function recoveryWorkerReady(
+  env: NodeJS.ProcessEnv = process.env,
+  now: number = Date.now(),
+): boolean {
   const plan = parseRecoveryWorkerPlan(env);
   if (!plan.active) return true;
-  return plan.valid && restrictionsApplied;
+  if (!plan.valid || restrictionsAppliedAt === null) return false;
+  return now - restrictionsAppliedAt <= RECOVERY_READY_MAX_AGE_MS;
 }
 
 /**

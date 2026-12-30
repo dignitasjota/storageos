@@ -5696,6 +5696,25 @@ Procedimiento para volver a procesar trabajos sin efectos externos no revisados.
 - Facturación: en `billing`, un trabajo no autorizado (`generate-recurring`) no se ejecuta. Se aplaza con `moveToDelayed(ahora + 6 h, token)` y se lanza `DelayedError`. Eso no incrementa `attemptsMade` (confirmado en el Lua de BullMQ 5.76.10). Por eso no agota reintentos ni se marca como fallido o completado.
 - Readiness: `workers:heartbeat` dice que el proceso está vivo. `workers:ready` solo existe con plan válido y pausas aplicadas. `GET /health/worker` devuelve 200 con `ready: true|false`. El healthcheck del contenedor sigue midiendo solo que el proceso está vivo.
 
+### Riesgos cerrados antes de desplegar el worker en producción
+
+- **MQTT**: `MqttLockProvider` no conecta en recuperación (`onModuleInit` no llama a `start`; `start()` lanza `RecoveryBlockedError`). `open`, `ping` y `close` lanzan `RecoveryBlockedError` y no publican nada. Es el único punto del código que crea el cliente (`mqttConnect`).
+- **Puerta de ejecución (preventiva, `apps/api/src/modules/queues/recovery-job-gate.ts`)**: antes de cada trabajo de cualquier `@Processor`, el worker lee `recovery:plan` en Redis. Si falta, no coincide, la cola o el trabajo no están autorizados, o Redis no responde, el trabajo NO se ejecuta: se aplaza 6 h con `moveToDelayed` (sin consumir `attemptsMade`) y se lanza `DelayedError`. Se instala con `BullModule.workerClass` ANTES de crear la aplicación Nest, así cubre todos los procesadores sin tocarlos.
+- **Vigilancia (segunda capa, `recovery-watchdog.ts`)**: cada 15 s verifica el plan y las pausas de las colas no autorizadas, reaplica el plan si falta algo y retira la readiness si Redis no responde. `workers:ready` usa una verificación de menos de 30 s. Un marcador `recovery:paused-by-us:*` perdido NO se repone: la cola queda pausada y, al salir del modo, la reanuda una persona.
+
+### Verificación aislada (Redis real, base 13, sin FLUSHDB)
+
+```
+docker run -d --name storageos-recovery-test-redis -p 127.0.0.1:16379:6379 redis:7-alpine
+cd apps/api
+RECOVERY_TEST_REDIS_PORT=16379 npx jest --config test/jest-e2e.config.js test/recovery/recovery-gate-redis
+RECOVERY_TEST_REDIS_PORT=16379 npx jest --config test/jest-e2e.config.js test/recovery/recovery-redis
+npx jest src/modules/queues src/modules/access/providers src/common/recovery
+docker rm -f storageos-recovery-test-redis
+```
+
+La prueba `recovery-gate-redis` cubre: (a) plan borrado con trabajos encolados, (b) Redis vacío (`workers:*`, `bull:*:meta`, `recovery:*`) con el worker vivo, (c) marcadores desaparecidos y (d) reinicio tras el borrado. En todas, cero ejecuciones no autorizadas y `attemptsMade` = 0. Un control sin puerta ejecuta la cola no pausada, así que la prueba sí detecta la ejecución indebida.
+
 ### Caducidad de 48 h (colas caducables)
 
 Caducan a las 48 h contando desde `timestamp + delay`: `dunning` (execute-action), `payments` (auto-charge), `email` (todo), `communications` (dispatch) y `automations` (run). Lo que caduca se descarta sin ejecutarse y queda trazado: auto-charge en la auditoría del negocio y las automatizaciones en su registro de ejecuciones (ambos en BD), comunicaciones y correo en BD (`status='failed'` con el motivo), dunning en el registro del trabajo BullMQ. Las demás colas no caducan (`billing`, `verifactu`, `reports`, `webhooks`, `seo*`). `telegram` descarta por su cuenta a las 6 h.

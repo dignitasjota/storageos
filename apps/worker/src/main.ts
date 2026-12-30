@@ -19,6 +19,8 @@ import { NestFactory } from '@nestjs/core';
 import { Logger } from 'nestjs-pino';
 
 import { applyRecoveryBeforeStart } from '../../api/src/modules/queues/recovery-queue-control';
+import { installRecoveryWorkerGate } from '../../api/src/modules/queues/recovery-job-gate';
+import { startRecoveryWatchdog } from '../../api/src/modules/queues/recovery-watchdog';
 
 import { startWatchdog } from './watchdog';
 import { WorkerModule } from './worker.module';
@@ -42,6 +44,11 @@ async function bootstrap(): Promise<void> {
   // pueden aplicar, el proceso no arranca y no procesa nada. En modo normal
   // solo deshace las pausas que este mismo modo hubiera dejado.
   await applyRecoveryBeforeStart(process.env, { log: (msg) => console.log(msg) });
+  // Puerta de ejecución (primera capa, preventiva): se instala ANTES de crear la
+  // aplicación, porque los Worker de BullMQ se crean al arrancar sus módulos.
+  // Vigilancia periódica (segunda capa) y readiness. En modo normal no hacen nada.
+  installRecoveryWorkerGate(process.env, (msg) => console.log(msg));
+  startRecoveryWatchdog(process.env, (msg) => console.log(msg));
 
   const app = await NestFactory.createApplicationContext(WorkerModule, {
     bufferLogs: true,

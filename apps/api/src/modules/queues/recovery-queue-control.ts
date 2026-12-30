@@ -32,6 +32,24 @@ export function recoveryPauseMarkerKey(queue: WorkerQueueName): string {
   return `recovery:paused-by-us:${queue}`;
 }
 
+/**
+ * Clave del PLAN aplicado: contiene la allowlist que las pausas y el gate de
+ * ejecución (`recovery-job-gate.ts`) deben respetar. Se escribe SIEMPRE después
+ * de aplicar las pausas. Si desaparece (Redis vacío, flush parcial), el gate
+ * deniega cualquier trabajo hasta que el plan vuelva a escribirse.
+ */
+export const RECOVERY_PLAN_KEY = 'recovery:plan';
+
+/**
+ * Sello determinista del plan activo y válido (allowlist ordenada). `null` si
+ * no hay plan de recuperación válido. Función pura: el gate y el escritor la
+ * calculan igual.
+ */
+export function recoveryPlanStamp(plan: RecoveryPlan): string | null {
+  if (!plan.active || !plan.valid) return null;
+  return JSON.stringify({ v: 1, allowlist: [...plan.allowedQueues].sort() });
+}
+
 export interface QueueState {
   queue: WorkerQueueName;
   /** La cola está pausada ahora mismo en Redis (por cualquiera). */
@@ -134,6 +152,11 @@ export async function applyRecoveryQueuePlan(
       if (action.setMarker) await client.set(key, new Date().toISOString());
       if (action.clearMarker) await client.del(key);
     }
+    // El plan se escribe al final: nunca antes de que las pausas estén aplicadas.
+    const stamp = recoveryPlanStamp(plan);
+    const client = await queues[0]!.client;
+    if (stamp) await client.set(RECOVERY_PLAN_KEY, stamp);
+    else await client.del(RECOVERY_PLAN_KEY);
     return result;
   } finally {
     await Promise.all(queues.map((queue) => queue.close()));

@@ -2,7 +2,17 @@ import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@ne
 import { ConfigService } from '@nestjs/config';
 import { type MqttClient, connect as mqttConnect } from 'mqtt';
 
-import { LockProvider, type OpenLockArgs, type OpenLockResult } from './lock-provider';
+import {
+  assertRecoveryExternalAllowed,
+  recoveryBlocksExternal,
+} from '../../../common/recovery/recovery-gate';
+
+import {
+  LockProvider,
+  type OpenLockArgs,
+  type OpenLockResult,
+  type PingLockResult,
+} from './lock-provider';
 
 import type { Env } from '../../../config/env.schema';
 
@@ -46,6 +56,12 @@ export class MqttLockProvider extends LockProvider implements OnModuleInit, OnMo
       this.logger.log('[mqtt] LOCK_PROVIDER != mqtt; no se conecta al broker');
       return;
     }
+    // Modo recuperación: no se conecta. Queda en estado bloqueado y registrado;
+    // start() lanzaría RecoveryBlockedError si alguien lo llamara directamente.
+    if (recoveryBlocksExternal()) {
+      this.logger.warn('[mqtt] modo recuperación activo: broker MQTT bloqueado, no se conecta');
+      return;
+    }
     await this.start();
   }
 
@@ -54,6 +70,9 @@ export class MqttLockProvider extends LockProvider implements OnModuleInit, OnMo
   }
 
   async start(): Promise<void> {
+    // Guarda propia: ningún camino abre el cliente en recuperación (start es
+    // público y se podría llamar sin pasar por onModuleInit).
+    assertRecoveryExternalAllowed('el broker MQTT');
     try {
       this.client = mqttConnect(this.brokerUrl, {
         ...(this.username ? { username: this.username } : {}),
@@ -72,6 +91,17 @@ export class MqttLockProvider extends LockProvider implements OnModuleInit, OnMo
     }
   }
 
+  /** Sin comprobación de conexión por MQTT: en recuperación se bloquea igual. */
+  override async ping(_args: OpenLockArgs): Promise<PingLockResult> {
+    assertRecoveryExternalAllowed('la comprobación MQTT de un equipo');
+    return { supported: false, online: false };
+  }
+
+  override async close(_args: OpenLockArgs): Promise<OpenLockResult> {
+    assertRecoveryExternalAllowed('el cierre MQTT de un equipo');
+    return { dispatched: false, message: 'close_not_supported' };
+  }
+
   async stop(): Promise<void> {
     if (this.client) {
       await new Promise<void>((resolve) => {
@@ -81,7 +111,9 @@ export class MqttLockProvider extends LockProvider implements OnModuleInit, OnMo
     }
   }
 
+  /** Cerrojo: en recuperación lanza RecoveryBlockedError; nunca publica. */
   async open(args: OpenLockArgs): Promise<OpenLockResult> {
+    assertRecoveryExternalAllowed(`la apertura MQTT de ${args.deviceId}`);
     if (!this.client || !this.client.connected) {
       this.logger.warn(`[mqtt] no conectado, comando NO enviado a ${args.deviceId}`);
       return { dispatched: false, message: 'broker no conectado' };
