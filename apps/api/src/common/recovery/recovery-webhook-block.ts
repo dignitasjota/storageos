@@ -20,7 +20,7 @@ import type { NextFunction, Request, Response } from 'express';
  * así que también se cortan aquí (ver docs/DEPLOYMENT.md §309).
  */
 const BLOCKED_CALLBACK_PATH =
-  /^\/(v1\/)?webhooks\/(stripe|stripe-connect|gocardless|redsys|whatsapp|email-inbound|email-events|telegram|cameras)(\/|$)/;
+  /^\/(v1\/)?webhooks\/(stripe|stripe-connect|gocardless|redsys|whatsapp|email-inbound|email-events|telegram|cameras)(\/|$)/i;
 
 export const RECOVERY_WEBHOOK_RETRY_AFTER_SECONDS = 3600;
 

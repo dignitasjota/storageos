@@ -38,7 +38,10 @@ import { emailEquals, sameEmail, withSameEmail } from '../../common/insensitive-
 import { applyMarketingOptOutByEmail } from '../../common/marketing/opt-out';
 import { planInstallmentDue, type PlanInstallmentDue } from '../../common/payment-plan-guard';
 import { withWildcardSubdomains } from '../../common/platform-subdomains';
-import { assertRecoveryChargeAllowed } from '../../common/recovery/recovery-charge-guard';
+import {
+  assertRecoveryChargeAllowed,
+  assertRecoveryWriteAllowed,
+} from '../../common/recovery/recovery-charge-guard';
 import { escapeHtml, tenantEmailShell } from '../../common/tenant-email-layout';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { tenantPublicUrl } from '../../common/tenant-web-origin';
@@ -408,6 +411,7 @@ export class PortalService {
         message: 'El inquilino no tiene email',
       });
     }
+    assertRecoveryWriteAllowed('enviar el acceso al área de clientes por correo');
     const { url, expiresAt } = await this.issueStaffMagicLink(tenantId, customerId);
     const base = this.portalBaseUrl(tenant);
     const loginUrl =

@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import { assertRecoveryWriteAllowed } from '../../../common/recovery/recovery-charge-guard';
 import { AuditService } from '../../auth/audit.service';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 
@@ -228,6 +229,8 @@ export class StripeConnectService {
    * la tarjeta se cobraba con Stripe, vuelve a Redsys (o a nada).
    */
   async disconnect(tenantId: string, userId: string): Promise<StripeConnectStatusDto> {
+    // Da de baja los métodos guardados en esa cuenta (también domiciliaciones).
+    assertRecoveryWriteAllowed('desconectar la cuenta de Stripe');
     const account = await this.admin.tenantStripeAccount.findUnique({ where: { tenantId } });
     if (account) {
       await this.admin.$transaction([

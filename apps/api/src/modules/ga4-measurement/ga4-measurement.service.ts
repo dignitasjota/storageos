@@ -26,6 +26,7 @@ import {
   PLATFORM_TENANT_REGISTERED,
   type PlatformTenantRegisteredEvent,
 } from '../../common/platform-lead-events';
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import { TENANT_OWNER_VERIFIED } from '../auth/auth.service';
 import {
   DOMAIN_EVENTS,
@@ -355,6 +356,8 @@ export class Ga4MeasurementService {
    * estado en que queda.
    */
   async dispatch(id: string, now = new Date()): Promise<string | null> {
+    // Recuperación: queda pendiente, sin gastar intentos.
+    if (recoveryBlocksExternal()) return null;
     const claimed = await this.admin.ga4MeasurementEvent.updateMany({
       where: { id, status: 'pending', nextAttemptAt: { lte: now } },
       data: { status: 'sending', claimedAt: now },

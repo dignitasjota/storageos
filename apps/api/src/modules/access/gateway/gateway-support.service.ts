@@ -15,6 +15,7 @@ import {
 } from '@storageos/shared';
 
 import { assertFacilityAllowed } from '../../../common/facility-scope';
+import { assertRecoveryWriteAllowed } from '../../../common/recovery/recovery-charge-guard';
 import { claimAlert } from '../../admin/alert-state';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { PrismaService } from '../../database/prisma.service';
@@ -144,6 +145,8 @@ export class GatewaySupportService {
     credentialId: string,
     facilityScope: string[] | null,
   ): Promise<{ queued: number }> {
+    // Desbloquear un código es reactivarlo: no durante la recuperación.
+    assertRecoveryWriteAllowed('desbloquear un código en los terminales');
     const now = new Date();
     const created = await this.prisma.withTenant(async (tx) => {
       const credential = await tx.accessCredential.findFirst({

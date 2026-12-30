@@ -51,7 +51,10 @@ import { pageArgs, type PageRequest } from '../../common/pagination';
 import { invoiceInActivePlan } from '../../common/payment-plan-guard';
 import { tenantPortalLoginUrl } from '../../common/portal-url';
 import { isUniqueViolation } from '../../common/prisma-errors';
-import { assertRecoveryChargeAllowed } from '../../common/recovery/recovery-charge-guard';
+import {
+  assertRecoveryChargeAllowed,
+  assertRecoveryWriteAllowed,
+} from '../../common/recovery/recovery-charge-guard';
 import {
   assertNotInSepaRemittance,
   CHARGEABLE_MANDATE_WHERE,
@@ -1425,6 +1428,8 @@ export class InvoicesService {
           'Con Holded como sistema de facturación, rectifica por diferencias (Holded no emite sustitutivas desde la app)',
       });
     }
+    // Antes de reservar la factura: una llamada bloqueada la dejaría «en emisión».
+    assertRecoveryWriteAllowed('emitir la factura en Holded');
     const cfg = await this.holdedSettings.resolveIssuing(tenantId);
     if ('reason' in cfg) {
       throw new BadRequestException({ code: 'holded_issuing_not_ready', message: cfg.reason });

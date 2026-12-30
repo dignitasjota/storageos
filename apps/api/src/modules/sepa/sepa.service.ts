@@ -36,6 +36,7 @@ import { subtractAmounts, toCents } from '../../common/money';
 import { isUniqueViolation } from '../../common/prisma-errors';
 import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
 import { assertRecoveryChargeAllowed } from '../../common/recovery/recovery-charge-guard';
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import { assertCollectionDate } from '../../common/sepa-mandate/collection-date';
 import {
   parseStoredDocument,
@@ -800,6 +801,7 @@ export class SepaService {
   }
 
   async cancelMandate(tenantId: string, id: string, scope?: FacilityScope): Promise<void> {
+    assertRecoveryWriteAllowed('cancelar un mandato SEPA');
     await this.visibleMandate(tenantId, id, scope);
     await this.prisma.withTenant(
       (tx) => tx.sepaMandate.updateMany({ where: { id, tenantId }, data: { status: 'cancelled' } }),
@@ -828,7 +830,8 @@ export class SepaService {
         today,
       ),
     );
-    if (expired.length > 0) {
+    // Recuperación: se excluyen del cobro, pero el mandato no se modifica.
+    if (expired.length > 0 && !recoveryBlocksExternal()) {
       await this.prisma.withTenant(
         (tx) =>
           tx.sepaMandate.updateMany({

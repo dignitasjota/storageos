@@ -8,7 +8,10 @@ import {
 import { ConfigService } from '@nestjs/config';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
-import { assertRecoveryChargeAllowed } from '../../common/recovery/recovery-charge-guard';
+import {
+  assertRecoveryChargeAllowed,
+  assertRecoveryWriteAllowed,
+} from '../../common/recovery/recovery-charge-guard';
 import { AuditService } from '../auth/audit.service';
 import { PrismaService } from '../database/prisma.service';
 
@@ -290,6 +293,10 @@ export class PaymentMethodsService {
         code: 'payment_method_not_found',
         message: 'Metodo no encontrado',
       });
+    }
+    // Una domiciliación (Stripe o GoCardless) es un mandato: no se da de baja.
+    if (existing.type === 'sepa_debit') {
+      assertRecoveryWriteAllowed('dar de baja un mandato SEPA guardado como método de pago');
     }
     await this.prisma.withTenant(
       (tx) =>

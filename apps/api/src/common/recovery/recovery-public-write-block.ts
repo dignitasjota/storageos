@@ -5,32 +5,58 @@ import { recoveryBlocksExternal } from './recovery-gate';
 import type { NextFunction, Request, Response } from 'express';
 
 /**
- * Escrituras públicas (sin sesión) que disparan avisos al equipo, eventos de
- * dominio con listeners (automatizaciones, notificaciones, correos) o acciones
- * comerciales. En recuperación se cortan antes de leer el cuerpo.
+ * Escrituras sin sesión de personal (públicas y del área de clientes) que
+ * disparan comunicaciones, automatizaciones, avisos, llamadas externas o
+ * acciones físicas. En recuperación se cortan antes de leer el cuerpo y de
+ * escribir nada (503). Inventario y decisión por endpoint en
+ * docs/DEPLOYMENT.md §309.
  *
- * Decisión por endpoint (ver docs/DEPLOYMENT.md, recuperación):
- *  - POST /public/support-rating/:token   → valoración de soporte (aviso al admin).
- *  - POST /public/platform-nps/:token     → NPS (evento nps.low_score y avisos).
- *  - POST /public/reviews/:token          → reseña (review_submitted → automatizaciones).
- *  - GET  /public/campaign-click/:token   → clic de campaña (redirige y registra).
- *  - GET  /public/offers/:id/open         → apertura de propuesta (avisa al comercial).
- *  - GET  /public/sales/:id/open          → apertura de propuesta comercial (idem).
- *  - POST /public/sepa-mandates/:token/sign → firma de mandato nuevo.
- *
- * El alta de mandato y su firma ya tienen guarda en el servicio; esta capa
- * evita además tocar el cuerpo. Lo que NO se bloquea: la baja de comunicaciones
- * (solo marca preferencia en BD, sin comunicación externa) y las lecturas.
+ * Express no distingue mayúsculas y admite la barra final: los patrones usan
+ * la bandera `i` y `/?` para que no se puedan esquivar así.
  */
 const PUBLIC_WRITE_BLOCKED: ReadonlyArray<{ method: string; path: RegExp }> = [
-  { method: 'POST', path: /^\/(v1\/)?public\/support-rating\/[^/]+$/ },
-  { method: 'POST', path: /^\/(v1\/)?public\/platform-nps\/[^/]+$/ },
-  { method: 'POST', path: /^\/(v1\/)?public\/reviews\/[^/]+$/ },
-  { method: 'GET', path: /^\/(v1\/)?public\/campaign-click\/[^/]+$/ },
-  { method: 'GET', path: /^\/(v1\/)?public\/offers\/[^/]+\/open$/ },
-  { method: 'GET', path: /^\/(v1\/)?public\/sales\/[^/]+\/open$/ },
-  { method: 'POST', path: /^\/(v1\/)?public\/sepa-mandates\/[^/]+\/sign$/ },
+  { method: 'POST', path: /^\/(v1\/)?public\/support-rating\/[^/]+\/?$/i },
+  { method: 'POST', path: /^\/(v1\/)?public\/platform-nps\/[^/]+\/?$/i },
+  { method: 'POST', path: /^\/(v1\/)?public\/reviews\/[^/]+\/?$/i },
+  { method: 'GET', path: /^\/(v1\/)?public\/campaign-click\/[^/]+\/?$/i },
+  { method: 'GET', path: /^\/(v1\/)?public\/offers\/[^/]+\/open\/?$/i },
+  { method: 'GET', path: /^\/(v1\/)?public\/sales\/[^/]+\/open\/?$/i },
+  { method: 'POST', path: /^\/(v1\/)?public\/sepa-mandates\/[^/]+\/sign\/?$/i },
+  // Alta de negocios nuevos (bienvenida, leads de la plataforma, conversiones).
+  { method: 'POST', path: /^\/(v1\/)?auth\/register\/?$/i },
+  // Captación: contactos, leads, reservas, lista de espera y chat con IA.
+  { method: 'POST', path: /^\/(v1\/)?platform-contact\/?$/i },
+  { method: 'POST', path: /^\/(v1\/)?public\/landing\/[^/]+\/contact\/?$/i },
+  { method: 'POST', path: /^\/(v1\/)?public\/landing\/[^/]+\/(promo|blog)\/[^/]+\/lead\/?$/i },
+  {
+    method: 'POST',
+    path: /^\/(v1\/)?public\/landing\/[^/]+\/chat(\/(stream|handoff|contact|book|new|feedback))?\/?$/i,
+  },
+  { method: 'POST', path: /^\/(v1\/)?public\/widget\/[^/]+\/leads\/?$/i },
+  { method: 'POST', path: /^\/(v1\/)?public\/move-in\/book\/[^/]+(\/lead)?\/?$/i },
+  { method: 'POST', path: /^\/(v1\/)?public\/waitlist\/[^/]+\/?$/i },
+  { method: 'POST', path: /^\/(v1\/)?public\/waitlist\/interest\/[^/]+\/?$/i },
 ];
+
+/**
+ * Área de clientes: se deniega TODA escritura salvo esta lista (entrada y
+ * recuperación de acceso, preferencias sin efectos y lo necesario para leer y
+ * firmar). Un endpoint nuevo queda bloqueado mientras no se añada aquí.
+ */
+const PORTAL_PATH = /^\/(v1\/)?portal(\/|$)/i;
+const PORTAL_WRITE_ALLOWED: ReadonlyArray<RegExp> = [
+  /^\/(v1\/)?portal\/login\/(request|consume|password|forgot|reset)\/?$/i,
+  /^\/(v1\/)?portal\/me\/(password|logout)\/?$/i,
+  /^\/(v1\/)?portal\/me\/session\/renew\/?$/i,
+  /^\/(v1\/)?portal\/me\/sessions\/close-all\/?$/i,
+  /^\/(v1\/)?portal\/email-change\/confirm\/?$/i,
+  /^\/(v1\/)?portal\/me\/push\/(subscribe|unsubscribe)\/?$/i,
+  /^\/(v1\/)?portal\/me\/(preferences|interest)\/?$/i,
+  /^\/(v1\/)?portal\/me\/(contracts|annexes)\/[^/]+\/sign-link\/?$/i,
+  /^\/(v1\/)?portal\/me\/contracts\/[^/]+\/general-terms\/?$/i,
+  /^\/(v1\/)?portal\/me\/units\/[^/]+\/quote\/?$/i,
+];
+const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 export const RECOVERY_PUBLIC_WRITE_RETRY_AFTER_SECONDS = 3600;
 
@@ -38,6 +64,9 @@ const logger = new Logger('RecoveryPublicWriteGuard');
 
 export function isRecoveryBlockedPublicWrite(method: string, path: string): boolean {
   const m = method.toUpperCase();
+  if (WRITE_METHODS.has(m) && PORTAL_PATH.test(path)) {
+    return !PORTAL_WRITE_ALLOWED.some((r) => r.test(path));
+  }
   return PUBLIC_WRITE_BLOCKED.some((r) => r.method === m && r.path.test(path));
 }
 

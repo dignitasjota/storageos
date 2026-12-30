@@ -19,9 +19,9 @@ import type { NextFunction, Request, Response } from 'express';
  *
  * 503 con `Retry-After`. Nunca 200 falso ni registro de la petición.
  */
-const GATEWAY_POST = /^\/(v1\/)?gateway(\/|$)/;
-const GATEWAY_GET_BLOCKED = /^\/(v1\/)?gateway\/(maintenance(\/|$)|releases\/)/;
-const HEARTBEAT = /^\/(v1\/)?access\/heartbeat$/;
+const GATEWAY_POST = /^\/(v1\/)?gateway(\/|$)/i;
+const GATEWAY_GET_BLOCKED = /^\/(v1\/)?gateway\/(maintenance(\/|$)|releases\/)/i;
+const HEARTBEAT = /^\/(v1\/)?access\/heartbeat\/?$/i;
 
 export const RECOVERY_ACCESS_RETRY_AFTER_SECONDS = 3600;
 

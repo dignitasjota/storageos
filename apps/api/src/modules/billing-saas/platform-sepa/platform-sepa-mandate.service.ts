@@ -512,6 +512,7 @@ export class PlatformSepaMandateService {
     tenantId: string,
     opts: { by: 'tenant' | 'admin'; userId?: string | null; reason?: string } = { by: 'tenant' },
   ): Promise<void> {
+    assertRecoveryWriteAllowed('cancelar el mandato SEPA de la plataforma');
     const sub = await this.admin.tenantSubscription.findUnique({
       where: { tenantId },
       select: { billingMode: true, status: true, stripeSubscriptionId: true },

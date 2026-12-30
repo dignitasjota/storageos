@@ -17,6 +17,7 @@ import {
 import { formatDateLong, formatEur, todayInTimezone } from '../../../common/format';
 import { toCents } from '../../../common/money';
 import { assertRecoveryChargeAllowed } from '../../../common/recovery/recovery-charge-guard';
+import { recoveryBlocksExternal } from '../../../common/recovery/recovery-gate';
 import { assertCollectionDate } from '../../../common/sepa-mandate/collection-date';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { isRejectedStatus, parsePain002 } from '../../sepa/sepa-pain002';
@@ -216,7 +217,8 @@ export class PlatformSepaRemittanceService {
         today,
       ),
     );
-    if (expired.length === 0) return 0;
+    // Recuperación: los mandatos existentes no se modifican.
+    if (expired.length === 0 || recoveryBlocksExternal()) return 0;
     const { count } = await this.admin.platformSepaMandate.updateMany({
       where: { id: { in: expired.map((m) => m.id) }, status: 'active' },
       data: { status: 'expired', cancelledAt: now, cancelledBy: 'system' },

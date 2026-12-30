@@ -30,6 +30,7 @@ import { assertFacilityAllowed, resolveFacilityFilter } from '../../common/facil
 import { formatDateLong, todayInTimezone } from '../../common/format';
 import { insensitiveContains, literalContains } from '../../common/insensitive-match';
 import { type PageRequest, pageArgs, toPage } from '../../common/pagination';
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import { tenantFeatures } from '../../common/tenant-features';
 import { unitHeldByOther } from '../../common/unit-holds';
 import { AccessCredentialsService } from '../access/access-credentials.service';
@@ -605,7 +606,8 @@ export class UnitCessionsService {
 
     // Acceso para la persona: solo con control de accesos. El código no se
     // envía a nadie; se ve en la ficha del trastero.
-    if (features.includes('access_control')) {
+    // En recuperación el trastero se cede sin emitir el código (se crea después).
+    if (features.includes('access_control') && !recoveryBlocksExternal()) {
       const credential = await this.credentials.createForCession({
         tenantId,
         userId: user.sub,

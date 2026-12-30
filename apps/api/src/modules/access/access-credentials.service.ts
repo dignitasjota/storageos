@@ -632,6 +632,7 @@ export class AccessCredentialsService {
     /** Acceso de un contrato que aún no ha empezado. */
     validFrom?: Date | null;
   }): Promise<AccessCredentialWithSecretDto> {
+    assertRecoveryWriteAllowed('crear una credencial de acceso');
     const input = args.input;
     await this.assertCustomerInScope(args.tenantId, input.customerId, args.facilityScope);
     const isInternal = args.userId === null;
@@ -725,6 +726,7 @@ export class AccessCredentialsService {
     meta: RequestMeta;
     facilityScope?: string[] | null;
   }): Promise<AccessCredentialDto> {
+    assertRecoveryWriteAllowed('crear una credencial facial');
     const input = args.input;
     await this.assertCustomerInScope(args.tenantId, input.customerId, args.facilityScope);
     const scope =
@@ -775,6 +777,10 @@ export class AccessCredentialsService {
     /** Uso interno: lo pide la cesión del trastero (su acceso). */
     fromCession?: boolean;
   }): Promise<AccessCredentialDto> {
+    // Renombrar sí; ampliar alcance, horario o caducidad no.
+    if (Object.entries(args.input).some(([key, v]) => key !== 'label' && v !== undefined)) {
+      assertRecoveryWriteAllowed('cambiar el alcance o la caducidad de una credencial');
+    }
     const existing = await this.findOrThrow(args.tenantId, args.id, args.facilityScope);
     this.assertNotCession(existing, args.fromCession);
     const data: Prisma.AccessCredentialUncheckedUpdateInput = {};
@@ -834,6 +840,7 @@ export class AccessCredentialsService {
     /** Uso interno: lo pide la cesión del trastero (su acceso). */
     fromCession?: boolean;
   }): Promise<AccessCredentialWithSecretDto> {
+    assertRecoveryWriteAllowed('rotar una credencial de acceso');
     const existing = await this.findOrThrow(args.tenantId, args.id, args.facilityScope);
     this.assertNotCession(existing, args.fromCession);
     if (existing.status === ('revoked' as AccessCredentialStatus)) {
@@ -978,6 +985,7 @@ export class AccessCredentialsService {
     /** Uso interno: lo pide la cesión del trastero (su acceso). */
     fromCession?: boolean;
   }): Promise<AccessCredentialDto[]> {
+    assertRecoveryWriteAllowed('reactivar una credencial de acceso');
     if (!args.id && !args.customerId) {
       throw new ConflictException({
         code: 'resume_target_required',
@@ -1349,6 +1357,7 @@ export class AccessCredentialsService {
     /** Acceso 24 h: salta el toque de queda del local. */
     bypassCurfew?: boolean;
   }): Promise<AccessCredentialWithSecretDto> {
+    assertRecoveryWriteAllowed('crear el acceso de una cesión');
     const pin = await this.resolveUniquePin(args.tenantId, undefined);
     const secretHash = await argonHash(pin);
     const created = await this.prisma.withTenant(
@@ -1439,6 +1448,7 @@ export class AccessCredentialsService {
     /** Uso interno: de dónde sale (queda en `metadata.source`). */
     source?: string;
   }): Promise<AccessCredentialWithSecretDto> {
+    assertRecoveryWriteAllowed('crear un acceso temporal');
     const { input } = args;
     for (const id of input.allowedFacilityIds) assertFacilityAllowed(args.facilityScope, id);
     let secret: Pick<
@@ -2212,6 +2222,7 @@ export class AccessCredentialsService {
     facilityScope?: string[] | null;
     meta: RequestMeta;
   }): Promise<VisitorPinDto> {
+    assertRecoveryWriteAllowed('crear un PIN de visita');
     const facility = await this.prisma.withTenant(
       (tx) =>
         tx.facility.findFirst({

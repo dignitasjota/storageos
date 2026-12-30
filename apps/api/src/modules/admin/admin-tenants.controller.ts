@@ -73,6 +73,7 @@ import {
 import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../common/decorators/public.decorator';
+import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
 import { BillingSaasService } from '../billing-saas/billing-saas.service';
 import { PlatformSepaMandateService } from '../billing-saas/platform-sepa/platform-sepa-mandate.service';
 
@@ -627,6 +628,8 @@ export class AdminTenantsController {
     @Body() body: AdminCancelPlatformSepaMandateDto,
     @Req() req: Request,
   ): Promise<{ cancelled: true }> {
+    // Antes de cambiar el modo de cobro: el mandato existente no se toca.
+    assertRecoveryWriteAllowed('cancelar el mandato SEPA de un negocio');
     const meta = extractMeta(req);
     const sub = await this.saasBilling.getBillingModeOf(id);
     if (sub === 'sepa') await this.saasBilling.setBillingMode(id, 'manual');

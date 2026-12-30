@@ -2,6 +2,8 @@ import { BadRequestException, Injectable, Logger, NotFoundException } from '@nes
 
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { todayInTimezone } from '../../common/format';
+import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import { holdedRejected } from '../accounting/holded-sync.service';
 import { HoldedClient, type HoldedLine } from '../accounting/holded.client';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -226,6 +228,8 @@ export class PlatformHoldedService {
 
   /** Copia una factura de suscripción si la integración está lista. Nunca lanza. */
   async pushBestEffort(invoiceId: string): Promise<void> {
+    // Recuperación: queda pendiente; «Enviar pendientes» la manda después.
+    if (recoveryBlocksExternal()) return;
     try {
       const cfg = await this.resolve();
       if (!cfg) return;
@@ -238,6 +242,7 @@ export class PlatformHoldedService {
 
   /** Envía lo pendiente: facturas, rectificativas, aprobaciones y cobros (hasta 50). */
   async backfill(): Promise<{ synced: number }> {
+    assertRecoveryWriteAllowed('enviar pendientes a Holded');
     const cfg = await this.resolve();
     if (!cfg) {
       throw new BadRequestException({

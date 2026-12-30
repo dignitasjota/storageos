@@ -14,6 +14,7 @@ import { rentTax } from '@storageos/shared';
 import { assertFacilityAllowed, resolveFacilityFilter } from '../../common/facility-scope';
 import { insensitiveEquals } from '../../common/insensitive-match';
 import { withWildcardSubdomains } from '../../common/platform-subdomains';
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import { tenantPublicUrl } from '../../common/tenant-web-origin';
 import {
   noLiveReservationWhere,
@@ -767,6 +768,8 @@ export class WaitlistService {
     unitId: string,
     forcedEntryId?: string,
   ): Promise<boolean> {
+    // Recuperación: sin aviso posible, nadie de la cola recibe el hueco ni se guarda el trastero.
+    if (recoveryBlocksExternal()) return false;
     const holdToken = randomBytes(24).toString('base64url');
     const { waitlistHoldHours: hours } = await this.admin.tenant.findUniqueOrThrow({
       where: { id: tenantId },

@@ -2,6 +2,8 @@ import { BadRequestException, Injectable, Logger, NotFoundException } from '@nes
 import { OnEvent } from '@nestjs/event-emitter';
 import { billToParty, NON_CASH_PAYMENT_METHODS } from '@storageos/shared';
 
+import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import {
   DOMAIN_EVENTS,
   type DomainEventPayload,
@@ -150,6 +152,7 @@ export class HoldedSyncService {
       select: { issuedBy: true },
     });
     if (inv?.issuedBy === 'holded') {
+      if (recoveryBlocksExternal()) return;
       // Emitida por Holded: los cobros van a esa factura con la clave de emisión.
       const cfg = await this.settings.resolveIssuing(payload.tenantId);
       if ('reason' in cfg) return;
@@ -188,6 +191,7 @@ export class HoldedSyncService {
    * queda para la siguiente.
    */
   async backfill(tenantId: string): Promise<{ synced: number; remaining: number }> {
+    assertRecoveryWriteAllowed('enviar pendientes a Holded');
     const [cfg, issuing] = await Promise.all([
       this.settings.resolve(tenantId),
       this.settings.resolveIssuing(tenantId),
@@ -890,6 +894,11 @@ export class HoldedSyncService {
     throwOnError: boolean,
     op: (cfg: HoldedResolved) => Promise<void>,
   ): Promise<void> {
+    // Recuperación: nada de reservas ni llamadas a Holded; queda pendiente.
+    if (recoveryBlocksExternal()) {
+      if (throwOnError) assertRecoveryWriteAllowed('enviar a Holded');
+      return;
+    }
     const cfg = await this.settings.resolve(tenantId);
     if ('reason' in cfg) {
       if (throwOnError) {
