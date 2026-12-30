@@ -30,6 +30,7 @@ import {
 } from '../../common/marketing/platform-unsubscribe';
 import { unsubscribeKey } from '../../common/marketing/unsubscribe-token';
 import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { JOB_EMAIL_SEND, QUEUE_EMAIL } from '../queues/queue-names';
 
@@ -350,6 +351,7 @@ export class PlatformNpsService {
    * ya no está activo, y no vuelve a recordar a nadie.
    */
   async sendReminders(now = new Date()): Promise<number> {
+    if (recoveryBlocksExternal()) return 0;
     const surveys = await this.admin.platformNpsSurvey.findMany({
       where: { status: 'sent', reminderDays: { not: null } },
       select: { id: true, question: true, reminderDays: true },
@@ -412,6 +414,7 @@ export class PlatformNpsService {
    * meses ni si su ronda anterior de esta encuesta sigue reciente.
    */
   async runContinuous(now = new Date()): Promise<number> {
+    if (recoveryBlocksExternal()) return 0;
     const surveys = await this.admin.platformNpsSurvey.findMany({
       where: { status: 'sent', continuous: true },
       select: { id: true, segment: true },

@@ -12,6 +12,8 @@ import {
 } from '@storageos/shared';
 
 import { CryptoService } from '../../../common/crypto/crypto.service';
+import { assertRecoveryWriteAllowed } from '../../../common/recovery/recovery-charge-guard';
+import { recoveryBlocksExternal } from '../../../common/recovery/recovery-gate';
 import { AuthService } from '../../auth/auth.service';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { PortalService } from '../../portal/portal.service';
@@ -127,6 +129,7 @@ export class SalesDemoService {
 
   /** Crea la cuenta de demostración (una sola) con sus datos de ejemplo. */
   async create(byId: string): Promise<PlatformSalesSettingsDto> {
+    assertRecoveryWriteAllowed('crear la cuenta de demostración');
     if (await this.demoTenantId()) {
       throw new ConflictException({
         code: 'demo_exists',
@@ -186,6 +189,7 @@ export class SalesDemoService {
 
   /** Vacía los datos de prueba de la demo y los vuelve a crear. */
   async resetNow(byId: string | null): Promise<PlatformSalesSettingsDto> {
+    assertRecoveryWriteAllowed('poner a cero la cuenta de demostración');
     const id = await this.demoTenantId();
     if (!id)
       throw new NotFoundException({
@@ -264,6 +268,7 @@ export class SalesDemoService {
 
   /** Reinicio de cada noche (si la dirección lo tiene activado). */
   async nightlyReset(): Promise<boolean> {
+    if (recoveryBlocksExternal()) return false;
     const s = await this.assignment.settings();
     if (!s.demoResetEnabled || !(await this.demoTenantId())) return false;
     try {

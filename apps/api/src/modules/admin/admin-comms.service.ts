@@ -28,6 +28,7 @@ import {
   type PlatformUnsubscribeFooter,
 } from '../../common/marketing/platform-unsubscribe';
 import { unsubscribeKey } from '../../common/marketing/unsubscribe-token';
+import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { EmailSuppressionsService } from '../email/email-suppressions.service';
 import { EmailService } from '../email/email.service';
@@ -667,6 +668,7 @@ export class AdminCommsService {
 
   /** Anuncio inmediato (Anuncios y acción masiva de Tenants): queda en el historial. */
   async broadcast(input: AdminBroadcastInput, meta: ActionMeta): Promise<AdminBroadcastResultDto> {
+    assertRecoveryWriteAllowed('enviar un anuncio');
     const segment: AnnouncementSegment = {
       audience: input.audience,
       ...(input.tenantIds?.length ? { tenantIds: input.tenantIds } : {}),
@@ -713,6 +715,7 @@ export class AdminCommsService {
     announcementId: string,
     meta: ActionMeta,
   ): Promise<AdminBroadcastResultDto> {
+    assertRecoveryWriteAllowed('enviar un anuncio');
     // Un programado sin autor (borrado) sale sin autor.
     const actor = meta.superAdminId || null;
     const ann = await this.admin.platformAnnouncement.findUniqueOrThrow({
@@ -829,6 +832,7 @@ export class AdminCommsService {
    * encuentra a nadie) y se encolan en una ronda nueva.
    */
   async resendFailed(announcementId: string, meta: ActionMeta): Promise<AdminBroadcastResultDto> {
+    assertRecoveryWriteAllowed('reenviar un anuncio');
     const rows = await this.admin.$queryRaw<{ id: string; tenant_id: string | null }[]>`
       UPDATE "platform_announcement_recipients"
       SET "status" = 'pending', "round" = "round" + 1, "reason" = NULL,
@@ -868,6 +872,7 @@ export class AdminCommsService {
     meta: ActionMeta,
     minWaitMs = RESUME_MIN_WAIT_MS,
   ): Promise<AdminBroadcastResultDto> {
+    assertRecoveryWriteAllowed('reanudar un anuncio');
     const waitedBefore = new Date(Date.now() - minWaitMs);
     const claimStale = new Date(Date.now() - RESUME_CLAIM_STALE_MS);
     const rows = await this.admin.$queryRaw<{ id: string; tenant_id: string | null }[]>`
@@ -956,6 +961,7 @@ export class AdminCommsService {
     commercial: boolean;
     sample: { tenantName: string; fullName: string | null };
   }): Promise<{ suppressed: string | null }> {
+    assertRecoveryWriteAllowed('enviar la prueba de un anuncio');
     const vars = { empresa: args.sample.tenantName, nombre: args.sample.fullName };
     const footer = `¿Dudas? Escríbenos desde Soporte en tu panel: ${this.webBaseUrl}/support`;
     const body = `${fillAdminMessageVariables(args.body, vars)}\n\n—\n${footer}`;

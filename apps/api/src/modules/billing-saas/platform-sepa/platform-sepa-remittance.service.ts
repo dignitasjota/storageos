@@ -27,6 +27,7 @@ import { PlatformDunningService } from '../platform-dunning.service';
 import { promisePausesOn } from '../platform-payment-promises.service';
 import { platformPricing } from '../platform-pricing';
 import { SaasAddonsService } from '../saas-addons.service';
+import { assertStripeSubscriptionWritableInRecovery } from '../stripe-subscription-guard';
 import { subscriptionDueOf } from '../subscription-due.loader';
 
 import {
@@ -1521,6 +1522,19 @@ export class PlatformSepaRemittanceService {
     reason: string | null,
     opts: { rejected: boolean; returnCode?: string | null },
   ): Promise<{ tenantId: string }> {
+    if (recoveryBlocksExternal()) {
+      const item = await this.admin.platformSepaRemittanceItem.findUnique({
+        where: { id: itemId },
+        select: { tenantId: true },
+      });
+      if (item) {
+        await assertStripeSubscriptionWritableInRecovery(
+          this.admin,
+          item.tenantId,
+          'marcar un adeudo de un negocio con suscripción de Stripe',
+        );
+      }
+    }
     const now = new Date();
     const result = await this.admin.$transaction(async (tx) => {
       // Fila bloqueada: dos «Marcar como devuelto» a la vez no retiran dos meses.
@@ -1913,6 +1927,11 @@ export class PlatformSepaRemittanceService {
 
   /** El super admin vuelve a incluir en las remesas a un tenant que salió por devoluciones. */
   async reinclude(tenantId: string): Promise<void> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'volver a incluir en remesas a un negocio con suscripción de Stripe',
+    );
     const { count } = await this.admin.tenantSubscription.updateMany({
       where: { tenantId, sepaExcludedAt: { not: null } },
       data: { sepaExcludedAt: null, sepaExcludedReason: null },

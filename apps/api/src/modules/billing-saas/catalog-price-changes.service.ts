@@ -43,6 +43,7 @@ import { PlatformDunningService } from './platform-dunning.service';
 import { platformPricing, type PlatformPricing } from './platform-pricing';
 import { sepaTiersStartMessage } from './sepa-mandate-tier-message';
 import { SepaMandateTiersService } from './sepa-mandate-tiers.service';
+import { assertStripeSubscriptionWritableInRecovery } from './stripe-subscription-guard';
 
 import type { Env } from '../../config/env.schema';
 
@@ -850,6 +851,11 @@ export class CatalogPriceChangesService {
     t: { tenantId: string; tenantAddonId: string | null },
     extraUnits: boolean,
   ): Promise<{ skip?: string; stripe?: 'updated' | 'failed'; stripeError?: string }> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      t.tenantId,
+      'cambiar el precio de una suscripción de Stripe',
+    );
     const newMonthly = Number(change.newPriceMonthly);
     if (change.kind === 'sepa_tiers') {
       const ok = await this.sepaTiers.applyScheduled(

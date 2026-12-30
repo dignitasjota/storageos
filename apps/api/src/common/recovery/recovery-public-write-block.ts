@@ -63,7 +63,9 @@ export const RECOVERY_PUBLIC_WRITE_RETRY_AFTER_SECONDS = 3600;
 const logger = new Logger('RecoveryPublicWriteGuard');
 
 export function isRecoveryBlockedPublicWrite(method: string, path: string): boolean {
-  const m = method.toUpperCase();
+  // Nest atiende HEAD con el manejador GET: escribe lo mismo, se trata igual.
+  const upper = method.toUpperCase();
+  const m = upper === 'HEAD' ? 'GET' : upper;
   if (WRITE_METHODS.has(m) && PORTAL_PATH.test(path)) {
     return !PORTAL_WRITE_ALLOWED.some((r) => r.test(path));
   }

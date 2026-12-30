@@ -18,6 +18,7 @@ import {
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { formatDateLong, formatEurGrouped as formatEur } from '../../common/format';
 import { isUniqueViolation } from '../../common/prisma-errors';
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import { AuditService } from '../auth/audit.service';
 import { formatIban } from '../customer-emails/customer-emails.templates';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -579,6 +580,8 @@ export class PlatformDunningService {
     const rows = await this.admin.tenantSubscription.findMany({
       where: {
         billingMode: { not: 'stripe' },
+        // En recuperación no se toca ninguna suscripción de Stripe.
+        ...(recoveryBlocksExternal() ? { stripeSubscriptionId: null } : {}),
         currentPeriodEnd: { lt: now },
         status: { in: ['active', 'past_due'] },
         plan: { priceMonthly: { gt: 0 } },
@@ -603,7 +606,12 @@ export class PlatformDunningService {
     }
     if (backToActive.length > 0) {
       await this.admin.tenantSubscription.updateMany({
-        where: { id: { in: backToActive }, status: 'past_due', billingMode: { not: 'stripe' } },
+        where: {
+          id: { in: backToActive },
+          status: 'past_due',
+          billingMode: { not: 'stripe' },
+          ...(recoveryBlocksExternal() ? { stripeSubscriptionId: null } : {}),
+        },
         data: { status: 'active' },
       });
     }

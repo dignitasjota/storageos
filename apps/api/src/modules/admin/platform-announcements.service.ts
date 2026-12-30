@@ -15,6 +15,8 @@ import {
 
 import { CSV_BOM, csvCell } from '../../common/csv';
 import { insensitiveContains } from '../../common/insensitive-match';
+import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { AdminCommsService, ANNOUNCEMENT_NO_RECIPIENTS } from './admin-comms.service';
@@ -311,6 +313,7 @@ export class PlatformAnnouncementsService {
     input: AnnouncementTestSendInput,
     meta: ActionMeta,
   ): Promise<AnnouncementTestSendResultDto> {
+    assertRecoveryWriteAllowed('enviar la prueba de un anuncio');
     const me = await this.admin.superAdmin.findUnique({
       where: { id: meta.superAdminId },
       select: { email: true, fullName: true },
@@ -488,6 +491,7 @@ export class PlatformAnnouncementsService {
    * de los que se quedan en «Enviando».
    */
   async resume(id: string, meta: ActionMeta): Promise<AdminBroadcastResultDto> {
+    assertRecoveryWriteAllowed('reanudar un anuncio');
     const row = await this.findOrThrow(id);
     if (!row.recipientsResolvedAt || (row.status !== 'sent' && row.status !== 'sending')) {
       throw new BadRequestException({
@@ -517,6 +521,7 @@ export class PlatformAnnouncementsService {
 
   /** Enviar ya (sin fecha) o programarlo. */
   async send(id: string, scheduledFor: string | null, meta: ActionMeta) {
+    assertRecoveryWriteAllowed('enviar o programar un anuncio');
     const row = await this.findOrThrow(id);
     if (scheduledFor) {
       const at = new Date(scheduledFor);
@@ -584,6 +589,7 @@ export class PlatformAnnouncementsService {
    * reintentos de la cola. No mientras quede alguno por salir.
    */
   async resendMissing(id: string, meta: ActionMeta): Promise<AdminBroadcastResultDto> {
+    assertRecoveryWriteAllowed('reenviar un anuncio');
     const row = await this.findOrThrow(id);
     if (row.status !== 'sent') {
       throw new BadRequestException({
@@ -622,6 +628,7 @@ export class PlatformAnnouncementsService {
   }
 
   async runScheduled(now = new Date()): Promise<number> {
+    if (recoveryBlocksExternal()) return 0;
     const due = await this.admin.platformAnnouncement.findMany({
       where: { status: 'scheduled', scheduledFor: { lte: now } },
       select: { id: true, createdById: true, scheduledById: true },
@@ -658,6 +665,7 @@ export class PlatformAnnouncementsService {
    * vuelve a borrador.
    */
   async resumeStuck(now = new Date()): Promise<number> {
+    if (recoveryBlocksExternal()) return 0;
     const stale = new Date(now.getTime() - STUCK_SENDING_MS);
     const staleWhere = { OR: [{ sendingStartedAt: null }, { sendingStartedAt: { lt: stale } }] };
     const stuck = await this.admin.platformAnnouncement.findMany({

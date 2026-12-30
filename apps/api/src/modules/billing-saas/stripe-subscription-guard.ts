@@ -24,3 +24,20 @@ export async function assertStripeSubscriptionWritableInRecovery(
     assertRecoveryStripeSubscriptionWriteAllowed(action, env);
   }
 }
+
+/**
+ * Igual que la guarda, para procesos que deben saltarse ese negocio sin fallar
+ * (crons, sincronizaciones): true = en recuperación y con suscripción de Stripe.
+ */
+export async function isStripeSubscriptionFrozenInRecovery(
+  admin: PrismaAdminService,
+  tenantId: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<boolean> {
+  if (!recoveryBlocksExternal(env)) return false;
+  const sub = await admin.tenantSubscription.findUnique({
+    where: { tenantId },
+    select: { stripeSubscriptionId: true },
+  });
+  return !!sub?.stripeSubscriptionId;
+}

@@ -12,6 +12,7 @@ import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 
 import { customerScopeWhere } from '../../common/customer-scope';
 import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import { DOMAIN_EVENTS, type DomainEventPayload } from '../automations/domain-events';
 import { CommunicationsService } from '../communications/communications.service';
 import { MessageTemplatesService } from '../communications/message-templates.service';
@@ -462,6 +463,7 @@ export class ReviewsService {
    * que vale otros 30 días. Como mucho una vez al día.
    */
   async resend(tenantId: string, id: string, scope: FacilityScope = null): Promise<ReviewDto> {
+    assertRecoveryWriteAllowed('reenviar una valoración');
     const review = await this.prisma.withTenant(
       (tx) =>
         tx.review.findFirst({
@@ -608,6 +610,7 @@ export class ReviewsService {
     english?: boolean;
     scope: ReviewMessageScope;
   }): Promise<RequestReviewResultDto> {
+    assertRecoveryWriteAllowed('pedir una reseña');
     const token = randomBytes(24).toString('base64url');
     const tokenExpiresAt = new Date(Date.now() + TOKEN_TTL_MS);
     const review = await this.prisma.withTenant(
@@ -804,6 +807,7 @@ export class ReviewsService {
     id: string,
     scope: FacilityScope = null,
   ): Promise<ReviewDto> {
+    assertRecoveryWriteAllowed('pedir una reseña en Google');
     const [review, tenant] = await Promise.all([
       this.prisma.withTenant(
         (tx) =>
@@ -1039,6 +1043,7 @@ El equipo de ${tenant.name}`,
    * negocios que lo tienen activado.
    */
   async sendReminders(now = new Date()): Promise<{ reminded: number }> {
+    if (recoveryBlocksExternal()) return { reminded: 0 };
     const rows = await this.admin.review.findMany({
       where: {
         status: 'pending',
@@ -1111,6 +1116,7 @@ El equipo de ${tenant.name}`,
    * se les ha pedido ninguna en los últimos 12 meses (negocios que lo activan).
    */
   async requestYearly(now = new Date()): Promise<{ requested: number }> {
+    if (recoveryBlocksExternal()) return { requested: 0 };
     const yearAgo = new Date(now.getTime() - 365 * DAY_MS);
     const tenants = await this.admin.tenant.findMany({
       where: { reviewsYearlyEnabled: true, deletedAt: null },

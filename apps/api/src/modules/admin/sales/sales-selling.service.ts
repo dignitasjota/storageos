@@ -14,6 +14,7 @@ import {
   type SendAdminQuoteInput,
 } from '@storageos/shared';
 
+import { assertStripeSubscriptionWritableInRecovery } from '../../billing-saas/stripe-subscription-guard';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { AdminApprovalsService } from '../admin-approvals.service';
 import { AdminOpportunitiesService } from '../admin-opportunities.service';
@@ -334,6 +335,12 @@ export class SalesSellingService {
     actor: SalesActor,
   ): Promise<SalesAccountDto> {
     const tenant = await this.assignment.clientOf(repId, tenantId);
+    // Antes de crear la ficha o gastar el tope de ampliación.
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'ampliar la prueba de una suscripción de Stripe',
+    );
     // También una prueba ya vencida sin pagar (en solo lectura): se reabre.
     const expired =
       tenant.status === 'active' &&

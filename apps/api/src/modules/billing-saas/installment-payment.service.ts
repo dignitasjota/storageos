@@ -10,6 +10,7 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { BillingSaasService } from './billing-saas.service';
 import { addMonthsUtc, chargeForPeriods } from './platform-due';
+import { assertStripeSubscriptionWritableInRecovery } from './stripe-subscription-guard';
 import {
   computeDues,
   DUE_SUBSCRIPTION_INCLUDE,
@@ -62,6 +63,11 @@ export class InstallmentPaymentService {
     input: RecordInstallmentPaymentInput,
     now = new Date(),
   ): Promise<AdminInstallmentPaymentResultDto> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'registrar un pago de una suscripción de Stripe',
+    );
     const paidAt = input.paidAt ? new Date(input.paidAt) : null;
     if (paidAt && paidAt.getTime() > now.getTime() + 5 * 60_000) {
       throw new BadRequestException({

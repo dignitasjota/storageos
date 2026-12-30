@@ -32,6 +32,7 @@ import { AuthService, TENANT_OWNER_VERIFIED } from '../auth/auth.service';
 import { billableUnits } from '../billing-saas/billable-units';
 import { promisePausesOn } from '../billing-saas/platform-payment-promises.service';
 import { platformPricing } from '../billing-saas/platform-pricing';
+import { isStripeSubscriptionFrozenInRecovery } from '../billing-saas/stripe-subscription-guard';
 import { assignedCouponOf } from '../billing-saas/subscription-due.loader';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -267,6 +268,7 @@ export class TenantLifecycleEmailsService {
     sendEmail: boolean,
     now: Date,
   ): Promise<number> {
+    if (await isStripeSubscriptionFrozenInRecovery(this.admin, t.id)) return 0;
     // Ya paga (o el cobro de Stripe está en curso con su propio impago), o ya
     // eligió cómo pagar (domiciliación o tarjeta guardada): no pasa a solo
     // lectura, el cobro sale solo.
@@ -403,6 +405,7 @@ export class TenantLifecycleEmailsService {
           continue;
         }
         if (t.freePlanEndsAt > now) continue;
+        if (await isStripeSubscriptionFrozenInRecovery(this.admin, t.id)) continue;
         // Ya toca: pasa a Basic y, sin pagar, queda en solo lectura.
         const { count } = await this.admin.tenantSubscription.updateMany({
           where: { tenantId: t.id, planId: free.id },

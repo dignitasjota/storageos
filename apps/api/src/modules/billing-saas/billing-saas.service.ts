@@ -1981,6 +1981,11 @@ export class BillingSaasService {
      */
     switchToManual?: boolean | undefined;
   }): Promise<TenantSubscriptionPaymentDto> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      args.tenantId,
+      'registrar un pago de una suscripción de Stripe',
+    );
     const now = new Date();
     // Un pago no puede estar fechado en el futuro (contaría como cobrado ya).
     if (args.paidAt && args.paidAt.getTime() > now.getTime() + 5 * 60_000) {
@@ -2724,6 +2729,11 @@ export class BillingSaasService {
     paymentId: string;
     reason: string;
   }): Promise<TenantSubscriptionPaymentDto> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      args.tenantId,
+      'anular un pago de una suscripción de Stripe',
+    );
     const now = new Date();
     const result = await this.admin.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${args.tenantId}::text))`;
@@ -2792,6 +2802,11 @@ export class BillingSaasService {
     amount?: number | undefined;
     reason: string;
   }): Promise<TenantSubscriptionPaymentDto> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      args.tenantId,
+      'registrar una devolución de una suscripción de Stripe',
+    );
     const now = new Date();
     const result = await this.admin.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${args.tenantId}::text))`;

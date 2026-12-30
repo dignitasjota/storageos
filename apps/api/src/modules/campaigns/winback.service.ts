@@ -18,6 +18,7 @@ import {
 import { FORMER_CONTRACT_WHERE, formerCustomerWhere } from '../../common/marketing/audience';
 import { assertTemplateTexts } from '../../common/marketing/template-check';
 import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import { AuditService } from '../auth/audit.service';
 import { CommunicationsService } from '../communications/communications.service';
 import { renderText } from '../communications/template-engine';
@@ -374,6 +375,7 @@ export class WinbackService {
    * recibieron. `force` (uso desde «enviar ahora») ignora la ventana de captura.
    */
   async runForTenant(tenantId: string, force = false): Promise<WinbackRunResultDto> {
+    if (recoveryBlocksExternal()) return { sent: 0, secondSent: 0 };
     const t = await this.admin.tenant.findUnique({
       where: { id: tenantId },
       select: {

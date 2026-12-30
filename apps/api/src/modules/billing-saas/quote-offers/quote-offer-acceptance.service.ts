@@ -24,6 +24,7 @@ import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { BillingSaasService } from '../billing-saas.service';
 import { PlatformCouponsService } from '../platform-coupons.service';
 import { SaasAddonsService } from '../saas-addons.service';
+import { assertStripeSubscriptionWritableInRecovery } from '../stripe-subscription-guard';
 
 import { refreshOfferValidity } from './quote-offer-validity';
 
@@ -105,6 +106,11 @@ export class QuoteOfferAcceptanceService {
     offerId: string,
     actor: { userId: string; meta: RequestMeta },
   ): Promise<TenantSubscriptionDto> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'aceptar una propuesta con una suscripción de Stripe',
+    );
     const now = new Date();
     // Reserva la propuesta (doble clic: solo una aceptación a la vez).
     const claimed = await this.admin.platformQuoteOffer.updateMany({

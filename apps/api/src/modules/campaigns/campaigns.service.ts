@@ -23,6 +23,7 @@ import { buildClickToken, clickKey, extractLinks } from '../../common/marketing/
 import { blockedMarketingEmails } from '../../common/marketing/opt-out';
 import { assertTemplateTexts } from '../../common/marketing/template-check';
 import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import { respondThenRun } from '../../common/security/respond-then-run';
 import { AuditService } from '../auth/audit.service';
 import { CommunicationsService } from '../communications/communications.service';
@@ -867,6 +868,7 @@ export class CampaignsService {
    * encolados: solo se marcan como enviadas.
    */
   async dispatchScheduled(): Promise<number> {
+    if (recoveryBlocksExternal()) return 0;
     const now = new Date();
     const due = await this.admin.campaign.findMany({
       where: { status: 'scheduled', scheduledFor: { lte: now } },
@@ -905,6 +907,7 @@ export class CampaignsService {
    * mientras avanza.
    */
   async deliver(tenantId: string, id: string): Promise<void> {
+    if (recoveryBlocksExternal()) return;
     const campaign = await this.findOrThrow(tenantId, id);
     if (campaign.status !== 'sending') return;
     const texts = this.textsOf(campaign);
@@ -1044,6 +1047,7 @@ export class CampaignsService {
    * `updatedAt`, así que con varias réplicas solo una la retoma.
    */
   async resumeStale(staleMinutes = 10): Promise<number> {
+    if (recoveryBlocksExternal()) return 0;
     const cutoff = new Date(Date.now() - staleMinutes * 60_000);
     const stale = await this.admin.campaign.findMany({
       where: { status: 'sending', updatedAt: { lt: cutoff } },

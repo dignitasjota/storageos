@@ -32,7 +32,10 @@ import { StripeGateway } from '../payments/stripe.gateway';
 
 import { platformPricing } from './platform-pricing';
 import { sepaTierNoticeMessage } from './sepa-mandate-tier-message';
-import { assertStripeSubscriptionWritableInRecovery } from './stripe-subscription-guard';
+import {
+  assertStripeSubscriptionWritableInRecovery,
+  isStripeSubscriptionFrozenInRecovery,
+} from './stripe-subscription-guard';
 
 import type { Env } from '../../config/env.schema';
 
@@ -356,6 +359,7 @@ export class SepaMandateTiersService {
    * los tiene.
    */
   async startApplying(tenantId: string, at = new Date()): Promise<void> {
+    if (await isStripeSubscriptionFrozenInRecovery(this.admin, tenantId)) return;
     await this.admin.tenantSubscription.updateMany({
       where: { tenantId, sepaTiersSince: null },
       data: { sepaTiersSince: at },
@@ -367,6 +371,7 @@ export class SepaMandateTiersService {
    * desde hoy. Devuelve false si la cuenta ya no está.
    */
   async applyScheduled(tenantId: string, bands: SepaMandateBands): Promise<boolean> {
+    if (await isStripeSubscriptionFrozenInRecovery(this.admin, tenantId)) return false;
     const done = await this.admin.tenantSubscription.updateMany({
       where: { tenantId, tenant: { deletedAt: null } },
       data: {
@@ -391,6 +396,7 @@ export class SepaMandateTiersService {
    * (remesa SEPA, Redsys) y cada mañana. Devuelve si ha cambiado algo.
    */
   async sync(tenantId: string, opts: { notify?: boolean } = {}): Promise<boolean> {
+    if (await isStripeSubscriptionFrozenInRecovery(this.admin, tenantId)) return false;
     const ctx = await this.context(tenantId);
     const cat = await this.catalog();
     if (!ctx || !cat.addon) return false;

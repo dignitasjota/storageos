@@ -13,6 +13,7 @@ import {
 import { noDebtWhere } from '../../common/marketing/audience';
 import { blockedMarketingEmails } from '../../common/marketing/opt-out';
 import { assertTemplateTexts } from '../../common/marketing/template-check';
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import { AuditService } from '../auth/audit.service';
 import { CommunicationsService } from '../communications/communications.service';
 import { renderText } from '../communications/template-engine';
@@ -167,6 +168,7 @@ export class CampaignAutomationsService {
     kind: CampaignAutomationKind,
     now = new Date(),
   ): Promise<number> {
+    if (recoveryBlocksExternal()) return 0;
     const [row, tenant] = await Promise.all([
       this.admin.campaignAutomation.findUnique({
         where: { tenantId_kind: { tenantId, kind } },

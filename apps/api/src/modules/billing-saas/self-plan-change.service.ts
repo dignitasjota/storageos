@@ -29,6 +29,10 @@ import { computeSubscriptionDue, type SubscriptionDueInput } from './platform-du
 import { addonFitsPlan } from './saas-addons.service';
 import { SepaMandateTiersService } from './sepa-mandate-tiers.service';
 import {
+  assertStripeSubscriptionWritableInRecovery,
+  isStripeSubscriptionFrozenInRecovery,
+} from './stripe-subscription-guard';
+import {
   DUE_SUBSCRIPTION_INCLUDE,
   currentDueInputOf,
   dueInputOf,
@@ -267,6 +271,11 @@ export class SelfPlanChangeService {
     userId: string;
     meta: RequestMeta;
   }): Promise<TenantSubscriptionDto> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      args.tenantId,
+      'anular el cambio de plan de una suscripción de Stripe',
+    );
     const sub = await this.admin.tenantSubscription.findUnique({
       where: { tenantId: args.tenantId },
       select: {
@@ -371,6 +380,7 @@ export class SelfPlanChangeService {
     plan: { name: string };
     tenant: { name: string; billingExempt: boolean; deletedAt: Date | null; status: string };
   }): Promise<'applied' | 'cancelled' | 'skipped'> {
+    if (await isStripeSubscriptionFrozenInRecovery(this.admin, r.tenantId)) return 'skipped';
     const plan = r.scheduledPlanId
       ? await this.admin.subscriptionPlan.findUnique({ where: { id: r.scheduledPlanId } })
       : null;

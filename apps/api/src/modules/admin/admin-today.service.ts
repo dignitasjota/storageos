@@ -32,6 +32,7 @@ import { BillingSaasService } from '../billing-saas/billing-saas.service';
 import { PlatformDunningService } from '../billing-saas/platform-dunning.service';
 import { amountToCharge, platformPricing } from '../billing-saas/platform-pricing';
 import { SaasAddonsService } from '../billing-saas/saas-addons.service';
+import { assertStripeSubscriptionWritableInRecovery } from '../billing-saas/stripe-subscription-guard';
 import { computeDues, DUE_SUBSCRIPTION_INCLUDE } from '../billing-saas/subscription-due.loader';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { failedJobsSince, jobFailedAt } from '../queues/failed-jobs';
@@ -1455,6 +1456,11 @@ export class AdminTodayService {
     if (!row) {
       throw new NotFoundException({ code: 'addon_not_found', message: 'Add-on no encontrado' });
     }
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      row.tenantId,
+      'cobrar un extra de un negocio con suscripción de Stripe',
+    );
     if (row.addon.isSystem) {
       throw new BadRequestException({
         code: 'addon_managed_by_platform',

@@ -634,6 +634,11 @@ export class PlatformCouponsService {
       planId?: string | null;
     },
   ): Promise<AssignedCoupon> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'asignar un cupón a una suscripción de Stripe',
+    );
     const run = async (tx: Tx): Promise<AssignedCoupon> => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`coupon:${tenantId}`}::text))`;
       const sub = await tx.tenantSubscription.findUnique({

@@ -48,7 +48,10 @@ import { addMonthsUtc, periodsOwed } from './platform-due';
 import { promisePausesOn } from './platform-dunning-schedule';
 import { amountToCharge, platformPricing } from './platform-pricing';
 import { SepaMandateTiersService } from './sepa-mandate-tiers.service';
-import { assertStripeSubscriptionWritableInRecovery } from './stripe-subscription-guard';
+import {
+  assertStripeSubscriptionWritableInRecovery,
+  isStripeSubscriptionFrozenInRecovery,
+} from './stripe-subscription-guard';
 import { subscriptionCouponMonthly } from './subscription-coupon-summary';
 import { computeDues, DUE_SUBSCRIPTION_INCLUDE } from './subscription-due.loader';
 
@@ -790,6 +793,7 @@ export class SaasAddonsService {
    * Devuelve si ha cambiado algo.
    */
   async syncExtraUnits(tenantId: string): Promise<boolean> {
+    if (await isStripeSubscriptionFrozenInRecovery(this.admin, tenantId)) return false;
     const [sub, addon] = await Promise.all([
       this.admin.tenantSubscription.findUnique({
         where: { tenantId },
@@ -2277,6 +2281,9 @@ export class SaasAddonsService {
           id: it.id,
           reminder1At: it.marks.reminder1At,
           reminder2At: it.marks.reminder2At,
+          ...(recoveryBlocksExternal()
+            ? { tenant: { subscription: { is: { stripeSubscriptionId: null } } } }
+            : {}),
         },
         data:
           it.step === 'reminder_1'

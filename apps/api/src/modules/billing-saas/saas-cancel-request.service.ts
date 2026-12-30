@@ -19,6 +19,7 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import { EmailService } from '../email/email.service';
 
 import { BillingSaasService } from './billing-saas.service';
+import { assertStripeSubscriptionWritableInRecovery } from './stripe-subscription-guard';
 
 import type { Env } from '../../config/env.schema';
 import type { RequestMeta } from '../auth/auth.service';
@@ -133,6 +134,11 @@ export class SaasCancelRequestService {
     userId: string,
     meta: RequestMeta,
   ): Promise<TenantSubscriptionDto> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'retirar la baja de una suscripción de Stripe',
+    );
     const res = await this.admin.tenantSubscription.updateMany({
       where: { tenantId, cancelRequestedAt: { not: null } },
       data: { cancelRequestedAt: null, cancelRequestReason: null },

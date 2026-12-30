@@ -51,6 +51,19 @@ describe('isRecoveryBlockedPublicWrite', () => {
     expect(isRecoveryBlockedPublicWrite(method, path)).toBe(false);
   });
 
+  it.each([
+    '/v1/public/campaign-click/abc',
+    '/v1/public/offers/abc/open',
+    '/v1/public/sales/abc/open',
+  ])('HEAD %s se corta igual que GET', (path) => {
+    expect(isRecoveryBlockedPublicWrite('HEAD', path)).toBe(true);
+    expect(isRecoveryBlockedPublicWrite('head', path)).toBe(true);
+  });
+
+  it('HEAD de una lectura del área de clientes pasa', () => {
+    expect(isRecoveryBlockedPublicWrite('HEAD', '/v1/portal/me/contracts')).toBe(false);
+  });
+
   it('webhooks y gateway no se esquivan con mayúsculas ni barra final', () => {
     expect(isRecoveryBlockedCallbackPath('/Webhooks/Stripe/')).toBe(true);
     expect(isRecoveryBlockedAccessRequest('POST', '/V1/Gateway/events')).toBe(true);

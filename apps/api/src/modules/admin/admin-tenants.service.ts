@@ -6,6 +6,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { hash as argonHash } from '@node-rs/argon2';
 import {
@@ -70,6 +71,7 @@ import {
 } from '../billing-saas/platform-due';
 import { rearmDunning } from '../billing-saas/platform-dunning-schedule';
 import { platformPricing } from '../billing-saas/platform-pricing';
+import { assertStripeSubscriptionWritableInRecovery } from '../billing-saas/stripe-subscription-guard';
 import { computeDues, DUE_SUBSCRIPTION_INCLUDE } from '../billing-saas/subscription-due.loader';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
@@ -1677,6 +1679,11 @@ export class AdminTenantsService {
       // Idempotente: si ya esta activo o en trial no hacemos nada.
       return this.detail(tenantId);
     }
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'reactivar un negocio con suscripción de Stripe',
+    );
     // «Perdonar este periodo»: la suscripción impagada vuelve a estar al día y
     // su fin se mueve un mes (no se le cobra ese periodo). Con Stripe no: el
     // periodo lo lleva Stripe y seguiría reclamando la factura.
@@ -1788,6 +1795,11 @@ export class AdminTenantsService {
     exempt: boolean,
     meta: ActionMeta,
   ): Promise<AdminTenantDto> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'cambiar la exención de una suscripción de Stripe',
+    );
     const tenant = await this.findOrThrow(tenantId);
     await this.admin.tenant.update({
       where: { id: tenantId },
@@ -1854,6 +1866,11 @@ export class AdminTenantsService {
   }
 
   async endTrial(tenantId: string, meta: ActionMeta): Promise<AdminTenantDto> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'finalizar la prueba de una suscripción de Stripe',
+    );
     const tenant = await this.findOrThrow(tenantId);
     if (tenant.status !== 'trial') {
       throw new BadRequestException({
@@ -1904,6 +1921,11 @@ export class AdminTenantsService {
   }
 
   async extendTrial(tenantId: string, args: ExtendTrialArgs): Promise<AdminTenantDto> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'ampliar la prueba de una suscripción de Stripe',
+    );
     const tenant = await this.findOrThrow(tenantId);
     // Ampliar la prueba no es la forma de levantar una suspensión (se quedaría
     // con el motivo y la fecha de baja): primero hay que reactivarlo.
@@ -2049,7 +2071,9 @@ export class AdminTenantsService {
         // Se salta sin abortar el lote, y se dice por qué.
         this.logger.warn(`extendTrialsBatch: no se pudo extender ${tenantId}: ${String(err)}`);
         const message =
-          err instanceof BadRequestException || err instanceof NotFoundException
+          err instanceof BadRequestException ||
+          err instanceof NotFoundException ||
+          err instanceof ServiceUnavailableException
             ? ((err.getResponse() as { message?: string }).message ?? err.message)
             : 'No se pudo ampliar';
         skipped.push({ tenantId, name: t.name, reason: message });
@@ -2356,6 +2380,11 @@ export class AdminTenantsService {
     tenantId: string,
     args: { planSlug: string; reason: string } & ActionMeta,
   ): Promise<AdminTenantDto> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'cambiar el plan de una suscripción de Stripe',
+    );
     const tenant = await this.findOrThrow(tenantId);
     const plan = await this.admin.subscriptionPlan.findUnique({
       where: { slug: args.planSlug },

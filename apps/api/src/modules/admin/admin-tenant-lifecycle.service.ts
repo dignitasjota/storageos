@@ -27,6 +27,10 @@ import { BillingSaasService } from '../billing-saas/billing-saas.service';
 import { addMonthsUtc } from '../billing-saas/platform-due';
 import { PlatformSepaMandateService } from '../billing-saas/platform-sepa/platform-sepa-mandate.service';
 import { SaasAddonsService } from '../billing-saas/saas-addons.service';
+import {
+  assertStripeSubscriptionWritableInRecovery,
+  isStripeSubscriptionFrozenInRecovery,
+} from '../billing-saas/stripe-subscription-guard';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { EmailService } from '../email/email.service';
 
@@ -213,6 +217,11 @@ export class AdminTenantLifecycleService {
    * Stripe queda en pago manual (su suscripción ya se canceló).
    */
   async undoCancel(tenantId: string, reason: string, meta: Meta): Promise<AdminTenantDto> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'deshacer la baja de un negocio con suscripción de Stripe',
+    );
     const t = await this.tenantOrThrow(tenantId);
     if (!t.cancelScheduledAt || t.status === 'cancelled') {
       throw new BadRequestException({
@@ -280,6 +289,8 @@ export class AdminTenantLifecycleService {
     });
     let applied = 0;
     for (const t of due) {
+      // En recuperación una suscripción de Stripe no se toca (queda programada).
+      if (await isStripeSubscriptionFrozenInRecovery(this.admin, t.id)) continue;
       // Deuda de ese momento (si la hay), antes de cancelar: después ya no se
       // le cobra y no se calcularía.
       const debt = await this.saasBilling.recordDebtAtCancel(t.id, now).catch(() => null);
@@ -792,6 +803,11 @@ export class AdminTenantLifecycleService {
     code: ConsistencyCode,
     meta: Meta,
   ): Promise<AdminTenantConsistencyDto> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'corregir una incoherencia de una suscripción de Stripe',
+    );
     const current = await this.consistency(tenantId);
     if (!current.issues.some((i) => i.code === code)) {
       throw new ConflictException({
