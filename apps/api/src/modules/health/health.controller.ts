@@ -6,7 +6,7 @@ import { Public } from '../../common/decorators/public.decorator';
 import { withTimeout } from '../../common/with-timeout';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { QUEUE_BILLING } from '../queues/queues.module';
-import { WORKERS_HEARTBEAT_KEY } from '../queues/workers-heartbeat.cron';
+import { WORKERS_HEARTBEAT_KEY, WORKERS_READY_KEY } from '../queues/workers-heartbeat.cron';
 
 /** Un monitor externo debe recibir un 503, no quedarse esperando. */
 const CHECK_TIMEOUT_MS = 3_000;
@@ -98,8 +98,21 @@ export class HealthController {
         message: 'Sin heartbeat de los workers en los ultimos 3 minutos',
       });
     }
+    // `ready=false` con 200: el proceso está vivo pero NO procesa trabajos
+    // (modo recuperación sin plan válido o sin pausas aplicadas). No se
+    // convierte en 503 para no tratar una recuperación controlada como caída.
+    let ready: string | null = null;
+    try {
+      ready = await withTimeout(
+        (async () => (await this.queue.client).get(WORKERS_READY_KEY))(),
+        CHECK_TIMEOUT_MS,
+      );
+    } catch {
+      // Redis lento: sin readiness conocida no se afirma que esté listo.
+    }
     return {
       status: 'ok',
+      ready: ready !== null,
       lastHeartbeat,
       timestamp: new Date().toISOString(),
     };

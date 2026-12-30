@@ -636,11 +636,6 @@ export const ADMIN_CRON_INFO: Record<string, AdminCronInfo> = {
   ),
 
   // Sistema y limpieza
-  'workers.heartbeat': cron(
-    'system',
-    'Señal de vida del worker',
-    'El worker anota cada minuto que sigue funcionando.',
-  ),
   'redis.memory-watch': cron(
     'system',
     'Memoria de Redis',
