@@ -5707,8 +5707,8 @@ Procedimiento para volver a procesar trabajos sin efectos externos no revisados.
 ```
 docker run -d --name storageos-recovery-test-redis -p 127.0.0.1:16379:6379 redis:7-alpine
 cd apps/api
-RECOVERY_TEST_REDIS_PORT=16379 npx jest --config test/jest-e2e.config.js test/recovery/recovery-gate-redis
-RECOVERY_TEST_REDIS_PORT=16379 npx jest --config test/jest-e2e.config.js test/recovery/recovery-redis
+RECOVERY_TEST_REDIS_PORT=16379 npx jest --config test/jest-e2e.config.js --runInBand test/recovery
+RECOVERY_TEST_REDIS_PORT=16379 # (mismo comando: incluye también recovery-redis; no ejecutar en paralelo, comparten la base 13)
 npx jest src/modules/queues src/modules/access/providers src/common/recovery
 docker rm -f storageos-recovery-test-redis
 ```
