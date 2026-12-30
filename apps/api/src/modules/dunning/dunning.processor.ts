@@ -1,6 +1,7 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { JOB_EXPIRED_REASON } from '@storageos/shared';
 import { Job } from 'bullmq';
 
 import { claimDailyCronRun } from '../../common/cron-claim';
@@ -53,6 +54,9 @@ export class DunningProcessor extends WorkerHost {
     // y el repaso diario la vuelve a encolar si todavía toca.
     if (jobExpired(QUEUE_DUNNING, job)) {
       this.logger.warn(`[dunning] trabajo ${job.id ?? '?'} caducado: no se ejecuta`);
+      // Trazable en BullMQ: el trabajo queda con el motivo en su registro. La
+      // acción sigue programada en BD y el repaso diario la vuelve a encolar.
+      await job.log(JOB_EXPIRED_REASON);
       return { ok: false };
     }
     return this.dunning.handleJob(job.name, job.data);
