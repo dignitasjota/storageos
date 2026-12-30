@@ -3,6 +3,8 @@ import https from 'node:https';
 
 import { isDisallowedIp, isIpLiteralHostname, isValidCustomDomain } from '@storageos/shared';
 
+import { assertRecoveryExternalAllowed } from '../../common/recovery/recovery-gate';
+
 /** Respuesta https y certificado de un dominio. */
 export interface DomainProbeResult {
   https: { ok: boolean; status: number | null; ms: number | null; error: string | null };
@@ -45,6 +47,7 @@ function simulate(host: string): DomainProbeResult {
  * dirección ya resuelta tras comprobar que no es privada ni interna.
  */
 export async function probeDomain(host: string): Promise<DomainProbeResult> {
+  assertRecoveryExternalAllowed('sonda-dominio-cliente');
   if (process.env.NODE_ENV === 'test') return simulate(host);
   if (!isValidCustomDomain(host) || isIpLiteralHostname(host)) return failed('Dominio no válido');
   let ip: string;
