@@ -18,6 +18,7 @@ import {
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { formatDateLong, formatEurGrouped as formatEur } from '../../common/format';
 import { isUniqueViolation } from '../../common/prisma-errors';
+import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
 import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import { AuditService } from '../auth/audit.service';
 import { formatIban } from '../customer-emails/customer-emails.templates';
@@ -745,6 +746,7 @@ export class PlatformDunningService {
    * o bloqueada) no cuenta como dado: se avisa al super admin y no se avanza.
    */
   async run(now = new Date()): Promise<DunningRunResultDto> {
+    assertRecoveryWriteAllowed('ejecutar los recordatorios de impago');
     const settings = await this.loadSettings();
     const result: DunningRunResultDto = {
       enabled: settings.enabled,
@@ -1281,6 +1283,7 @@ export class PlatformDunningService {
    * frente a los del escalado).
    */
   async remindNow(tenantId: string, now = new Date()): Promise<{ recipients: number }> {
+    assertRecoveryWriteAllowed('enviar un recordatorio de impago');
     const { row, due, ctx } = await this.claimableDue(tenantId, now);
     const o = due.overdue!;
     if (isBeingCollected(o) || o.pendingAmount <= 0) {

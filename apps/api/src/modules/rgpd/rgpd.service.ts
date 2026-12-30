@@ -21,6 +21,7 @@ import { attachmentKeysOf } from '../../common/message-attachments';
 import { subtractAmounts } from '../../common/money';
 import { readOpsFiles } from '../../common/ops-files';
 import { anonymizePlatformEmailsAbout } from '../../common/platform-email-anonymize';
+import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
 import { releaseReservedUnit } from '../../common/unit-holds';
 import { anonymizeWebhookDeliveriesTx } from '../../common/webhook-anonymize';
 import {
@@ -425,6 +426,7 @@ export class RgpdService {
     confirmDebt?: boolean;
     meta: RequestMeta;
   }): Promise<void> {
+    assertRecoveryWriteAllowed('anonimizar un inquilino');
     const draftIds = await this.assertCanAnonymize(args);
     // Sus borradores se cancelan (sueltan el trastero que guardaban).
     for (const contractId of draftIds) {

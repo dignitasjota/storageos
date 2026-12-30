@@ -5919,3 +5919,7 @@ Worker y API compilados, con `DISABLE_SCHEDULED_TASKS=true`, `RECOVERY_WORKER_MO
 - `/access/verify` responde 503 en recuperación: ningún inquilino entra con el código durante la recuperación. Confirmar que es lo deseado.
 - Gateway de accesos: el API ya no entrega pedidos en recuperación. El software del gateway no está en este repositorio; confirmar que no ejecuta órdenes guardadas localmente.
 - Revisar el software del gateway de accesos antes de reactivar la Raspberry de GUÁRDALO.
+
+### §309 (ampliación): acciones manuales bloqueadas en recuperación
+
+Con `RECOVERY_WORKER_MODE=true` responden 503 `recovery_blocked`, sin escribir nada: reinicio de la cuenta demo; reenviar reseñas, pedirlas en Google y envíos de campañas, encuestas y anuncios; cambios de suscripción (también el pago manual de la suscripción) en negocios que pagan por Stripe; vaciar datos, anonimizar negocios o inquilinos y fusionar inquilinos; correo directo a un negocio y plan de retención; ejecutar a mano los correos de ciclo de vida y los recordatorios de impago; y reintentar una comunicación. El cobro manual de facturas de inquilinos sigue operativo.

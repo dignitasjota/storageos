@@ -25,6 +25,7 @@ import { platformNewsOptOutsFor } from '../../common/marketing/platform-news-opt
 import { platformUnsubscribeFooter } from '../../common/marketing/platform-unsubscribe';
 import { unsubscribeKey } from '../../common/marketing/unsubscribe-token';
 import { withWildcardSubdomains } from '../../common/platform-subdomains';
+import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
 import { tenantReadiness } from '../../common/tenant-readiness';
 import { tenantPublicUrl } from '../../common/tenant-web-origin';
 import { AuditService } from '../auth/audit.service';
@@ -144,6 +145,7 @@ export class TenantLifecycleEmailsService {
    * `lifecycleEnabled`, es no-op.
    */
   async run(opts: RunOpts = {}): Promise<TenantLifecycleRunResultDto> {
+    if (!opts.dryRun) assertRecoveryWriteAllowed('ejecutar los correos de ciclo de vida');
     const dry = !!opts.dryRun;
     const settings = await this.admin.platformAlertSettings.findFirst();
     const on = !!settings?.lifecycleEnabled;

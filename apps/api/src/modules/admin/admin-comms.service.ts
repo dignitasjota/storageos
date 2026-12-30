@@ -491,6 +491,7 @@ export class AdminCommsService {
     input: AdminEmailTenantInput,
     meta: ActionMeta,
   ): Promise<AdminEmailTenantResultDto> {
+    assertRecoveryWriteAllowed('enviar un correo a un negocio');
     const tenant = await this.admin.tenant.findUnique({
       where: { id: tenantId },
       select: { id: true, deletedAt: true },
@@ -1014,6 +1015,7 @@ export class AdminCommsService {
       userAgent?: string | null;
     } = {},
   ): Promise<RetentionPlaybookResultDto> {
+    assertRecoveryWriteAllowed('lanzar el plan de retención');
     const tenant = await this.admin.tenant.findUnique({
       where: { id: tenantId },
       select: { id: true, deletedAt: true, status: true },

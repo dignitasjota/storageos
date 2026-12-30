@@ -20,6 +20,7 @@ import {
 } from '@storageos/shared';
 import { Queue } from 'bullmq';
 
+import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
 import { type Env } from '../../config/env.schema';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
@@ -244,6 +245,7 @@ export class AdminTenantResetService {
     /** Sin aviso ni resumen por correo (el reinicio de la cuenta de demostración). */
     quiet?: boolean;
   }): Promise<TenantResetResultDto> {
+    assertRecoveryWriteAllowed('vaciar los datos de un negocio');
     const { tenantId, input } = args;
     const tenant = await this.findTenant(tenantId);
     if (input.confirmSlug.trim().toLowerCase() !== tenant.slug.toLowerCase()) {

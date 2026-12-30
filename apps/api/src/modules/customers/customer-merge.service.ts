@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 
 import { customerScopeWhere } from '../../common/customer-scope';
+import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
 import { AuditService } from '../auth/audit.service';
 import { PrismaService } from '../database/prisma.service';
 
@@ -162,6 +163,7 @@ export class CustomerMergeService {
     facilityScope: FacilityScope;
     meta: RequestMeta;
   }): Promise<void> {
+    assertRecoveryWriteAllowed('fusionar inquilinos');
     const { targetId, sourceId } = args;
     await this.prisma.withTenant(
       async (tx) => {

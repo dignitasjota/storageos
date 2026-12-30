@@ -28,6 +28,7 @@ import {
   buildUnsubscribeToken,
   unsubscribeKey,
 } from '../../common/marketing/unsubscribe-token';
+import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
 import {
   extractBody,
   TENANT_SHELL_MARK,
@@ -1074,6 +1075,7 @@ export class CommunicationsService {
   }
 
   async retry(tenantId: string, id: string, scope?: FacilityScope): Promise<CommunicationDto> {
+    assertRecoveryWriteAllowed('reintentar una comunicación');
     const row = await this.prisma.withTenant(
       (tx) => tx.communication.findFirst({ where: { id, ...communicationScopeWhere(scope) } }),
       tenantId,

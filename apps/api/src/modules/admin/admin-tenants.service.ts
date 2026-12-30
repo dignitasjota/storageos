@@ -36,6 +36,7 @@ import {
   anonymizePlatformEmails,
   untaggedPlatformEmailsOf,
 } from '../../common/platform-email-anonymize';
+import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
 import {
   isPayingSubscription,
   listPriceWithoutVat,
@@ -2663,6 +2664,7 @@ export class AdminTenantsService {
    * `NOT NULL`). Deja rastro en `audit_logs` del tenant + `super_admin_audit_logs`.
    */
   async anonymize(tenantId: string, meta: ActionMeta): Promise<AnonymizeTenantResult> {
+    assertRecoveryWriteAllowed('anonimizar un negocio');
     const existing = await this.findOrThrow(tenantId);
     // Un gateway conectado tiene códigos en las controladoras del local; al anonimizar se
     // borra y ya no podría quitarlos: abrirían para siempre. Se desconecta antes, a propósito.
