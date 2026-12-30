@@ -1,5 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 
+import { assertRecoveryChargeAllowed } from '../../../common/recovery/recovery-charge-guard';
+
 import { GoCardlessClient } from './gocardless-client';
 import { GoCardlessSettingsService } from './gocardless-settings.service';
 
@@ -38,6 +40,7 @@ export class GoCardlessChargeService {
     description: string;
     metadata?: Record<string, string>;
   }): Promise<ChargeResult> {
+    assertRecoveryChargeAllowed('iniciar un cobro por GoCardless');
     const resolved = await this.settings.getResolved(args.tenantId);
     if (!resolved?.enabled) {
       return {

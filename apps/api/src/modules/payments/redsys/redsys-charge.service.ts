@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import { assertRecoveryChargeAllowed } from '../../../common/recovery/recovery-charge-guard';
 import { assertRecoveryExternalAllowed } from '../../../common/recovery/recovery-gate';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 
@@ -222,6 +223,7 @@ export class RedsysChargeService {
     /** Pagos ya reservados para este cobro (la factura y su fianza). */
     paymentIds?: string[];
   }): Promise<ChargeResult> {
+    assertRecoveryChargeAllowed('iniciar un cobro con tarjeta guardada en Redsys');
     assertRecoveryExternalAllowed('redsys');
     const order = generateRedsysOrder();
     const cfg = await this.settings.getResolved(args.tenantId);

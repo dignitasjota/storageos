@@ -16,6 +16,7 @@ import {
 
 import { formatDateLong, formatEur, todayInTimezone } from '../../../common/format';
 import { toCents } from '../../../common/money';
+import { assertRecoveryChargeAllowed } from '../../../common/recovery/recovery-charge-guard';
 import { assertCollectionDate } from '../../../common/sepa-mandate/collection-date';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { isRejectedStatus, parsePain002 } from '../../sepa/sepa-pain002';
@@ -640,6 +641,7 @@ export class PlatformSepaRemittanceService {
     superAdminId: string | null;
     input: CreatePlatformSepaRemittanceInput;
   }): Promise<PlatformSepaRemittanceDto> {
+    assertRecoveryChargeAllowed('crear una remesa SEPA de la plataforma');
     const settings = await this.admin.platformSepaSettings.findFirst();
     if (!settings?.enabled || !settings.creditorIbanEncrypted) {
       throw new BadRequestException({
@@ -944,6 +946,7 @@ export class PlatformSepaRemittanceService {
   async autoPrepare(
     now = new Date(),
   ): Promise<{ prepared: string | null; stale: number; reminded: number }> {
+    assertRecoveryChargeAllowed('preparar remesas SEPA automáticas');
     const settings = await this.admin.platformSepaSettings.findFirst();
     let prepared: string | null = null;
     await this.expireMandates(now);

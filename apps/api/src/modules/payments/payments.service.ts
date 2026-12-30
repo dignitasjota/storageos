@@ -14,6 +14,7 @@ import { assertFacilityAllowed, invoiceFacilityWhere } from '../../common/facili
 import { insensitiveContains } from '../../common/insensitive-match';
 import { addAmounts, isAtLeast, isGreaterThan, subtractAmounts, toCents } from '../../common/money';
 import { pageArgs, type PageRequest } from '../../common/pagination';
+import { assertRecoveryChargeAllowed } from '../../common/recovery/recovery-charge-guard';
 import {
   PAYABLE_INVOICE_WHERE,
   assertNotInSepaRemittance,
@@ -185,6 +186,7 @@ export class PaymentsService {
     allowAuthentication?: boolean;
     meta: RequestMeta;
   }): Promise<PaymentDto & { authentication?: PortalChargeResultDto['authentication'] }> {
+    assertRecoveryChargeAllowed('iniciar un cobro');
     const invoice = await this.prisma.withTenant(
       (tx) =>
         tx.invoice.findFirst({
@@ -785,6 +787,7 @@ export class PaymentsService {
     facilityScope?: string[] | null;
     meta: RequestMeta;
   }): Promise<BulkInvoiceActionResultDto> {
+    assertRecoveryChargeAllowed('iniciar cobros');
     const succeeded: string[] = [];
     const processing: string[] = [];
     const failed: BulkInvoiceActionResultDto['failed'] = [];

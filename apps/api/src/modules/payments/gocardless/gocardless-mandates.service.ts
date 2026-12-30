@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { ConfigService } from '@nestjs/config';
 
 import { wildcardSubdomainsActive } from '../../../common/platform-subdomains';
+import { assertRecoveryChargeAllowed } from '../../../common/recovery/recovery-charge-guard';
 import { tenantWebOrigin } from '../../../common/tenant-web-origin';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { PrismaService } from '../../database/prisma.service';
@@ -57,6 +58,7 @@ export class GoCardlessMandatesService {
     returnPath: string;
     returnWeb?: { origin?: string | null };
   }): Promise<GoCardlessMandateStartDto> {
+    assertRecoveryChargeAllowed('iniciar una autorización de domiciliación de GoCardless');
     const resolved = await this.requireEnabled(args.tenantId);
     await this.requireCustomer(args.tenantId, args.customerId);
 
@@ -105,6 +107,7 @@ export class GoCardlessMandatesService {
     billingRequestId: string;
     meta: RequestMeta;
   }): Promise<PaymentMethodDto> {
+    assertRecoveryChargeAllowed('completar una autorización de domiciliación de GoCardless');
     const resolved = await this.requireEnabled(args.tenantId);
     await this.requireCustomer(args.tenantId, args.customerId);
 

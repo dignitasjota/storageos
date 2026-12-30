@@ -12,6 +12,7 @@ import { ConfigService } from '@nestjs/config';
 import { browserPurchase } from '../../../common/ga4-purchase';
 import { toCents } from '../../../common/money';
 import { wildcardSubdomainsActive } from '../../../common/platform-subdomains';
+import { assertRecoveryChargeAllowed } from '../../../common/recovery/recovery-charge-guard';
 import { assertRecoveryExternalAllowed } from '../../../common/recovery/recovery-gate';
 import {
   PAYABLE_INVOICE_WHERE,
@@ -83,6 +84,7 @@ export class RedsysService {
       locale?: 'es' | 'en';
     },
   ): Promise<RedsysRedirectDto> {
+    assertRecoveryChargeAllowed('iniciar un pago con el TPV de Redsys');
     assertRecoveryExternalAllowed('redsys-pago-tpv');
     const expectedCustomerId = opts?.expectedCustomerId;
     const payMethod = opts?.payMethod;

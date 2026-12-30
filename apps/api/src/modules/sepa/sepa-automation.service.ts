@@ -8,6 +8,7 @@ import {
 
 import { claimDailyCronRun } from '../../common/cron-claim';
 import { formatDateLong, formatEur, todayInTimezone } from '../../common/format';
+import { assertRecoveryChargeAllowed } from '../../common/recovery/recovery-charge-guard';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { NotificationsService } from '../notifications/notifications.service';
 
@@ -68,6 +69,7 @@ export class SepaAutomationService {
    * sin confirmar: el equipo descarga el fichero y lo sube a su banco.
    */
   async autoPrepareAll(now = new Date()): Promise<{ prepared: number }> {
+    assertRecoveryChargeAllowed('preparar remesas SEPA automáticas');
     const rows = await this.admin.sepaSettings.findMany({
       where: { enabled: true, autoPrepare: true },
       select: {

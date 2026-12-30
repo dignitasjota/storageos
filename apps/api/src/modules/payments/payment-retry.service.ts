@@ -1,6 +1,7 @@
 import { HttpException, Injectable, Logger } from '@nestjs/common';
 
 import { invoiceInActivePlan } from '../../common/payment-plan-guard';
+import { assertRecoveryChargeAllowed } from '../../common/recovery/recovery-charge-guard';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { PaymentsService } from './payments.service';
@@ -24,6 +25,7 @@ export class PaymentRetryService {
   ) {}
 
   async runRetries(): Promise<{ attempted: number; recovered: number }> {
+    assertRecoveryChargeAllowed('reintentar cobros');
     const tenants = await this.admin.tenant.findMany({
       where: {
         deletedAt: null,

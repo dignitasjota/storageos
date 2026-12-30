@@ -18,6 +18,7 @@ import {
 } from '@storageos/shared';
 import StripeSDK from 'stripe';
 
+import { assertRecoveryChargeAllowed } from '../../common/recovery/recovery-charge-guard';
 import { AuditService } from '../auth/audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
@@ -542,6 +543,7 @@ export class BillingSaasService {
     couponCode?: string | null;
     meta: RequestMeta;
   }): Promise<BillingSessionResponseDto> {
+    assertRecoveryChargeAllowed('iniciar un pago de suscripción en Stripe');
     await this.assertNotExempt(args.tenantId);
     // Resolver tenant + plan en paralelo. El tenant lo leemos por admin
     // porque necesitamos su email/nombre para Stripe Customer.
@@ -736,6 +738,7 @@ export class BillingSaasService {
     returnUrl: string;
     meta: RequestMeta;
   }): Promise<BillingSessionResponseDto> {
+    assertRecoveryChargeAllowed('abrir el portal de facturación de Stripe');
     const sub = await this.prisma.withTenant(
       (tx) => tx.tenantSubscription.findUnique({ where: { tenantId: args.tenantId } }),
       args.tenantId,
@@ -873,6 +876,7 @@ export class BillingSaasService {
     couponCode?: string | null;
     meta: RequestMeta;
   }): Promise<TenantSubscriptionDto> {
+    assertRecoveryChargeAllowed('cambiar el plan con un cobro en Stripe');
     await this.assertNotExempt(args.tenantId);
     const [sub, plan] = await Promise.all([
       this.admin.tenantSubscription.findUnique({ where: { tenantId: args.tenantId } }),

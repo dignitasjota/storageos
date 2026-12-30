@@ -8,6 +8,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
+import { assertRecoveryChargeAllowed } from '../../common/recovery/recovery-charge-guard';
 import { AuditService } from '../auth/audit.service';
 import { PrismaService } from '../database/prisma.service';
 
@@ -94,6 +95,7 @@ export class PaymentMethodsService {
     tenantId: string,
     input: CreateSetupIntentInput,
   ): Promise<SetupIntentResponseDto> {
+    assertRecoveryChargeAllowed('iniciar el alta de un método de pago de Stripe');
     const ctx = await this.requireCardContext(tenantId);
     const stripeAccount = ctx.mode === 'connect' ? ctx.accountId : null;
     // Resolver/crear el Stripe customer del cliente final (en la cuenta donde
