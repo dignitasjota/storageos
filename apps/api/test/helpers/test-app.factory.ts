@@ -12,6 +12,8 @@ import { importFileJsonParser } from '../../src/common/http/import-file-body';
 import { signatureJsonParser } from '../../src/common/http/signature-body';
 import { configureTrustProxy } from '../../src/common/http/trust-proxy';
 import { legacyRedirectHandler } from '../../src/common/middleware/legacy-redirect.middleware';
+import { recoveryAccessBlockGuard } from '../../src/common/recovery/recovery-access-block';
+import { recoveryPublicWriteBlockGuard } from '../../src/common/recovery/recovery-public-write-block';
 import { recoveryWebhookBlockGuard } from '../../src/common/recovery/recovery-webhook-block';
 
 import type { INestApplication } from '@nestjs/common';
@@ -62,6 +64,8 @@ export async function createTestApp(options: CreateTestAppOptions = {}): Promise
   configureTrustProxy(app, 1);
   // Misma guarda que main.ts: los callbacks de pasarela se cortan en recuperación.
   app.use(recoveryWebhookBlockGuard);
+  app.use(recoveryAccessBlockGuard);
+  app.use(recoveryPublicWriteBlockGuard);
   // Webhooks firmados sobre el raw body (deben ir antes del parser JSON).
   // Un correo entrante trae sus adjuntos dentro. Va envuelto porque, si Nest ve
   // un `jsonParser` ya puesto, no añade el suyo para el resto de rutas.
