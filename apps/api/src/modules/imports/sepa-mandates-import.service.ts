@@ -10,6 +10,7 @@ import {
 } from '@storageos/shared';
 
 import { todayInTimezone } from '../../common/format';
+import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
 import { PrismaService } from '../database/prisma.service';
 import { SepaService } from '../sepa/sepa.service';
 
@@ -141,6 +142,7 @@ export class SepaMandatesImportService {
     onDuplicate: ImportDuplicatePolicy;
     columnMap?: Record<string, string> | null;
   }): Promise<ImportCommitDto> {
+    assertRecoveryWriteAllowed('importar mandatos SEPA');
     const { columns, records } = parseRaw(args.csv);
     const cols = await this.columns(args.tenantId, columns, records, args.columnMap);
     const ctx = await this.prepare(args.tenantId);

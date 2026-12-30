@@ -22,6 +22,7 @@ import { formerCustomerWhere, noDebtWhere } from '../../common/marketing/audienc
 import { buildClickToken, clickKey, extractLinks } from '../../common/marketing/click-token';
 import { blockedMarketingEmails } from '../../common/marketing/opt-out';
 import { assertTemplateTexts } from '../../common/marketing/template-check';
+import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
 import { respondThenRun } from '../../common/security/respond-then-run';
 import { AuditService } from '../auth/audit.service';
 import { CommunicationsService } from '../communications/communications.service';
@@ -816,6 +817,7 @@ export class CampaignsService {
    * - si no, se envía en segundo plano (`deliver`).
    */
   async send(tenantId: string, id: string, actor: CampaignActor): Promise<CampaignDto> {
+    assertRecoveryWriteAllowed('enviar una campaña');
     const campaign = await this.findOrThrow(tenantId, id, actor.scope);
     const future = !!campaign.scheduledFor && campaign.scheduledFor.getTime() > Date.now();
     if (campaign.status === 'draft') {

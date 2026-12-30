@@ -24,7 +24,11 @@ import { gatewayCutPendingSince } from '../../common/gateway-cut';
 import { insensitiveContains, insensitiveEquals } from '../../common/insensitive-match';
 import { pageArgs, type PageRequest } from '../../common/pagination';
 import { STARTED_CONTRACT_WHERE } from '../../common/pre-opening';
-import { assertRecoveryChargeAllowed } from '../../common/recovery/recovery-charge-guard';
+import {
+  assertRecoveryChargeAllowed,
+  assertRecoveryWriteAllowed,
+} from '../../common/recovery/recovery-charge-guard';
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import { AuditService } from '../auth/audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
@@ -1493,6 +1497,9 @@ export class AccessCredentialsService {
    * y revoca lo que le quede a quien ya no tiene ningún contrato.
    */
   async sweep(now = new Date()): Promise<{ expired: number; revoked: number }> {
+    // Recuperación: no caduca, revoca ni modifica credenciales. La validez se
+    // sigue comprobando al verificar (expiresAt pasado = denegado).
+    if (recoveryBlocksExternal()) return { expired: 0, revoked: 0 };
     const due = await this.admin.accessCredential.findMany({
       where: {
         status: 'active' as AccessCredentialStatus,
@@ -2005,11 +2012,13 @@ export class AccessCredentialsService {
    * hora del local y solo en ese local. Como mucho `VISITOR_PASSES_PER_DAY`
    * al día.
    */
-  createVisitorPassForCustomer(
+  async createVisitorPassForCustomer(
     tenantId: string,
     customerId: string,
     args: VisitorPassArgs,
   ): Promise<PortalAccessCredentialDto & { facilityId: string }> {
+    // Recuperación: no se crea ninguna credencial (ni PIN) antes de decidirlo.
+    assertRecoveryWriteAllowed('crear un pase de visita');
     return this.serialized(customerId, () => this.addVisitorPass(tenantId, customerId, args));
   }
 

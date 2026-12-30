@@ -18,7 +18,10 @@ import {
 } from '@storageos/shared';
 import StripeSDK from 'stripe';
 
-import { assertRecoveryChargeAllowed } from '../../common/recovery/recovery-charge-guard';
+import {
+  assertRecoveryChargeAllowed,
+  assertRecoveryStripeSubscriptionWriteAllowed,
+} from '../../common/recovery/recovery-charge-guard';
 import { AuditService } from '../auth/audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
@@ -40,6 +43,7 @@ import { PlatformSepaDebitsService } from './platform-sepa/platform-sepa-debits.
 import { PlatformSepaMandateService } from './platform-sepa/platform-sepa-mandate.service';
 import { acceptContractedQuoteOffers } from './quote-offers/quote-offer-state';
 import { addonFitsPlan, SaasAddonsService } from './saas-addons.service';
+import { assertStripeSubscriptionWritableInRecovery } from './stripe-subscription-guard';
 import { subscriptionDueOf } from './subscription-due.loader';
 import { assertTenantFiscalData } from './tenant-fiscal-data';
 
@@ -418,6 +422,11 @@ export class BillingSaasService {
     /** `self` (el tenant en Suscripción), `admin` (estado de cuenta) u `offer` (propuesta). */
     source: 'self' | 'admin' | 'offer';
   }): Promise<TenantSubscriptionDto> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      args.tenantId,
+      'aplicar el cupón a la suscripción de Stripe',
+    );
     await this.assertNotExempt(args.tenantId);
     const sub = await this.admin.tenantSubscription.findUnique({
       where: { tenantId: args.tenantId },
@@ -1073,6 +1082,7 @@ export class BillingSaasService {
     };
     billingCycle: BillingCycle | 'current';
   }): Promise<void> {
+    assertRecoveryStripeSubscriptionWriteAllowed('cambiar el plan de la suscripción de Stripe');
     const { plan } = args;
     // Con la periodicidad elegida, el precio se comprueba antes de llamar a Stripe.
     if (args.billingCycle !== 'current') {
@@ -2406,6 +2416,11 @@ export class BillingSaasService {
       }
     }
 
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'cambiar el modo de cobro de la suscripción de Stripe',
+    );
     // Stripe tiene que dejar de cobrar ANTES de cambiar el modo: si la
     // cancelación falla y seguimos, Stripe cobra cada mes y además el nuevo modo
     // (doble cobro), sin que esos cobros se registren.
@@ -2533,6 +2548,11 @@ export class BillingSaasService {
     tenantId: string,
     at = new Date(),
   ): Promise<{ amount: number; periods: number; since: Date } | null> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'anotar la deuda de una baja con Stripe',
+    );
     const due = await subscriptionDueOf(this.admin, tenantId, at);
     const owed = (due?.overdue?.installments ?? []).filter((i) => !i.inBank);
     const amount = round2(owed.reduce((sum, i) => sum + i.amount, 0));
@@ -2576,6 +2596,11 @@ export class BillingSaasService {
       select: { stripeSubscriptionId: true, billingMode: true },
     });
     if (!sub) return { stripeCancelled: false, previousMode: null };
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'dejar de cobrar la suscripción de Stripe',
+    );
     if (sub.stripeSubscriptionId) {
       try {
         await this.cancelStripeSubscriptionOrThrow(tenantId, sub.stripeSubscriptionId);
@@ -2848,6 +2873,7 @@ export class BillingSaasService {
     tenantId: string,
     stripeSubscriptionId: string,
   ): Promise<void> {
+    assertRecoveryStripeSubscriptionWriteAllowed('cancelar la suscripción de Stripe');
     if (!this.stripeConfigured()) return;
     try {
       await this.stripe.subscriptions.cancel(stripeSubscriptionId);

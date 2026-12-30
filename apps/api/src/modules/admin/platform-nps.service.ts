@@ -29,6 +29,7 @@ import {
   type PlatformUnsubscribeFooter,
 } from '../../common/marketing/platform-unsubscribe';
 import { unsubscribeKey } from '../../common/marketing/unsubscribe-token';
+import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { JOB_EMAIL_SEND, QUEUE_EMAIL } from '../queues/queue-names';
 
@@ -177,6 +178,7 @@ export class PlatformNpsService {
    * los que faltan, sin duplicar.
    */
   async send(id: string): Promise<NpsSurveyDto> {
+    assertRecoveryWriteAllowed('enviar la encuesta NPS');
     const survey = await this.findOrThrow(id);
     if (survey.status === 'closed') {
       throw new BadRequestException({

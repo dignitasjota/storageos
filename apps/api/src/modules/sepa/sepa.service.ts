@@ -34,6 +34,7 @@ import { todayInTimezone, zonedDayStart } from '../../common/format';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { subtractAmounts, toCents } from '../../common/money';
 import { isUniqueViolation } from '../../common/prisma-errors';
+import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
 import { assertRecoveryChargeAllowed } from '../../common/recovery/recovery-charge-guard';
 import { assertCollectionDate } from '../../common/sepa-mandate/collection-date';
 import {
@@ -350,6 +351,8 @@ export class SepaService {
      */
     opts: { reference?: string; sequenceType?: 'FRST' | 'RCUR'; scope?: FacilityScope } = {},
   ): Promise<SepaMandateDto> {
+    // Recuperación: no se crea mandato nuevo (ni se cancela el anterior).
+    assertRecoveryWriteAllowed('crear un mandato SEPA');
     const reference = opts.reference ?? `MND-${rand(12)}`;
     const today = todayInTimezone('Europe/Madrid').toISOString().slice(0, 10);
     const signedAt = input.signedAt ?? today;
@@ -445,6 +448,8 @@ export class SepaService {
     id: string,
     scope?: FacilityScope,
   ): Promise<SepaMandateDto> {
+    // Recuperación: no se reenvía el enlace (correo y token nuevo).
+    assertRecoveryWriteAllowed('reenviar el enlace de firma del mandato SEPA');
     const mandate = await this.visibleMandate(tenantId, id, scope);
     if (mandate.status !== 'active' && mandate.status !== 'replacing') {
       throw new NotFoundException({ code: 'mandate_not_found', message: 'Mandato no encontrado' });
@@ -645,6 +650,7 @@ export class SepaService {
     input: SignSepaMandateInput,
     meta: RequestMeta,
   ): Promise<{ signed: true }> {
+    assertRecoveryWriteAllowed('firmar un mandato SEPA');
     const mandate = await this.mandateByToken(token);
     if (mandate.signatureStatus !== 'pending') {
       throw new BadRequestException({

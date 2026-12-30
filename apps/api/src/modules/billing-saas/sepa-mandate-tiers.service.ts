@@ -32,6 +32,7 @@ import { StripeGateway } from '../payments/stripe.gateway';
 
 import { platformPricing } from './platform-pricing';
 import { sepaTierNoticeMessage } from './sepa-mandate-tier-message';
+import { assertStripeSubscriptionWritableInRecovery } from './stripe-subscription-guard';
 
 import type { Env } from '../../config/env.schema';
 
@@ -424,6 +425,11 @@ export class SepaMandateTiersService {
     addon: { id: string; slug: string; name: string; stripeProductId: string | null },
     amount: number,
   ): Promise<boolean> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      ctx.tenantId,
+      'ajustar el suplemento de domiciliaciones en Stripe',
+    );
     const row = await this.admin.tenantSubscriptionAddon.findUnique({
       where: { tenantId_addonId: { tenantId: ctx.tenantId, addonId: addon.id } },
     });

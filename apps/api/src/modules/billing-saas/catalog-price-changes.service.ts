@@ -29,6 +29,7 @@ import {
 } from '@storageos/shared';
 
 import { todayInTimezone } from '../../common/format';
+import { assertRecoveryStripeSubscriptionWriteAllowed } from '../../common/recovery/recovery-charge-guard';
 import { SuperAdminAuditService } from '../admin/super-admin-audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { EmailService } from '../email/email.service';
@@ -866,6 +867,9 @@ export class CatalogPriceChangesService {
         return { skip: 'tenant_gone' };
       }
       if (change.kind === 'plan' && sub.planId !== change.itemId) return { skip: 'plan_changed' };
+      if (sub.billingMode === 'stripe' && sub.stripeSubscriptionId && !extraUnits) {
+        assertRecoveryStripeSubscriptionWriteAllowed('cambiar el precio del plan en Stripe');
+      }
       // Solo las columnas del precio congelado: el disparador no se dispara (no cambia el plan).
       await this.admin.tenantSubscription.update({
         where: { tenantId: t.tenantId },
@@ -913,6 +917,9 @@ export class CatalogPriceChangesService {
       parseAddonPriceTiers(row.addon.priceTiers),
       row.quantity,
     );
+    if (row.billingMode === 'stripe' && row.stripeSubscriptionItemId) {
+      assertRecoveryStripeSubscriptionWriteAllowed('cambiar el precio de un extra en Stripe');
+    }
     await this.admin.tenantSubscriptionAddon.update({
       where: { id: row.id },
       data: { priceMonthly: unit },
@@ -955,6 +962,7 @@ export class CatalogPriceChangesService {
     },
     yearly: boolean,
   ): Promise<{ stripe: 'updated' | 'failed'; stripeError?: string }> {
+    assertRecoveryStripeSubscriptionWriteAllowed('cambiar el precio de la suscripción en Stripe');
     if (!this.stripeGateway.isConfigured()) {
       return { stripe: 'failed', stripeError: 'Stripe no está configurado' };
     }
@@ -1009,6 +1017,7 @@ export class CatalogPriceChangesService {
 
   /** Vuelve a intentar en Stripe las cuentas de un cambio aplicado que fallaron. */
   async retryStripe(id: string, superAdminId: string): Promise<PriceChangeDetailDto> {
+    assertRecoveryStripeSubscriptionWriteAllowed('reintentar el cambio de precio en Stripe');
     const change = await this.admin.platformPriceChange.findUnique({ where: { id } });
     if (!change) {
       throw new NotFoundException({

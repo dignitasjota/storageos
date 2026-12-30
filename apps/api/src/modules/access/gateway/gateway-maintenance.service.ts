@@ -23,6 +23,7 @@ import {
   type GatewayMaintenanceSessionDto,
 } from '@storageos/shared';
 
+import { recoveryBlocksExternal } from '../../../common/recovery/recovery-gate';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 
 import {
@@ -282,6 +283,7 @@ export class GatewayMaintenanceService {
 
   /** Cierra las vencidas y avisa de las que no levantan el túnel. */
   async sweep(now = new Date()): Promise<{ expired: number; notReady: number }> {
+    if (recoveryBlocksExternal()) return { expired: 0, notReady: 0 };
     const expired = await this.closeExpired(now);
     const limit = new Date(now.getTime() - GATEWAY_MAINTENANCE_NOT_READY_MINUTES * 60_000);
     const stuck = await this.admin.gatewayMaintenanceSession.findMany({

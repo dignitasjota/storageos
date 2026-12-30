@@ -33,6 +33,7 @@ import { packGrant } from '../../common/ai-reply-packs';
 import { reconcileCustomDomainPause } from '../../common/custom-domain-pause';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { assertRecoveryChargeAllowed } from '../../common/recovery/recovery-charge-guard';
+import { recoveryBlocksExternal } from '../../common/recovery/recovery-gate';
 import { isPayingSubscription, listPriceWithoutVat } from '../../common/saas-metrics';
 import { tenantFeatures } from '../../common/tenant-features';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -47,6 +48,7 @@ import { addMonthsUtc, periodsOwed } from './platform-due';
 import { promisePausesOn } from './platform-dunning-schedule';
 import { amountToCharge, platformPricing } from './platform-pricing';
 import { SepaMandateTiersService } from './sepa-mandate-tiers.service';
+import { assertStripeSubscriptionWritableInRecovery } from './stripe-subscription-guard';
 import { subscriptionCouponMonthly } from './subscription-coupon-summary';
 import { computeDues, DUE_SUBSCRIPTION_INCLUDE } from './subscription-due.loader';
 
@@ -1017,6 +1019,7 @@ export class SaasAddonsService {
    * (y quita los que quedaron de cuentas que ya no lo son).
    */
   async syncAllExtraUnits(): Promise<number> {
+    if (recoveryBlocksExternal()) return 0;
     const [subs, leftovers] = await Promise.all([
       this.admin.tenantSubscription.findMany({
         where: { plan: { includedUnits: { not: null } }, tenant: { deletedAt: null } },
@@ -1059,6 +1062,11 @@ export class SaasAddonsService {
    * cortaba a medias: el tenant recibía un 502 con el plan ya cambiado).
    */
   async reconcileRedundantAddons(tenantId: string): Promise<string[]> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'modificar los extras de la suscripción de Stripe',
+    );
     const ctx = await this.planContext(tenantId);
     const rows = await this.admin.tenantSubscriptionAddon.findMany({
       where: { tenantId, cancelledAt: null },
@@ -1504,6 +1512,11 @@ export class SaasAddonsService {
 
   /** Contratación por el tenant: solo add-ons ACTIVOS del catálogo, quantity>=1. */
   async selfAssign(tenantId: string, addonId: string, quantity = 1): Promise<TenantSelfAddonsDto> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'contratar un extra con cobro en Stripe',
+    );
     // Con la cuenta suspendida por impago o en solo lectura puede pagar y
     // regularizar, pero no contratar funciones nuevas.
     const block = contractBlock(await this.planContext(tenantId));
@@ -1573,6 +1586,11 @@ export class SaasAddonsService {
   }
 
   async selfRemove(tenantId: string, tenantAddonId: string): Promise<TenantSelfAddonsDto> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'quitar un extra de la suscripción de Stripe',
+    );
     const existing = await this.admin.tenantSubscriptionAddon.findFirst({
       where: { id: tenantAddonId, tenantId },
       select: {
@@ -1731,6 +1749,11 @@ export class SaasAddonsService {
   }
 
   async assign(tenantId: string, input: AssignAddonInput): Promise<TenantBillingSummaryDto> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'asignar un extra a una suscripción de Stripe',
+    );
     const addon = await this.findAddon(input.addonId);
     if (addon.isSystem) {
       throw new BadRequestException({
@@ -1855,6 +1878,11 @@ export class SaasAddonsService {
     tenantAddonId: string,
     input: UpdateTenantAddonInput,
   ): Promise<TenantBillingSummaryDto> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'cambiar un extra de una suscripción de Stripe',
+    );
     const row = await this.admin.tenantSubscriptionAddon.findFirst({
       where: { id: tenantAddonId, tenantId },
       include: { addon: true },
@@ -1952,6 +1980,11 @@ export class SaasAddonsService {
     tenantAddonId: string,
     opts: { forgiveDebt?: boolean; atPeriodEnd?: boolean } = {},
   ): Promise<TenantBillingSummaryDto> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'quitar un extra de una suscripción de Stripe',
+    );
     const row = await this.admin.tenantSubscriptionAddon.findFirst({
       where: { id: tenantAddonId, tenantId },
       include: { addon: { select: { feature: true, isSystem: true } } },
@@ -2079,6 +2112,11 @@ export class SaasAddonsService {
    * hoy (conserva su fecha de cobro) y sigue en Cobros pendientes.
    */
   async suspend(tenantId: string, tenantAddonId: string): Promise<TenantBillingSummaryDto> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'suspender un extra de una suscripción de Stripe',
+    );
     const row = await this.admin.tenantSubscriptionAddon.findFirst({
       where: { id: tenantAddonId, tenantId },
       include: { addon: { select: { feature: true, isSystem: true } } },
@@ -2364,6 +2402,11 @@ export class SaasAddonsService {
 
   /** Reactiva un add-on suspendido: re-activa su feature y su cobro. */
   async reactivate(tenantId: string, tenantAddonId: string): Promise<TenantBillingSummaryDto> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'reactivar un extra de una suscripción de Stripe',
+    );
     const row = await this.admin.tenantSubscriptionAddon.findFirst({
       where: { id: tenantAddonId, tenantId },
       include: { addon: { select: { feature: true, isSystem: true } } },
@@ -2452,6 +2495,11 @@ export class SaasAddonsService {
     tenantAddonId: string,
     mode: AddonBillingMode,
   ): Promise<TenantBillingSummaryDto> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'cambiar el modo de cobro de un extra de Stripe',
+    );
     const row = await this.admin.tenantSubscriptionAddon.findFirst({
       where: { id: tenantAddonId, tenantId },
       include: { addon: true },
@@ -2873,6 +2921,11 @@ export class SaasAddonsService {
    * en curso ya está pagado); en la cuota, vuelve a ir en el cargo.
    */
   async keep(tenantId: string, tenantAddonId: string): Promise<TenantBillingSummaryDto> {
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'mantener un extra de una suscripción de Stripe',
+    );
     const row = await this.admin.tenantSubscriptionAddon.findFirst({
       where: { id: tenantAddonId, tenantId },
       select: { id: true, cancelAt: true, cancelledAt: true, nextChargeAt: true },
@@ -2911,6 +2964,7 @@ export class SaasAddonsService {
    * cobre o se condone (decisión 9). Devuelve cuántos.
    */
   async applyScheduledCancellations(now = new Date()): Promise<number> {
+    if (recoveryBlocksExternal()) return 0;
     const rows = await this.admin.tenantSubscriptionAddon.findMany({
       where: { cancelAt: { lte: now }, cancelledAt: null },
       include: { addon: { select: { feature: true } } },

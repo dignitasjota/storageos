@@ -17,6 +17,7 @@ import {
 
 import { FORMER_CONTRACT_WHERE, formerCustomerWhere } from '../../common/marketing/audience';
 import { assertTemplateTexts } from '../../common/marketing/template-check';
+import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
 import { AuditService } from '../auth/audit.service';
 import { CommunicationsService } from '../communications/communications.service';
 import { renderText } from '../communications/template-engine';
@@ -176,6 +177,7 @@ export class WinbackService {
 
   /** «Enviar ahora» desde el panel (queda en el registro). */
   async runNow(tenantId: string, actor: CampaignActor): Promise<WinbackRunResultDto> {
+    assertRecoveryWriteAllowed('enviar el win-back');
     const res = await this.runForTenant(tenantId, true);
     await this.audit.write({
       tenantId,

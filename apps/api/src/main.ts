@@ -23,7 +23,9 @@ import { recoveryReadOnlyGuard, RECOVERY_READ_ONLY_ENABLED } from './common/http
 import { signatureJsonParser } from './common/http/signature-body';
 import { configureTrustProxy } from './common/http/trust-proxy';
 import { legacyRedirectHandler } from './common/middleware/legacy-redirect.middleware';
+import { recoveryAccessBlockGuard } from './common/recovery/recovery-access-block';
 import { installRecoveryFetchGuard, recoveryBlocksExternal } from './common/recovery/recovery-gate';
+import { recoveryPublicWriteBlockGuard } from './common/recovery/recovery-public-write-block';
 import { recoveryWebhookBlockGuard } from './common/recovery/recovery-webhook-block';
 import { PrismaAdminService } from './modules/database/prisma-admin.service';
 
@@ -65,6 +67,9 @@ async function bootstrap() {
   // Modo recuperación del worker: los callbacks de pasarela se cortan antes de
   // leer el cuerpo (503 con Retry-After, sin registrar el evento).
   app.use(recoveryWebhookBlockGuard);
+  // Modo recuperación: gateway de accesos, latido y GET de mantenimiento/versiones.
+  app.use(recoveryAccessBlockGuard);
+  app.use(recoveryPublicWriteBlockGuard);
   // Modo recuperación de solo lectura: las escrituras y los webhooks responden 503.
   if (RECOVERY_READ_ONLY_ENABLED) app.use(recoveryReadOnlyGuard);
   // Raw body para la verificacion de firma de webhooks Stripe.

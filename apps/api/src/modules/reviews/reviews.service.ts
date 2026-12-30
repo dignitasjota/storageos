@@ -11,6 +11,7 @@ import { ConfigService } from '@nestjs/config';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 
 import { customerScopeWhere } from '../../common/customer-scope';
+import { assertRecoveryWriteAllowed } from '../../common/recovery/recovery-charge-guard';
 import { DOMAIN_EVENTS, type DomainEventPayload } from '../automations/domain-events';
 import { CommunicationsService } from '../communications/communications.service';
 import { MessageTemplatesService } from '../communications/message-templates.service';
@@ -353,6 +354,7 @@ export class ReviewsService {
     /** Locales de quien la pide: solo a los inquilinos que ve. */
     facilityScope?: FacilityScope;
   }): Promise<RequestReviewResultDto> {
+    assertRecoveryWriteAllowed('pedir una reseña');
     const { tenantId, input } = args;
     if (input.channel === 'whatsapp') this.communications.assertWhatsappAvailable();
     const customer = await this.admin.customer.findFirst({

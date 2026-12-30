@@ -25,6 +25,7 @@ import { StripeGateway } from '../payments/stripe.gateway';
 import { billableUnits } from './billable-units';
 import { couponEndsAt, effectiveCycle } from './platform-due';
 import { platformPricing } from './platform-pricing';
+import { assertStripeSubscriptionWritableInRecovery } from './stripe-subscription-guard';
 
 import type { PlatformCoupon } from '@storageos/database';
 import type {
@@ -702,6 +703,11 @@ export class PlatformCouponsService {
       select: { couponId: true, stripeSubscriptionId: true, coupon: { select: { code: true } } },
     });
     if (!sub?.couponId) return { removed: false, code: null };
+    await assertStripeSubscriptionWritableInRecovery(
+      this.admin,
+      tenantId,
+      'quitar el cupón de la suscripción de Stripe',
+    );
     // En Stripe, la suscripción deja de llevar el descuento.
     if (sub.stripeSubscriptionId && this.stripeGateway.isConfigured()) {
       try {

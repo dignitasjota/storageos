@@ -20,6 +20,7 @@ import {
 
 import { CryptoService } from '../../../common/crypto/crypto.service';
 import { formatDateLong, formatEur, todayInTimezone } from '../../../common/format';
+import { assertRecoveryWriteAllowed } from '../../../common/recovery/recovery-charge-guard';
 import {
   parseStoredDocument,
   renderMandateHtml,
@@ -245,6 +246,7 @@ export class PlatformSepaMandateService {
     input: CreatePlatformSepaMandateInput,
     meta: RequestMeta = {},
   ): Promise<PlatformSepaMandateDto> {
+    assertRecoveryWriteAllowed('crear un mandato SEPA de la plataforma');
     const tenant = await this.admin.tenant.findUnique({
       where: { id: tenantId },
       select: { name: true, status: true },
@@ -622,6 +624,7 @@ export class PlatformSepaMandateService {
     tenantId: string,
     message?: string,
   ): Promise<{ recipients: number; requestedAt: string }> {
+    assertRecoveryWriteAllowed('pedir una cuenta nueva para el mandato SEPA');
     const mandate = await this.admin.platformSepaMandate.findFirst({
       where: { tenantId, status: { in: ['active', 'expired', 'cancelled'] } },
       orderBy: { createdAt: 'desc' },
