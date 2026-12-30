@@ -4,6 +4,8 @@ import https from 'node:https';
 
 import { isDisallowedIp, isIpLiteralHostname } from '@storageos/shared';
 
+import { assertRecoveryExternalAllowed } from '../recovery/recovery-gate';
+
 import type { LookupAddress } from 'node:dns';
 
 /**
@@ -124,6 +126,7 @@ export function safePostJson(args: {
   maxResponseBytes?: number;
   resolve?: Resolver;
 }): Promise<SafePostResult> {
+  assertRecoveryExternalAllowed('webhook-saliente');
   const check = checkOutboundUrlShape(args.url);
   if (!check.ok) return Promise.reject(new UnsafeDestinationError(check.reason));
   const { url } = check;

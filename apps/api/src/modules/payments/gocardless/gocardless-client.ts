@@ -2,6 +2,8 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 
 import { Injectable, Logger } from '@nestjs/common';
 
+import { assertRecoveryExternalAllowed } from '../../../common/recovery/recovery-gate';
+
 export type GoCardlessEnvironment = 'sandbox' | 'live';
 
 /** Versión de la API de GoCardless con la que hablamos (header obligatorio). */
@@ -312,6 +314,7 @@ export class GoCardlessClient {
       idempotencyKey?: string;
     },
   ): Promise<{ id: string; status: string }> {
+    assertRecoveryExternalAllowed('gocardless');
     if (this.stub) {
       return { id: `PM-stub-${stubSuffix()}`, status: 'pending_submission' };
     }
@@ -359,6 +362,7 @@ export class GoCardlessClient {
       idempotencyKey?: string;
     },
   ): Promise<{ id: string; status: string }> {
+    assertRecoveryExternalAllowed('gocardless');
     if (this.stub) {
       return { id: `RF-stub-${stubSuffix()}`, status: 'submitted' };
     }

@@ -12,6 +12,7 @@ import { ConfigService } from '@nestjs/config';
 import { browserPurchase } from '../../../common/ga4-purchase';
 import { toCents } from '../../../common/money';
 import { wildcardSubdomainsActive } from '../../../common/platform-subdomains';
+import { assertRecoveryExternalAllowed } from '../../../common/recovery/recovery-gate';
 import {
   PAYABLE_INVOICE_WHERE,
   assertNotInSepaRemittance,
@@ -82,6 +83,7 @@ export class RedsysService {
       locale?: 'es' | 'en';
     },
   ): Promise<RedsysRedirectDto> {
+    assertRecoveryExternalAllowed('redsys-pago-tpv');
     const expectedCustomerId = opts?.expectedCustomerId;
     const payMethod = opts?.payMethod;
     const cfg = await this.settings.getResolved(tenantId);

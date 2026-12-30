@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 
+import { assertRecoveryExternalAllowed } from '../../../common/recovery/recovery-gate';
 import {
   PlatformEmailSettingsService,
   type EmailProviderKey,
@@ -39,6 +40,7 @@ export class RoutingEmailProvider extends EmailProvider {
   }
 
   async send(args: SendEmailArgs): Promise<SendEmailResult> {
+    assertRecoveryExternalAllowed('correo');
     const configured = await this.settings.sendOrder(args.forceProvider);
     const order = args.forceProvider ? configured : await this.forSender(configured, args);
     const errors: { key: EmailProviderKey; message: string }[] = [];

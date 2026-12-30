@@ -15,6 +15,7 @@ import {
 
 import { CryptoService } from '../../../common/crypto/crypto.service';
 import { toCents } from '../../../common/money';
+import { assertRecoveryExternalAllowed } from '../../../common/recovery/recovery-gate';
 import { claimAlert } from '../../admin/alert-state';
 import { SuperAdminAuditService } from '../../admin/super-admin-audit.service';
 import { AuditService } from '../../auth/audit.service';
@@ -509,6 +510,7 @@ export class PlatformRedsysService {
       months?: number | undefined;
     },
   ): Promise<RedsysRedirectDto> {
+    assertRecoveryExternalAllowed('redsys-suscripcion-tpv');
     const cfg = await this.resolved();
     const options = await this.paymentOptions(tenantId);
     if (!cfg || !options.available) {

@@ -6,6 +6,7 @@ import { ConfigService } from '@nestjs/config';
 import { normalizeTaxId } from '@storageos/shared';
 import * as forge from 'node-forge';
 
+import { assertRecoveryExternalAllowed } from '../../../common/recovery/recovery-gate';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { TenantAeatCredentialsService } from '../tenant-aeat-credentials.service';
 import { VerifactuRecordsService } from '../verifactu-records.service';
@@ -442,6 +443,7 @@ export class RealAeatClient extends AeatClient {
     pem: { cert: string; key: string },
     timeoutMs: number,
   ): Promise<{ status: number; body: string }> {
+    assertRecoveryExternalAllowed('aeat-verifactu');
     return new Promise((resolve, reject) => {
       const parsed = new URL(url);
       const body = Buffer.from(xml, 'utf8');

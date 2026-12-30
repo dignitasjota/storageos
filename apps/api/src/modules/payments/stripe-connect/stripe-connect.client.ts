@@ -4,6 +4,9 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import StripeSDK from 'stripe';
 
+import { assertRecoveryExternalAllowed } from '../../../common/recovery/recovery-gate';
+import { recoveryGuardedStripeHttpClient } from '../../../common/recovery/stripe-http-client';
+
 import type { Env } from '../../../config/env.schema';
 
 type Stripe = InstanceType<typeof StripeSDK>;
@@ -32,7 +35,11 @@ export class StripeConnectClient {
     const apiKey = config.get('STRIPE_SECRET_KEY', { infer: true });
     this.configured = Boolean(apiKey) && apiKey !== 'sk_test_dummy';
     this.stub = process.env.NODE_ENV === 'test' || process.env.STRIPE_CONNECT_MODE === 'stub';
-    this.stripe = new StripeSDK(apiKey, { typescript: true, telemetry: false });
+    this.stripe = new StripeSDK(apiKey, {
+      typescript: true,
+      telemetry: false,
+      httpClient: recoveryGuardedStripeHttpClient(),
+    });
   }
 
   /** Se puede conectar una cuenta (hay clave real de Stripe o modo simulado). */
@@ -50,6 +57,7 @@ export class StripeConnectClient {
     email: string | null;
     businessName: string;
   }): Promise<string> {
+    assertRecoveryExternalAllowed('stripe-connect');
     if (this.stub) return `acct_stub_${randomBytes(6).toString('hex')}`;
     const account = await this.stripe.accounts.create({
       type: 'express',
@@ -70,6 +78,7 @@ export class StripeConnectClient {
     refreshUrl: string;
     returnUrl: string;
   }): Promise<string> {
+    assertRecoveryExternalAllowed('stripe-connect');
     if (this.stub) return `${args.returnUrl}${args.returnUrl.includes('?') ? '&' : '?'}stub=1`;
     const link = await this.stripe.accountLinks.create({
       account: args.accountId,
@@ -81,6 +90,7 @@ export class StripeConnectClient {
   }
 
   async retrieveAccount(accountId: string): Promise<ConnectAccountState> {
+    assertRecoveryExternalAllowed('stripe-connect');
     if (this.stub) {
       const pending = accountId.startsWith('acct_stub_pending');
       return {
@@ -97,6 +107,7 @@ export class StripeConnectClient {
 
   /** Enlace de un solo uso al panel Express de Stripe del tenant. */
   async createDashboardLink(accountId: string): Promise<string> {
+    assertRecoveryExternalAllowed('stripe-connect');
     if (this.stub) return 'https://connect.stripe.com/express/stub';
     const link = await this.stripe.accounts.createLoginLink(accountId);
     return link.url;

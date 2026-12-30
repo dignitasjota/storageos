@@ -2,6 +2,8 @@ import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@ne
 import { ConfigService } from '@nestjs/config';
 import { createTransport, type Transporter } from 'nodemailer';
 
+import { assertRecoveryExternalAllowed } from '../../../common/recovery/recovery-gate';
+
 import {
   EmailProvider,
   formatAddress,
@@ -58,6 +60,7 @@ export class SmtpEmailProvider extends EmailProvider implements OnModuleInit, On
   }
 
   async send(args: SendEmailArgs): Promise<SendEmailResult> {
+    assertRecoveryExternalAllowed('correo-smtp');
     const from = formatAddress(args.from ?? platformFrom(this.config));
     try {
       const result = await this.transporter.sendMail({

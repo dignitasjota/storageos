@@ -12,6 +12,9 @@ type PaymentIntentStatus =
   | 'canceled'
   | 'requires_capture';
 
+import { assertRecoveryExternalAllowed } from '../../common/recovery/recovery-gate';
+import { recoveryGuardedStripeHttpClient } from '../../common/recovery/stripe-http-client';
+
 import {
   type ChargeParams,
   type ChargeResult,
@@ -52,6 +55,7 @@ export class StripeGateway extends PaymentGateway {
     this.stripe = new StripeSDK(apiKey, {
       typescript: true,
       telemetry: false,
+      httpClient: recoveryGuardedStripeHttpClient(),
     });
     this.webhookSecret = config.get('STRIPE_WEBHOOK_SECRET', { infer: true });
   }
@@ -62,6 +66,7 @@ export class StripeGateway extends PaymentGateway {
   }
 
   async createCustomer(args: CreateCustomerParams): Promise<CreateCustomerResult> {
+    assertRecoveryExternalAllowed('stripe');
     const c = await this.stripe.customers.create(
       {
         ...(args.email ? { email: args.email } : {}),
@@ -74,6 +79,7 @@ export class StripeGateway extends PaymentGateway {
   }
 
   async createSetupIntent(args: CreateSetupIntentParams): Promise<CreateSetupIntentResult> {
+    assertRecoveryExternalAllowed('stripe');
     const intent = await this.stripe.setupIntents.create(
       {
         customer: args.gatewayCustomerId,
@@ -89,6 +95,7 @@ export class StripeGateway extends PaymentGateway {
   }
 
   async charge(args: ChargeParams): Promise<ChargeResult> {
+    assertRecoveryExternalAllowed('stripe');
     try {
       const intent = await this.stripe.paymentIntents.create(
         {
@@ -150,6 +157,7 @@ export class StripeGateway extends PaymentGateway {
   }
 
   async refund(args: RefundParams): Promise<RefundResult> {
+    assertRecoveryExternalAllowed('stripe');
     const r = await this.stripe.refunds.create(
       {
         payment_intent: args.gatewayPaymentId,
@@ -206,6 +214,7 @@ export class StripeGateway extends PaymentGateway {
     token: string,
     stripeAccount?: string,
   ): Promise<PaymentMethodDetails> {
+    assertRecoveryExternalAllowed('stripe');
     const pm = await this.stripe.paymentMethods.retrieve(token, {}, requestOptions(stripeAccount));
     if (pm.type === 'card' && pm.card) {
       return {

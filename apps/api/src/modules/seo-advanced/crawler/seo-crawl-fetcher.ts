@@ -11,6 +11,7 @@ import {
   isDisallowedIp,
 } from '@storageos/shared';
 
+import { assertRecoveryExternalAllowed } from '../../../common/recovery/recovery-gate';
 import { checkOutboundUrlShape } from '../../../common/security/safe-http-post';
 
 import type { LookupAddress } from 'node:dns';
@@ -143,6 +144,7 @@ export class SeoCrawlFetcher {
 
   /** Pide una URL siguiendo las redirecciones permitidas. No lanza: el problema va en `error`. */
   async fetch(url: string, opts: CrawlFetchOptions): Promise<CrawlFetchResult> {
+    assertRecoveryExternalAllowed('rastreo-web-cliente');
     const started = Date.now();
     const maxRedirects = opts.maxRedirects ?? SEO_CRAWL_MAX_REDIRECTS;
     const chain: string[] = [];
