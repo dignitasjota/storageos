@@ -5754,3 +5754,83 @@ Solo con autorización del dueño y tras la prueba aislada:
 ### Pendiente de decisión del dueño
 
 - Dispositivos de acceso (cerraduras por HTTP y Dahua): en recuperación quedan bloqueados por el guard de `fetch` salvo que su host esté en `RECOVERY_ALLOWED_OUTBOUND_HOSTS`. Si se necesita abrir puertas remotamente durante la recuperación, hay que añadirlos explícitamente.
+
+## §309. Recuperación: callbacks de pasarela, cobros, avisos y accesos bloqueados (2026-12-30)
+
+Complementa la §308 con lo que se corta, en el código, cuando `RECOVERY_WORKER_MODE=true`. Es independiente de `RECOVERY_READ_ONLY`: con el modo recuperación activo se bloquea también con `RECOVERY_READ_ONLY=false`. Con `RECOVERY_WORKER_MODE=false` no cambia nada.
+
+### Qué se bloquea
+
+**1. Callbacks de pasarela (`503` con `Retry-After: 3600` y código `recovery_webhooks_blocked`).** Guarda de middleware montada antes de cualquier parser: no lee el cuerpo, no valida la firma, no marca el evento como procesado y no encola nada.
+
+- `apps/api/src/common/recovery/recovery-webhook-block.ts:21` (patrón de rutas: `/webhooks/stripe`, `/webhooks/stripe-connect`, `/webhooks/gocardless/:tenantId`, `/webhooks/redsys` y `/webhooks/redsys/platform`; cualquier método).
+- Montaje: `apps/api/src/main.ts:67` y `apps/api/test/helpers/test-app.factory.ts:64`.
+- Controladores protegidos: `payments/stripe-webhook.controller.ts:62`, `payments/stripe-connect/stripe-connect-webhook.controller.ts:56`, `payments/gocardless/gocardless-webhook.controller.ts:51`, `payments/redsys/redsys-webhook.controller.ts:40` y `billing-saas/platform-redsys/platform-redsys.controller.ts:215`.
+- No se bloquean (no cambian dinero): correo entrante y eventos de entrega (`/webhooks/email-*`), WhatsApp, Telegram y cámaras. Ver «Pendiente de decisión».
+
+**2. Cobros, sesiones de pago y remesas nuevas (`503` con código `recovery_blocked`, antes de crear ningún registro).** Guarda `assertRecoveryChargeAllowed` (`apps/api/src/common/recovery/recovery-charge-guard.ts`) al inicio de cada método:
+
+| Archivo:línea                                                                         | Qué impide                                                                                                                     |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `modules/payments/payments.service.ts:189`                                            | Cobro de una factura (portal, staff, automático y reintentos).                                                                 |
+| `modules/payments/payments.service.ts:790`                                            | Cobro en lote.                                                                                                                 |
+| `modules/payments/redsys/redsys.service.ts:87`                                        | Pedido y pago con el TPV de Redsys (tenant).                                                                                   |
+| `modules/payments/redsys/redsys-charge.service.ts:226`                                | Cobro con tarjeta guardada en Redsys.                                                                                          |
+| `modules/payments/gocardless/gocardless-charge.service.ts:43`                         | Cobro por GoCardless.                                                                                                          |
+| `modules/payments/gocardless/gocardless-mandates.service.ts:61` y `:110`              | Inicio y finalización de una autorización de domiciliación.                                                                    |
+| `modules/payments/payment-methods.service.ts:98`                                      | SetupIntent de Stripe (alta de tarjeta o de IBAN).                                                                             |
+| `modules/payments/payment-retry.service.ts:28`                                        | Reintentos de cobro automáticos.                                                                                               |
+| `modules/billing-saas/billing-saas.service.ts:546`, `:741`, `:879`                    | Checkout, portal de facturación y cambio de plan con cobro en Stripe (SaaS).                                                   |
+| `modules/billing-saas/platform-redsys/platform-redsys.service.ts:514` y `:1444`       | Pedido con el TPV de Redsys de la suscripción y cobros automáticos.                                                            |
+| `modules/billing-saas/platform-sepa/platform-sepa-remittance.service.ts:644` y `:949` | Remesas SEPA de la plataforma (creación y preparación automática).                                                             |
+| `modules/sepa/sepa.service.ts:981` y `modules/sepa/sepa-automation.service.ts:72`     | Remesas SEPA del tenant (creación y preparación automática).                                                                   |
+| `modules/billing/invoices.service.ts:4431`                                            | Devolución de un cobro por la pasarela (Stripe o GoCardless). La devolución manual (efectivo o transferencia) sigue operativa. |
+
+Además, el SDK de Stripe sale SIEMPRE por un transporte que ya bloquea la red (`common/recovery/stripe-http-client.ts`, usado en `payments/stripe.gateway.ts:58` y `payments/stripe-connect/stripe-connect.client.ts:41`).
+
+**3. Avisos push (`sendOne` devuelve `blocked`; nunca cuenta como enviado).**
+
+- `apps/api/src/modules/push/push.service.ts:410`: no llama a web-push.
+- `apps/api/src/modules/push/super-admin-push.service.ts:86`: no reclama avisos (`pushed_at` no se marca) antes de intentar enviarlos.
+
+**4. Accesos físicos.**
+
+- `apps/api/src/modules/access/access-integrations.service.ts:332`: `invoice_paid` no reactiva accesos suspendidos ni emite credenciales. No revoca ni borra nada.
+- `apps/api/src/modules/access/providers/lock-provider.registry.ts:95`: en recuperación, abrir, cerrar y comprobar un equipo responden «no enviado» sin tocar el equipo, el broker ni el gateway.
+- Proveedores con guarda propia, por si se llaman directamente: `providers/http-lock.provider.ts:37` y `:92`; `providers/gateway-lock.provider.ts:58` y `:110` (no crea ningún pedido de apertura); `providers/stub-lock.provider.ts:25`, `:31` y `:39`; MQTT ya estaba en la §308.
+- `apps/api/src/modules/access/gateway/gateway-agent.service.ts:260`: el gateway no recibe pedidos (ni de apertura ni de cierre) y no se marca nada como entregado. Espera el tiempo del long-poll para no reconsultar en bucle.
+- Cámaras: `apps/api/src/modules/cameras/camera-control.service.ts:41` (snapshot) y `:101` (armar y desarmar).
+- Lo que SÍ sigue operativo: facturación, registro manual de pagos (`mark-paid`, conciliación, remesa confirmada a mano) y la generación del PDF de la factura (`invoice-pdf`, permitido por la allowlist de la §308). El `/access/verify` sigue respondiendo la decisión (acceso permitido o no), pero la cerradura no se abre.
+
+### Pruebas
+
+- Unitarias (`npx jest` en `apps/api`, 237 suites y 1562 pruebas en verde): `common/recovery/__tests__/recovery-webhook-block.spec.ts` (11), `common/recovery/__tests__/recovery-charge-guard.spec.ts` (38, las 18 entradas bloqueadas en recuperación y sin bloquear en modo normal), `modules/push/__tests__/push-recovery.spec.ts` (3) y `modules/access/providers/__tests__/recovery-access.spec.ts` (9).
+- e2e con Redis real (base 12 para la puerta y `REDIS_DB=13` para la app, sin FLUSHALL ni FLUSHDB): `test/recovery/recovery-gate-redis`, `test/recovery/recovery-redis` y `test/recovery/recovery-webhooks` (24 pruebas en verde). `recovery-webhooks` cubre: cinco callbacks con `503` y `Retry-After`; un callback de Stripe con firma válida sin efecto (el evento no queda como procesado); el mismo callback en modo normal sí se procesa; un cobro y un SetupIntent que responden `503` sin crear registros; y `mark-paid` que funciona y encola el PDF.
+
+### Reconciliación posterior (sin reenvíos ni reintentos automáticos)
+
+La aplicación NO reenvía nada al salir de la recuperación. Cada notificación rechazada se reconcilia a mano con su proveedor.
+
+**Cómo identificar las rechazadas.**
+
+- En los registros del API: línea `recovery_webhooks_blocked <MÉTODO> <RUTA>` (solo método y ruta; no hay cuerpo, firma, cabeceras ni tarjeta). Para la ventana de la recuperación, filtrar por esa cadena.
+- En los registros de la aplicación para cobros y avisos: el código `recovery_blocked` en la respuesta, y `[push] modo recuperación: aviso bloqueado` y `[access] invoice_paid en recuperación` en el registro.
+- En cada proveedor, las entregas con respuesta 503 son las rechazadas (no son «éxito»).
+
+**Stripe (SaaS y cuentas conectadas).** Stripe reintenta las entregas con 503 durante un plazo. Confirmar en el panel de Stripe el plazo vigente antes de la recuperación. Lo que no se haya reentregado a tiempo se puede reenviar a mano desde el panel de eventos (Desarrolladores → Eventos). Tras reenviar, comprobar en la base que `processed_stripe_events` contiene el `evt_` (si no, el evento no se aplicó). Los cobros en `processing` se resuelven con el trabajo `payments.stale-charges` (cada 15 min), que consulta a Stripe.
+
+**GoCardless.** Mismo criterio: las entregas con error quedan en el panel de webhooks de GoCardless y se pueden reenviar a mano. Comprobar `processed_gocardless_events` contra los eventos de la ventana. Los pagos `pending`/`processing` se confirman en el panel de GoCardless antes de tocar nada.
+
+**Redsys (tenant y plataforma).** Redsys NO reintenta la notificación. Reconciliar a mano: listar los pedidos `pending` y `charging` de la ventana (`redsys_orders` del tenant y `platform_redsys_orders` de la plataforma) y comprobar cada uno en el justificante o en el portal del comercio del TPV antes de marcar nada. No marcar una factura como pagada sin ese justificante.
+
+**Cobros, remesas y reintentos.** Un intento de cobro rechazado con `recovery_blocked` no dejó registro de pago. Repetirlo cuando termine la recuperación desde la ficha de la factura, o dejar que corra el cobro automático normal. Las remesas que no llegaron a crearse hay que volver a preparar. Las que ya estaban creadas se revisan en su pantalla.
+
+**Accesos.** Las facturas pagadas durante la recuperación no reactivaron accesos. Revisar los accesos suspendidos de esos inquilinos y reactivarlos desde Accesos con su confirmación. No se emitieron credenciales nuevas automáticamente.
+
+### Pendiente de decisión del dueño
+
+- Stripe cobra por sí mismo las renovaciones de las suscripciones (no las controlamos). La recuperación bloquea sus efectos locales y sus webhooks; el cobro en Stripe ocurre o no según su propio calendario. Confirmar la postura antes de activar la recuperación.
+- Reembolsos por la pasarela: quedan bloqueados (503 `recovery_blocked`, `invoices.service.ts:4431`) antes de llamar a Stripe o GoCardless. Si el dueño prefiere permitirlos en recuperación, retirar esa línea y revisar el reembolso contra el panel del proveedor.
+- Webhooks de correo, WhatsApp, Telegram y cámaras: no cambian dinero y no se bloquean. Decidir si deben cortarse también.
+- `/access/verify` sigue respondiendo la decisión de acceso; la cerradura no se abre en recuperación. Confirmar que es lo deseado para los inquilinos durante la recuperación.
+- Gateway de accesos: el API ya no entrega pedidos en recuperación. El software del gateway no está en este repositorio; confirmar que no ejecuta órdenes guardadas localmente.
