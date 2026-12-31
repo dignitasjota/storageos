@@ -157,13 +157,14 @@ describe('Portal del inquilino: revisión (e2e)', () => {
       .expect(200);
     const current = { Authorization: `Bearer ${ok.body.accessToken as string}` };
 
-    // Negocio suspendido: cualquier llamada del portal deja de valer.
+    // Negocio suspendido: solo queda su acceso (puerta y código).
     await http().get('/portal/me/contracts').set(current).expect(200);
     const tenant = await admin.tenant.findUniqueOrThrow({ where: { slug: owner.slug } });
     await admin.tenant.update({ where: { id: tenant.id }, data: { status: 'suspended' } });
     const blocked = await http().get('/portal/me/contracts').set(current);
-    expect(blocked.status).toBe(401);
+    expect(blocked.status).toBe(403);
     expect(blocked.body.code).toBe('account_unavailable');
+    await http().get('/portal/me/access').set(current).expect(200);
   });
 
   it('la solicitud de trastero no admite un local de otro negocio', async () => {

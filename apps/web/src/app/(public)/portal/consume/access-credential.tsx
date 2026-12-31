@@ -23,12 +23,15 @@ export function AccessCredentialItem({
   onRegenerate,
   onRemove,
   onPay,
+  readOnly = false,
 }: {
   credential: PortalAccessCredentialDto;
   regenerating: boolean;
   onRegenerate: () => void;
   onRemove: () => void;
   onPay: () => void;
+  /** Solo ver: sin pagar, cambiar ni quitar. */
+  readOnly?: boolean;
 }) {
   const t = useTranslations('portal.consume.access');
   // Puertas con gateway: se teclea el número de usuario delante del PIN.
@@ -83,7 +86,7 @@ export function AccessCredentialItem({
                 : t('suspendedUnpaidGeneric')
             : t('suspendedOther')}
         </p>
-        {s.unpaid && (
+        {s.unpaid && !readOnly && (
           <Button size="sm" variant="destructive" onClick={onPay}>
             {t('payToRestore')}
           </Button>
@@ -162,7 +165,7 @@ export function AccessCredentialItem({
               {shown ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </Button>
           )}
-          {!c.expiresAt && (
+          {!c.expiresAt && !readOnly && (
             <Button
               variant="ghost"
               size="icon"
@@ -174,7 +177,7 @@ export function AccessCredentialItem({
               <RefreshCw className={`h-4 w-4 ${regenerating ? 'animate-spin' : ''}`} />
             </Button>
           )}
-          {c.removable && (
+          {c.removable && !readOnly && (
             <Button
               variant="ghost"
               size="icon"
