@@ -1,6 +1,10 @@
+import net from 'node:net';
+
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createTransport, type Transporter } from 'nodemailer';
+
+import { isStaging } from '../../../common/staging/staging';
 
 import {
   EmailProvider,
@@ -22,6 +26,22 @@ import type SMTPTransport from 'nodemailer/lib/smtp-transport';
  * Workaround `family: 4`: Mailpit en dev escucha solo en IPv4 y Node
  * resuelve `localhost` a `::1` por defecto, provocando ECONNREFUSED.
  */
+const CONNECT_TIMEOUT_MS = 30_000;
+
+function socketByName(host: string, port: number): SMTPTransport.Options['getSocket'] {
+  return (_options, callback) => {
+    const socket = net.connect({ host, port, family: 4, timeout: CONNECT_TIMEOUT_MS });
+    const fail = (err: Error) => callback(err, {});
+    socket.once('error', fail);
+    socket.once('timeout', () => socket.destroy(new Error(`SMTP: ${host} no responde`)));
+    socket.once('connect', () => {
+      socket.setTimeout(0);
+      socket.removeListener('error', fail);
+      callback(null, { connection: socket });
+    });
+  };
+}
+
 @Injectable()
 export class SmtpEmailProvider extends EmailProvider implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(SmtpEmailProvider.name);
@@ -46,6 +66,10 @@ export class SmtpEmailProvider extends EmailProvider implements OnModuleInit, On
       ...(user ? { auth: { user, pass }, requireTLS: !secure } : { ignoreTLS: true }),
     };
     (options as SMTPTransport.Options & { family?: number }).family = 4;
+    // Staging bloquea la salida por nombre de destino, y Nodemailer resuelve el
+    // nombre y conecta a la IP: se le da el socket abierto por nombre. Las IP de
+    // los contenedores cambian al recrearlos, así que no se apuntan en ningún sitio.
+    if (isStaging()) options.getSocket = socketByName(options.host!, Number(options.port));
     this.transporter = createTransport(options);
   }
 
