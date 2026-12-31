@@ -1,0 +1,29 @@
+name: Paso a producción
+
+# A `main` (producción) solo se llega desde `develop`, que es lo que se ha probado en
+# staging, o con un arreglo urgente `hotfix/…`, que después se lleva también a `develop`.
+# Los avisos de seguridad de Dependabot los abre GitHub contra `main`.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited]
+
+permissions: {}
+
+jobs:
+  origin:
+    name: Viene de develop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          HEAD: ${{ github.head_ref }}
+          FROM: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          if [ "$FROM" = "$GITHUB_REPOSITORY" ]; then
+            case "$HEAD" in
+              develop | hotfix/* | dependabot/*) exit 0 ;;
+            esac
+          fi
+          echo "::error::Las PR van a develop. A main solo pasa develop (ya probado en staging) o una rama hotfix/…"
+          exit 1

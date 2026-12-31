@@ -1,7 +1,9 @@
 import net from 'node:net';
 
+import { isStaging, stagingAllowedHosts } from '../staging/staging';
+
 /**
- * Cortafuegos de salida del modo recuperación: toda conexión TCP (y por tanto
+ * Cortafuegos de salida del modo recuperación y de staging: toda conexión TCP (y por tanto
  * HTTP, TLS, SMTP, MQTT y los SDK) pasa por `net.Socket.prototype.connect`.
  * Solo se admiten los servicios propios (base de datos, Redis, almacén, web
  * interna) y el propio equipo.
@@ -13,7 +15,9 @@ export class RecoveryModeBlockedError extends Error {
   readonly code = 'ERECOVERYMODE';
 
   constructor(host: string) {
-    super(`Modo recuperación: conexión saliente bloqueada hacia ${host}`);
+    super(
+      `${isStaging() ? 'Staging' : 'Modo recuperación'}: conexión saliente bloqueada hacia ${host}`,
+    );
     this.name = 'RecoveryModeBlockedError';
   }
 }
@@ -37,6 +41,8 @@ export function internalHosts(env: NodeJS.ProcessEnv = process.env): Set<string>
     env.REDIS_HOST,
     env.MINIO_ENDPOINT,
     hostOfUrl(env.INTERNAL_API_URL),
+    // Staging: además, el capturador de correo y lo que se haya abierto a propósito.
+    ...(isStaging(env) ? [env.SMTP_HOST, ...stagingAllowedHosts(env)] : []),
   ];
   return new Set(
     [...LOOPBACK, ...hosts.filter((h): h is string => !!h)].map((h) => h.toLowerCase()),

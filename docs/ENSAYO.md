@@ -50,6 +50,5 @@ Si una migración falla, **no se despliega**: se corrige con otra PR.
   está en la lista de `anonymize.sql`; todo lo demás se sustituye.
 - La copia anonimizada no es para publicar: sigue siendo información del negocio
   (importes, volúmenes).
-- No prueba la aplicación contra esos datos, solo las migraciones. Para eso haría
-  falta un entorno completo aparte, con las claves de otro entorno y todos los
-  envíos y cobros en simulado.
+- No prueba la aplicación contra esos datos, solo las migraciones. Para eso está
+  staging (`docs/STAGING.md`).

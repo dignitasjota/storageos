@@ -2,6 +2,7 @@ import { platformRobotsRules } from '@storageos/shared';
 
 import type { MetadataRoute } from 'next';
 
+import { IS_STAGING } from '@/lib/app-env';
 import { platformSiteUrl } from '@/lib/marketing/site';
 import { fetchPlatformWebsite } from '@/lib/platform-website';
 
@@ -12,6 +13,8 @@ import { fetchPlatformWebsite } from '@/lib/platform-website';
  * SEO), todas las páginas de TrasterOS llevan `noindex` en sus metadatos.
  */
 export default async function robots(): Promise<MetadataRoute.Robots> {
+  // Staging: nada para los buscadores (además, toda respuesta lleva `noindex`).
+  if (IS_STAGING) return { rules: { userAgent: '*', disallow: '/' } };
   const { seo } = await fetchPlatformWebsite();
   return {
     rules: platformRobotsRules(seo.indexable),

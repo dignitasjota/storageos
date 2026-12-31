@@ -4,6 +4,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { isValidSpanishTaxId, normalizeTaxId } from '@storageos/shared';
 
 import { formatDateLong, todayInTimezone } from '../../common/format';
+import { isStaging } from '../../common/staging/staging';
 import { tenantFiscalDataMissing } from '../../common/tenant-readiness';
 import { AuditService } from '../auth/audit.service';
 import { DOMAIN_EVENTS, type StaffNoticePayload } from '../automations/domain-events';
@@ -125,9 +126,10 @@ export class VerifactuSettingsService {
   /**
    * En producción con la plataforma sin conectar a la AEAT no se puede activar:
    * «activado» tiene que querer decir que las facturas llegan de verdad. En
-   * desarrollo y en los tests se activa con el envío simulado.
+   * desarrollo, staging y los tests se activa con el envío simulado.
    */
   private get platformReady(): boolean {
+    if (isStaging()) return true;
     return !(
       this.platformMode === 'stub' && this.config.get('NODE_ENV', { infer: true }) === 'production'
     );

@@ -6057,3 +6057,11 @@ Primeras tareas de la fase 3. Sin variables nuevas.
 - **Accesos (#1217).** Si una controladora trae un código que TrasterOS ya había quitado, se manda quitar otra vez y se avisa al equipo. Al sustituir o desconectar un equipo, desenchufar el anterior.
 - **Gateway.** El cambio de la Raspberry (dejar de escribir si la nube no la reconoce, inventario cada hora) necesita publicar una versión nueva del gateway; hasta entonces sigue igual.
 - **Automatizaciones (#1216).** Migración `20270723100000_automation_run_idempotency` (aditiva). Una regla escribe una sola vez por hecho y los envíos con retraso salen como «Programado». El historial de ejecuciones anterior a `RETENTION_COMMUNICATIONS_DAYS` se borra en la primera limpieza. Comprobar si alguna regla tiene condiciones guardadas, que no se aplican: `SELECT count(*) FROM automation_rules WHERE conditions <> '{}'::jsonb;`
+
+## §329. Entorno de staging (2026-12-31)
+
+Rama `develop`, stack propio (`docker-compose.staging.yml`) e imágenes `develop`. Montaje, uso, paso a producción, refresco de datos y vuelta atrás: **`docs/STAGING.md`**.
+
+- **Producción no cambia**: mismo compose, mismas etiquetas (`latest`, `sha-<commit>`) y mismas variables. No definir en ella `APP_ENV`.
+- A `main` solo se llega desde `develop` (o una rama `hotfix/…`).
+- Los nombres `api-staging`, `files-staging` y `mail-staging` quedan reservados como identificador de negocio. Sin migración.
