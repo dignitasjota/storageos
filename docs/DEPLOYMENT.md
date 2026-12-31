@@ -6086,3 +6086,7 @@ Sin migración. Al parar, esperan hasta 60 s a las tareas programadas en curso, 
 ## §333. Reintentos largos de los mensajes (2026-12-31)
 
 Sin migración. Correo, mensajes y automatizaciones se reintentan durante unas cuatro horas (antes, 15 segundos). Un envío cortado a medias se recupera solo: el correo se reenvía y el WhatsApp queda como fallido. Api y worker juntos.
+
+## §334. Fallos de las tareas programadas a la vista (2026-12-31)
+
+Sin migración. Los fallos que una tarea atrapaba y seguía (un contrato, un negocio, un envío) ahora la marcan como fallida en «Sistema y colas», y a la tercera vez seguida avisa. Al principio pueden salir avisos de cosas que ya fallaban sin verse.

@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 
+import { cronProblem } from '../../common/cron-run-context';
 import { afterId, sweep } from '../../common/sweep';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
@@ -61,7 +62,8 @@ export class VerifactuStatusPollerCron {
       try {
         await this.dispatcher.schedule(e.tenantId, e.ownerId);
       } catch (err) {
-        this.logger.warn(
+        cronProblem(
+          this.logger,
           `[verifactu-status.requeue] no se pudo programar el envío del tenant ${e.tenantId}: ${
             err instanceof Error ? err.message : String(err)
           }`,
@@ -96,7 +98,8 @@ export class VerifactuStatusPollerCron {
         try {
           await this.verifactu.refreshStatus(rec.invoiceId, rec.tenantId);
         } catch (err) {
-          this.logger.warn(
+          cronProblem(
+            this.logger,
             `[verifactu-status.poll] error consultando invoice ${rec.invoiceId}: ${
               err instanceof Error ? err.message : String(err)
             }`,

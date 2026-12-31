@@ -5,6 +5,7 @@ import { Cron } from '@nestjs/schedule';
 import { daysBetween, reminderNoticeKind, reminderWhenLabel } from '@storageos/shared';
 import { Queue } from 'bullmq';
 
+import { cronProblem } from '../../common/cron-run-context';
 import { formatDateLong, formatEur, todayInTimezone } from '../../common/format';
 import { isUniqueViolation } from '../../common/prisma-errors';
 import { escapeHtml, tenantEmailShell } from '../../common/tenant-email-layout';
@@ -93,7 +94,10 @@ export class BusinessReminderNoticesService {
     try {
       await this.sendDue();
     } catch (err) {
-      this.logger.warn(`[business-reminders] ${err instanceof Error ? err.message : String(err)}`);
+      cronProblem(
+        this.logger,
+        `[business-reminders] ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
 
@@ -133,7 +137,8 @@ export class BusinessReminderNoticesService {
           digests += await this.digestForTenant(t, today);
         }
       } catch (err) {
-        this.logger.warn(
+        cronProblem(
+          this.logger,
           `[business-reminders] tenant ${t.id}: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
@@ -238,7 +243,7 @@ export class BusinessReminderNoticesService {
             userId: p.id,
           })
           .catch((err) =>
-            this.logger.warn(`[business-reminders] aviso: ${(err as Error).message}`),
+            cronProblem(this.logger, `[business-reminders] aviso: ${(err as Error).message}`),
           );
       }
       // Los dirigidos a personas concretas no se cuentan en el grupo.
@@ -299,7 +304,7 @@ ${list}
           source: 'reminders.external',
         })
         .catch((err) =>
-          this.logger.warn(`[business-reminders] externo: ${(err as Error).message}`),
+          cronProblem(this.logger, `[business-reminders] externo: ${(err as Error).message}`),
         );
     }
   }

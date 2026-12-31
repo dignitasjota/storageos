@@ -58,6 +58,17 @@ export async function waitForRunningCrons(maxMs = CRON_DRAIN_MS): Promise<boolea
 
 const CRON_DRAIN_MS = 60_000;
 
+/**
+ * Un fallo que la tarea atrapa y deja pasar (un elemento, un negocio): se escribe
+ * como aviso y además cuenta en la ejecución, que si no salía en verde. Fuera de
+ * una tarea programada es solo un aviso.
+ */
+export function cronProblem(logger: Logger, message: string): void {
+  const store = cronRunContext.getStore();
+  if (store && !store.done && store.errors.length < 20) store.errors.push(message);
+  logger.warn(message);
+}
+
 let patched = false;
 
 /**
