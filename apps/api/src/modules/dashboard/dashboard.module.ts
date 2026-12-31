@@ -11,6 +11,7 @@ import { InventoryModule } from '../inventory/inventory.module';
 import { MoveInModule } from '../move-in/move-in.module';
 import { PushModule } from '../push/push.module';
 import { QUEUE_EMAIL } from '../queues/queue-names';
+import { externalQueue } from '../queues/queue-names';
 import { TelegramCoreModule } from '../telegram/telegram-core.module';
 
 import { DailySummaryService } from './daily-summary.service';
@@ -24,7 +25,7 @@ import { TodayService } from './today.service';
 
 @Module({
   imports: [
-    BullModule.registerQueue({ name: QUEUE_EMAIL }),
+    BullModule.registerQueue(externalQueue(QUEUE_EMAIL)),
     AccessModule,
     AnalyticsModule,
     AuthModule,

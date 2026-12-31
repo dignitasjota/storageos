@@ -4,6 +4,7 @@ import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { CommunicationsModule } from '../communications/communications.module';
 import { QUEUE_EMAIL } from '../queues/queue-names';
+import { externalQueue } from '../queues/queue-names';
 
 import { CustomerEmailPreviewService } from './customer-email-preview.service';
 import {
@@ -21,7 +22,7 @@ import { StaffEmailsService } from './staff-emails.service';
  * (facturación recurrente, dunning y crons corren en el worker).
  */
 @Module({
-  imports: [AuthModule, CommunicationsModule, BullModule.registerQueue({ name: QUEUE_EMAIL })],
+  imports: [AuthModule, CommunicationsModule, BullModule.registerQueue(externalQueue(QUEUE_EMAIL))],
   controllers: [
     CustomerEmailsController,
     EmailReplyToController,
