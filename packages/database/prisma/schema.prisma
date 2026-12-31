@@ -5400,6 +5400,8 @@ model AccessCredential {
   /// Acceso temporal sin inquilino (proveedor, equipo): de quién es.
   holderName         String?                @map("holder_name")
   holderKind         String?                @map("holder_kind")
+  /// Usuario del equipo al que pertenece: al desactivarlo se retira.
+  userId             String?                @map("user_id") @db.Uuid
   /// Desde cuándo abre (accesos temporales). Null = desde que se crea.
   validFrom          DateTime?              @map("valid_from") @db.Timestamptz(6)
   method             AccessMethod
