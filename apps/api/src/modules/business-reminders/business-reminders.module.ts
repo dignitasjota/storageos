@@ -6,6 +6,7 @@ import { CommunicationsModule } from '../communications/communications.module';
 import { ExpensesModule } from '../expenses/expenses.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { QUEUE_EMAIL } from '../queues/queue-names';
+import { externalQueue } from '../queues/queue-names';
 
 import { BusinessReminderNoticesService } from './business-reminder-notices.service';
 import { BusinessRemindersCalendarController } from './business-reminders-calendar.controller';
@@ -22,7 +23,7 @@ import { BusinessRemindersService } from './business-reminders.service';
     CommunicationsModule,
     ExpensesModule,
     NotificationsModule,
-    BullModule.registerQueue({ name: QUEUE_EMAIL }),
+    BullModule.registerQueue(externalQueue(QUEUE_EMAIL)),
   ],
   controllers: [BusinessRemindersController, BusinessRemindersCalendarController],
   providers: [BusinessRemindersService, BusinessReminderNoticesService],

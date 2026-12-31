@@ -6,6 +6,7 @@ import { AiModule } from '../ai/ai.module';
 import { AuditService } from '../auth/audit.service';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { QUEUE_EMAIL } from '../queues/queue-names';
+import { externalQueue } from '../queues/queue-names';
 
 import { AdCampaignDraftController } from './ad-campaign-draft.controller';
 import { AdConversionsCron } from './ad-platforms/ad-conversions.cron';
@@ -46,7 +47,7 @@ import { WebAnalyticsService } from './web-analytics.service';
  * credenciales pegadas a mano por el tenant).
  */
 @Module({
-  imports: [NotificationsModule, AiModule, BullModule.registerQueue({ name: QUEUE_EMAIL })],
+  imports: [NotificationsModule, AiModule, BullModule.registerQueue(externalQueue(QUEUE_EMAIL))],
   controllers: [
     MarketingController,
     MarketingPublicController,

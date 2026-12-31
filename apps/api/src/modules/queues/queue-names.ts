@@ -64,3 +64,18 @@ export const JOB_EMAIL_SEND = 'email.send';
 
 /** Exportación de los datos de un tenant pedida por el super admin (cola `reports`). */
 export const JOB_TENANT_DATA_EXPORT = 'tenant-data-export';
+
+/**
+ * Colas que hablan con terceros (correo, WhatsApp): un corte dura minutos u horas,
+ * así que se reintenta a 1, 2, 4… minutos, unas cuatro horas en total. Hay que
+ * usarlo en TODOS los `registerQueue` de la cola: cada uno crea la suya.
+ */
+export const externalQueue = <T extends string>(name: T) => ({
+  name,
+  defaultJobOptions: {
+    attempts: 9,
+    backoff: { type: 'exponential' as const, delay: 60_000 },
+    removeOnComplete: { count: 1000, age: 7 * 24 * 60 * 60 },
+    removeOnFail: { count: 5000, age: 30 * 24 * 60 * 60 },
+  },
+});

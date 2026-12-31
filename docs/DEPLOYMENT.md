@@ -6082,3 +6082,7 @@ Sin migración ni variables. Con un negocio **suspendido o dado de baja**, sus i
 ## §332. Cierre ordenado del api y del worker (2026-12-31)
 
 Sin migración. Al parar, esperan hasta 60 s a las tareas programadas en curso, y los compose les dan 90 s (`stop_grace_period`). Un «Update the stack» puede tardar algo más en parar si coincide con una tarea larga.
+
+## §333. Reintentos largos de los mensajes (2026-12-31)
+
+Sin migración. Correo, mensajes y automatizaciones se reintentan durante unas cuatro horas (antes, 15 segundos). Un envío cortado a medias se recupera solo: el correo se reenvía y el WhatsApp queda como fallido. Api y worker juntos.
