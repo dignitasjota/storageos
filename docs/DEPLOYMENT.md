@@ -6102,3 +6102,11 @@ Migración `20270729100000_cron_run_finished` (dos columnas en `cron_runs`; se a
 ## §337. Repasos de lo que cuelga de un evento (2026-12-31)
 
 Sin migración. Si un reinicio o un fallo se come un evento, ahora se recupera solo: el acceso de quien ya pagó (o su primer código), la puerta del trastero nuevo tras un traslado y el cobro automático de una factura recién emitida. Solo lo reciente. Api y worker juntos.
+
+## §339. Gateway perdido o robado (2027-01-01)
+
+Sin migración. En la ficha del negocio → Accesos → gateway, «Equipo perdido o robado» desconecta el equipo, cambia todos los PIN del local y los envía por correo; dice a quién hay que avisar a mano. Después: cambiar la contraseña de las controladoras, desenchufar el equipo si aparece y conectar otro (hasta entonces los PIN antiguos pueden seguir abriendo). Api, worker y web juntos.
+
+## §341. Gateway perdido o robado (2027-01-01)
+
+Sin migración. En la ficha del negocio → Accesos → gateway, «Equipo perdido o robado» desconecta el equipo, cambia todos los PIN del local y los envía por correo; dice a quién hay que avisar a mano. Después: cambiar la contraseña de las controladoras, desenchufar el equipo si aparece y conectar otro (hasta entonces los PIN antiguos pueden seguir abriendo). Api, worker y web juntos.

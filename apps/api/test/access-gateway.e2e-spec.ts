@@ -740,4 +740,37 @@ describe('Gateway de accesos (e2e)', () => {
     // Y el panel del negocio no llega a la parte del super admin.
     expect((await http().get(a.base).set(a.auth)).status).toBe(401);
   });
+
+  it('equipo perdido: lo desconecta y cambia los PIN del local', async () => {
+    const t = await setup('gwlost');
+    const email = `gwlost-${Date.now()}@e2e.local`;
+    await db.customer.update({ where: { id: t.customerId }, data: { email } });
+    const created = await http()
+      .post('/access/credentials')
+      .set(t.auth)
+      .send({
+        customerId: t.customerId,
+        method: 'pin',
+        pin: '4821',
+        allowedFacilityIds: [t.facilityId],
+        allowedHours: {},
+      })
+      .expect(201);
+    const id = created.body.id as string;
+    const before = await db.accessCredential.findUniqueOrThrow({ where: { id } });
+
+    const res = await http().post(`${t.base}/${t.gateway.id}/lost`).set(superadmin).expect(200);
+
+    expect(res.body).toMatchObject({ changed: 1, emailed: 1, failed: 0 });
+    const after = await db.accessCredential.findUniqueOrThrow({ where: { id } });
+    expect(after.secretHash).not.toBe(before.secretHash);
+    expect(
+      (await db.gateway.findUniqueOrThrow({ where: { id: t.gateway.id } })).publicKey,
+    ).toBeNull();
+    const mail = await db.communication.findFirstOrThrow({
+      where: { customerId: t.customerId, source: 'access.code_replaced' },
+    });
+    // El historial no guarda el PIN: solo la marca que se sustituye al enviar.
+    expect(mail.bodyText).toContain('[[SECRET-');
+  });
 });

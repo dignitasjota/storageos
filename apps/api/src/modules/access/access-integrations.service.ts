@@ -47,6 +47,14 @@ function typedCode(pin: string, keypad: { number: number }[] | undefined): strin
   return first ? `${first.number}#${pin}#` : pin;
 }
 
+export interface ReplacedCodes {
+  changed: number;
+  emailed: number;
+  /** Con código nuevo pero sin correo: hay que dárselo a mano. */
+  manual: string[];
+  failed: number;
+}
+
 /** Margen para que el oyente normal haga su trabajo antes que el repaso. */
 const RECONCILE_AFTER_MS = 15 * 60_000;
 const RECONCILE_PAID_WINDOW_MS = 7 * 86_400_000;
@@ -401,6 +409,89 @@ export class AccessIntegrationsService {
     if (contractId) {
       await this.credentials.extendScopeForContract(tenantId, customerId, contractId);
     }
+  }
+
+  /**
+   * Equipo perdido: los PIN que guardaba dejan de valer. Cambia los del local y
+   * manda el nuevo a cada inquilino; devuelve a quién hay que avisar a mano.
+   */
+  async replaceFacilityCodes(tenantId: string, facilityId: string): Promise<ReplacedCodes> {
+    const credentials = await this.admin.accessCredential.findMany({
+      where: {
+        tenantId,
+        method: 'pin',
+        status: { in: ['pending', 'active', 'suspended'] },
+        AND: [
+          {
+            OR: [
+              { allowedFacilityIds: { isEmpty: true } },
+              { allowedFacilityIds: { has: facilityId } },
+            ],
+          },
+          { OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+        ],
+      },
+      select: { id: true, customerId: true, holderName: true, status: true },
+    });
+    const tenant = await this.admin.tenant.findUniqueOrThrow({
+      where: { id: tenantId },
+      select: { name: true, slug: true, customDomain: true, customDomainVerifiedAt: true },
+    });
+    const facility = await this.admin.facility.findFirstOrThrow({
+      where: { id: facilityId, tenantId },
+      select: { name: true },
+    });
+    const result: ReplacedCodes = { changed: 0, emailed: 0, manual: [], failed: 0 };
+    for (const c of credentials) {
+      try {
+        const rotated = await this.credentials.rotate({
+          tenantId,
+          userId: null,
+          id: c.id,
+          input: {},
+          meta: {},
+          fromCession: true,
+        });
+        result.changed += 1;
+        // Uno suspendido no abre: se le dará el código cuando vuelva a valer.
+        if (c.status !== 'active') continue;
+        const customer = c.customerId
+          ? await this.admin.customer.findFirst({
+              where: { id: c.customerId, tenantId, deletedAt: null },
+              select: { email: true, firstName: true, companyName: true },
+            })
+          : null;
+        if (!customer?.email || !rotated.revealedSecret) {
+          result.manual.push(c.holderName ?? customer?.companyName ?? customer?.firstName ?? c.id);
+          continue;
+        }
+        const scope = await this.resolveCustomerScope(tenantId, c.customerId!);
+        await this.communications.enqueue({
+          tenantId,
+          channel: 'email',
+          recipient: customer.email,
+          templateCode: 'access_credential_issued_email',
+          variables: {
+            customer: { firstName: customer.firstName ?? '' },
+            credential: { secret: typedCode(rotated.revealedSecret, rotated.keypad) },
+            unit: { code: scope.unitCode ?? '' },
+            facility: { name: facility.name },
+            tenant: { name: tenant.name },
+            portal: {
+              url: tenantPortalLoginUrl(this.config.get('WEB_BASE_URL', { infer: true }), tenant),
+            },
+          },
+          secretVariables: ['credential.secret'],
+          customerId: c.customerId!,
+          source: 'access.code_replaced',
+        });
+        result.emailed += 1;
+      } catch (err) {
+        result.failed += 1;
+        this.logger.warn(`código sin cambiar ${c.id}: ${(err as Error).message}`);
+      }
+    }
+    return result;
   }
 
   /**
