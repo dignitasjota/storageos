@@ -3,7 +3,7 @@ import { Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { Job } from 'bullmq';
 
-import { claimDailyCronRun } from '../../common/cron-claim';
+import { claimDailyCronRun, releaseDailyCronRun } from '../../common/cron-claim';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { jobExpired } from '../queues/job-expiry';
 import { QUEUE_DUNNING } from '../queues/queues.module';
@@ -45,7 +45,13 @@ export class DunningProcessor extends WorkerHost {
   @Cron('0 6 * * *', { name: 'dunning.daily' })
   async dailyTick(): Promise<void> {
     if (!(await claimDailyCronRun(this.admin, 'dunning.daily'))) return;
-    await this.dunning.dailyTick();
+    try {
+      await this.dunning.dailyTick();
+    } catch (err) {
+      // Sin soltarla, el reintento del trabajo no haría nada y el día se perdería.
+      await releaseDailyCronRun(this.admin, 'dunning.daily');
+      throw err;
+    }
   }
 
   async process(job: Job<ProcessInvoiceJobData | ExecuteActionJobData>): Promise<{ ok: boolean }> {

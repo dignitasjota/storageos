@@ -35,6 +35,7 @@ const DOUBLED = [
   'BlogImagesCleanupService',
   'CatalogPriceChangesCron',
   'CollectionsExtrasService',
+  'CronMonitorService',
   'CustomerMessagesReminderCron',
   'ExtraUnitsCron',
   'HelpImagesCleanupService',
