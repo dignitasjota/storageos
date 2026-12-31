@@ -9,6 +9,9 @@ export interface CronRunStore {
   /** Otra réplica ya la había hecho: esta no ha ejecutado nada. */
   skipped: boolean;
   done: boolean;
+  /** Tarea en curso y reservas diarias que ha hecho. */
+  job?: string;
+  claims?: { name: string; runOn: Date }[];
 }
 
 export const cronRunContext = new AsyncLocalStorage<CronRunStore>();

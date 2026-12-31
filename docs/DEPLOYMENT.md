@@ -6094,3 +6094,7 @@ Sin migración. Los fallos que una tarea atrapaba y seguía (un contrato, un neg
 ## §335. El API exige ENABLE_WORKERS_IN_API en producción (2026-12-31)
 
 Sin migración. Con `NODE_ENV=production`, el API no arranca si falta `ENABLE_WORKERS_IN_API`. Los compose de Portainer y de staging ya la ponen a `false`. El worker carga además productos y planes de pago, para enterarse de las facturas que cobra o anula.
+
+## §336. Retomar tareas cortadas e informes con margen (2026-12-31)
+
+Migración `20270729100000_cron_run_finished` (dos columnas en `cron_runs`; se aplica sola). Una tarea diaria cortada por una caída se repite ese mismo día pasados 75 minutos, solo en las que no duplican cobros ni correos (`RESUMABLE_CRONS`). El informe mensual, el de posiciones y los resúmenes semanales tienen varios días de margen si el servidor estaba parado. Api, worker y web juntos.
