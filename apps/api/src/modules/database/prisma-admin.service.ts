@@ -2,6 +2,8 @@ import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@ne
 import { ConfigService } from '@nestjs/config';
 import { type Prisma, PrismaClient } from '@storageos/database';
 
+import { waitForRunningCrons } from '../../common/cron-run-context';
+
 import { tenantScopeExtension } from './tenant-scope';
 
 import type { Env } from '../../config/env.schema';
@@ -46,6 +48,7 @@ export class PrismaAdminService extends PrismaClient implements OnModuleInit, On
   }
 
   async onModuleDestroy(): Promise<void> {
+    await waitForRunningCrons();
     await this.$disconnect();
   }
 }

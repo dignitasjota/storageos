@@ -5,7 +5,9 @@ import { CRON_HISTORY_SIZE, type AdminCronRunDto } from '@storageos/shared';
 import {
   captureCronErrors,
   cronRunContext,
+  cronsDraining,
   markCronRunSkipped,
+  trackRunningCron,
   type CronRunStore,
 } from '../../common/cron-run-context';
 import { isRecoveryMode } from '../../common/recovery/recovery-mode';
@@ -77,9 +79,15 @@ export class CronMonitorService implements OnApplicationBootstrap {
       isRecoveryMode() && !RUNS_WHILE_RECOVERING.has(name) ? [markRunSkipped] : [...callbacks];
     internals._callbacks = [
       (...args: unknown[]) =>
-        this.track(name, job, async () => {
-          for (const callback of originals) await callback.apply(internals.context ?? job, args);
-        }),
+        cronsDraining()
+          ? undefined
+          : trackRunningCron(
+              this.track(name, job, async () => {
+                for (const callback of originals) {
+                  await callback.apply(internals.context ?? job, args);
+                }
+              }),
+            ),
     ];
     return true;
   }
