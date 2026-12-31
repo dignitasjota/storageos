@@ -18,7 +18,7 @@ import { invoiceInActivePlan } from '../../common/payment-plan-guard';
 import { tenantPortalLoginUrl } from '../../common/portal-url';
 import { isUniqueViolation } from '../../common/prisma-errors';
 import { hasPaymentInFlight, NO_PAYMENT_IN_FLIGHT } from '../../common/sepa-remittance-guard';
-import { sweepPages } from '../../common/sweep';
+import { afterId, sweep, sweepPages } from '../../common/sweep';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { OPERATING_TENANT, tenantHold } from '../../common/tenant-suspension';
 import { AccessIntegrationsService } from '../access/access-integrations.service';
@@ -47,6 +47,8 @@ import { dunningCalendar } from './dunning-calendar';
 import type { Env } from '../../config/env.schema';
 
 const DAY = 86_400_000;
+/** Hasta cuándo se repara una vencida que se quedó sin calendario. */
+const MISSING_CALENDAR_WINDOW_DAYS = 30;
 /** Acciones por lote al despachar. */
 const DISPATCH_BATCH = 200;
 
@@ -208,8 +210,49 @@ export class DunningService {
       }
       this.logger.log(`Marcadas ${justOverdue.length} facturas como overdue`);
     }
+    await this.scheduleMissingCalendars(justOverdue.map((i) => i.id));
     // Despachar acciones programadas.
     await this.dispatchDueActions();
+  }
+
+  /**
+   * Vencidas sin calendario: el repaso anterior se cortó (despliegue, Redis) entre
+   * marcarlas y programarlas. Solo las recientes, y con más de dos días de retraso
+   * se cuenta desde hoy, para no disparar de golpe recargo y corte de acceso. Una con
+   * acciones (también canceladas) no se toca.
+   */
+  private async scheduleMissingCalendars(justQueued: string[]): Promise<void> {
+    const now = Date.now();
+    await sweep(
+      {
+        logger: this.logger,
+        task: 'facturas vencidas sin calendario de impago',
+        page: (after, take) =>
+          this.admin.invoice.findMany({
+            where: {
+              AND: [afterId(after), { id: { notIn: justQueued } }],
+              status: 'overdue',
+              deletedAt: null,
+              kind: RECEIVABLE_KIND,
+              dunningPaused: false,
+              total: { gt: 0 },
+              dueDate: { gte: new Date(now - MISSING_CALENDAR_WINDOW_DAYS * DAY) },
+              dunningActions: { none: {} },
+              ...NO_PAYMENT_IN_FLIGHT,
+            },
+            select: { id: true, tenantId: true, dueDate: true },
+            orderBy: { id: 'asc' },
+            take,
+          }),
+      },
+      async (inv) => {
+        const late = this.daysBetween(inv.dueDate!, new Date(now));
+        await this.scheduleActions(
+          { tenantId: inv.tenantId, invoiceId: inv.id, daysOverdue: late },
+          late > 2 ? new Date(now) : undefined,
+        );
+      },
+    );
   }
 
   /** Dispatch del job BullMQ desde `DunningProcessor.process`. */
