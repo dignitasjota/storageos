@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 
-import { claimDailyCronRun } from '../../common/cron-claim';
+import { claimDailyCronRun, firstOfMonth } from '../../common/cron-claim';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { TenantMonthlyDigestService } from './tenant-monthly-digest.service';
@@ -20,10 +20,11 @@ export class TenantMonthlyDigestCron {
     private readonly admin: PrismaAdminService,
   ) {}
 
-  @Cron('0 8 1 * *', { name: 'tenant-monthly-digest.monthly' })
+  @Cron('0 8 1-5 * *', { name: 'tenant-monthly-digest.monthly' })
   async monthly(): Promise<void> {
     try {
-      if (!(await claimDailyCronRun(this.admin, 'tenant-monthly-digest.monthly'))) return;
+      if (!(await claimDailyCronRun(this.admin, 'tenant-monthly-digest.monthly', firstOfMonth())))
+        return;
       const res = await this.digest.sendDueAll();
       if (res.sent > 0) {
         this.logger.log(`Digest mensual enviado a ${res.sent}/${res.tenants} tenant(s)`);

@@ -1,7 +1,8 @@
 import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
-import { SchedulerRegistry } from '@nestjs/schedule';
+import { Cron, SchedulerRegistry } from '@nestjs/schedule';
 import { CRON_HISTORY_SIZE, type AdminCronRunDto } from '@storageos/shared';
 
+import { CRON_STALE_MS, RESUMABLE_CRONS } from '../../common/cron-claim';
 import {
   captureCronErrors,
   cronRunContext,
@@ -95,9 +96,10 @@ export class CronMonitorService implements OnApplicationBootstrap {
   async track(name: string, job: CronJob, run: () => Promise<void>): Promise<void> {
     const startedAt = new Date();
     const started = this.save(name, job, { lastRunAt: startedAt });
-    const store: CronRunStore = { errors: [], skipped: false, done: false };
+    const store: CronRunStore = { errors: [], skipped: false, done: false, job: name, claims: [] };
     try {
       await cronRunContext.run(store, run);
+      await this.finishClaims(store);
     } catch (err) {
       store.errors.push(err instanceof Error ? err.message : String(err));
       this.logger.error(`[cron-monitor] ${name}: ${store.errors.at(-1)}`);
@@ -136,6 +138,45 @@ export class CronMonitorService implements OnApplicationBootstrap {
         missedAt: null,
       });
     }
+  }
+
+  /** Lo reservado en esta ejecución ha llegado al final. */
+  private async finishClaims(store: CronRunStore): Promise<void> {
+    for (const { name, runOn } of store.claims ?? []) {
+      try {
+        await this.admin.cronRun.updateMany({
+          where: { name, runOn },
+          data: { finishedAt: new Date() },
+        });
+      } catch (err) {
+        this.warn(name, err);
+      }
+    }
+  }
+
+  /** Retoma hoy las tareas que se quedaron a medias porque cayó el proceso. */
+  @Cron('*/15 * * * *', { name: 'cron-runs.resume' })
+  async resumeInterrupted(now = new Date()): Promise<number> {
+    const midnight = new Date(now);
+    midnight.setUTCHours(0, 0, 0, 0);
+    const stale = await this.admin.cronRun.findMany({
+      where: {
+        finishedAt: null,
+        job: { in: RESUMABLE_CRONS },
+        createdAt: { gte: midnight, lt: new Date(now.getTime() - CRON_STALE_MS) },
+      },
+      select: { job: true },
+    });
+    const jobs = this.registry.getCronJobs();
+    let resumed = 0;
+    for (const name of new Set(stale.map((r) => r.job!))) {
+      const job = jobs.get(name);
+      if (!job) continue; // La tiene el otro proceso.
+      this.logger.warn(`[cron-monitor] se retoma ${name}, que se quedó a medias`);
+      job.fireOnTick();
+      resumed += 1;
+    }
+    return resumed;
   }
 
   /** Alta al arrancar. Si la ejecución prevista pasó con todo parado, queda anotada. */
