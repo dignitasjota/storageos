@@ -6090,3 +6090,7 @@ Sin migración. Correo, mensajes y automatizaciones se reintentan durante unas c
 ## §334. Fallos de las tareas programadas a la vista (2026-12-31)
 
 Sin migración. Los fallos que una tarea atrapaba y seguía (un contrato, un negocio, un envío) ahora la marcan como fallida en «Sistema y colas», y a la tercera vez seguida avisa. Al principio pueden salir avisos de cosas que ya fallaban sin verse.
+
+## §335. El API exige ENABLE_WORKERS_IN_API en producción (2026-12-31)
+
+Sin migración. Con `NODE_ENV=production`, el API no arranca si falta `ENABLE_WORKERS_IN_API`. Los compose de Portainer y de staging ya la ponen a `false`. El worker carga además productos y planes de pago, para enterarse de las facturas que cobra o anula.
