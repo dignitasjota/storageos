@@ -6102,3 +6102,7 @@ Migración `20270729100000_cron_run_finished` (dos columnas en `cron_runs`; se a
 ## §337. Repasos de lo que cuelga de un evento (2026-12-31)
 
 Sin migración. Si un reinicio o un fallo se come un evento, ahora se recupera solo: el acceso de quien ya pagó (o su primer código), la puerta del trastero nuevo tras un traslado y el cobro automático de una factura recién emitida. Solo lo reciente. Api y worker juntos.
+
+## §340. Aviso de intentos de adivinar PIN (2027-01-01)
+
+Sin migración. Con 15 códigos rechazados en 10 minutos en una puerta con gateway, el equipo recibe un aviso (como mucho uno cada seis horas por puerta; se apaga con el interruptor de fallos repetidos). No bloquea la puerta. Api, worker y web juntos.

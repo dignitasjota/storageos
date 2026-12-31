@@ -46,6 +46,9 @@ const REMOTE_MATCH_MS = 2 * 60_000;
 /** Lo que le contesta la nube al programa del gateway. */
 /** Lo que pone el gateway en `reason` cuando quita un código por PIN equivocados seguidos. */
 const LOCKED_OUT = 'locked_out';
+/** Rechazos en una puerta que ya no parecen despistes de inquilinos. */
+const DOOR_SWEEP_FAILURES = 15;
+const DOOR_SWEEP_MINUTES = 10;
 /** Lo que dura ese bloqueo en el gateway. */
 const LOCKED_OUT_MINUTES = 15;
 /** Lo que se espera a la suscripción de avisos (Redis) antes de seguir sin ella. */
@@ -575,6 +578,14 @@ export class GatewayAgentService {
           improperEntries,
           locked,
           clockBehind,
+          deniedDoors: [
+            ...new Map(
+              events.flatMap((e) => {
+                const door = doorOf.get(e.door);
+                return !e.allowed && door ? [[door.id, door.name] as const] : [];
+              }),
+            ),
+          ],
           controllerName: controller.name,
           controllerId: controller.id,
           notify: uses.flatMap((l) => {
@@ -604,11 +615,48 @@ export class GatewayAgentService {
         facilityId: gw.facilityId,
       });
     }
+    await this.warnDoorSweep(gw, used.deniedDoors);
     for (const entry of used.improperEntries) {
       await this.gatewayAlerts.improperEntry(gw, entry);
     }
     if (used.clockBehind > 0) await this.notifyClockBehind(gw, used);
     return { imported: used.imported };
+  }
+
+  /**
+   * Muchos rechazos seguidos en una puerta, del número que sea: alguien puede
+   * estar probando PIN cambiando de número, y así ningún código se bloquea. Solo
+   * avisa; cerrar la puerta dejaría fuera a todos.
+   */
+  private async warnDoorSweep(
+    gw: GatewayIdentity,
+    doors: (readonly [string, string])[],
+  ): Promise<void> {
+    for (const [deviceId, name] of doors) {
+      try {
+        const failures = await this.admin.accessLog.count({
+          where: {
+            tenantId: gw.tenantId,
+            deviceId,
+            result: { not: 'allowed' },
+            occurredAt: { gte: new Date(Date.now() - DOOR_SWEEP_MINUTES * 60_000) },
+          },
+        });
+        if (failures < DOOR_SWEEP_FAILURES) continue;
+        await this.alerts.notify(gw.tenantId, 'repeatedFailures', deviceId, {
+          type: 'access.door_bruteforce',
+          title: `Muchos intentos fallidos: ${name}`,
+          body:
+            `${failures} códigos rechazados en ${DOOR_SWEEP_MINUTES} minutos. ` +
+            'Puede que alguien esté probando números. Revisa las cámaras y el registro.',
+          link: '/access/logs',
+          facilityId: gw.facilityId,
+        });
+      } catch (err) {
+        // Es un aviso: los accesos ya están guardados.
+        this.logger.warn(`[gateway] barrido no avisado: ${String(err)}`);
+      }
+    }
   }
 
   /** Una vez al día por controladora: su reloj va atrasado. */
