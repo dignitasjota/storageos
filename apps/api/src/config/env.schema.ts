@@ -487,10 +487,6 @@ export const envSchema = envSchemaBase.superRefine((data, ctx) => {
   // Una variable de claves mal escrita se dice al arrancar, no al primer uso.
   const issue = (path: string, message: string) =>
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
-  // Sin la variable el API ejecutaría las tareas a la vez que el worker.
-  if (data.NODE_ENV === 'production' && !process.env.ENABLE_WORKERS_IN_API) {
-    issue('ENABLE_WORKERS_IN_API', 'En producción hay que indicar «true» o «false»');
-  }
   let ids: string[] = [];
   try {
     ids = [...parseEncryptionKeys(data.ENCRYPTION_KEYS).keys()];
