@@ -5,6 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import { customDomainAlternate } from '@storageos/shared';
 
+import { cronProblem } from '../../common/cron-run-context';
 import { reconcileAllCustomDomainPauses } from '../../common/custom-domain-pause';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
@@ -350,7 +351,10 @@ export class CustomDomainCheckService {
           });
         }
       } catch (err) {
-        this.logger.warn(`custom-domain check ${t.customDomain}: ${(err as Error).message}`);
+        cronProblem(
+          this.logger,
+          `custom-domain check ${t.customDomain}: ${(err as Error).message}`,
+        );
       }
     }
   }
@@ -365,7 +369,7 @@ export class CustomDomainCheckService {
     try {
       return await reconcileAllCustomDomainPauses(this.admin);
     } catch (err) {
-      this.logger.warn(`custom-domain plan-sync: ${(err as Error).message}`);
+      cronProblem(this.logger, `custom-domain plan-sync: ${(err as Error).message}`);
       return { paused: [], resumed: [] };
     }
   }

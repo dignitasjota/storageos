@@ -23,6 +23,7 @@ import {
 } from '@storageos/shared';
 
 import { assertCashDayOpen } from '../../common/cash-day';
+import { cronProblem } from '../../common/cron-run-context';
 import { depositWasCollected } from '../../common/deposit-collected';
 import { assertFacilityAllowed, resolveFacilityFilter } from '../../common/facility-scope';
 import { formatDateLong, todayInTimezone } from '../../common/format';
@@ -2979,7 +2980,7 @@ export class ContractsService {
           });
           appliedPrices += 1;
         } catch (err) {
-          this.logger.warn(`[scheduled-price] contrato ${c.id}: ${String(err)}`);
+          cronProblem(this.logger, `[scheduled-price] contrato ${c.id}: ${String(err)}`);
         }
       },
     );
@@ -3017,7 +3018,7 @@ export class ContractsService {
           appliedMoves += 1;
         } catch (err) {
           // Sin aplicar, alguien tiene que mirarlo: el trastero sigue reservado.
-          this.logger.warn(`[scheduled-move] contrato ${c.id}: ${String(err)}`);
+          cronProblem(this.logger, `[scheduled-move] contrato ${c.id}: ${String(err)}`);
           await this.admin.notification
             .create({
               data: {
@@ -3115,7 +3116,8 @@ export class ContractsService {
         meta: args.meta,
       });
     } catch (err) {
-      this.logger.warn(
+      cronProblem(
+        this.logger,
         `[prepay-credit] contrato=${args.contractId}: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
@@ -3220,7 +3222,8 @@ export class ContractsService {
             ending += 1;
           }
         } catch (err) {
-          this.logger.warn(
+          cronProblem(
+            this.logger,
             `[auto-renew] contrato ${c.id}: ${err instanceof Error ? err.message : String(err)}`,
           );
         }

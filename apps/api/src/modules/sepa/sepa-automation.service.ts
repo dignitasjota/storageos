@@ -7,6 +7,7 @@ import {
 } from '@storageos/shared';
 
 import { claimDailyCronRun } from '../../common/cron-claim';
+import { cronProblem } from '../../common/cron-run-context';
 import { formatDateLong, formatEur, todayInTimezone } from '../../common/format';
 import { UNAPPLIED_DEBIT_ITEM } from '../../common/sepa-remittance-guard';
 import { afterId, sweep } from '../../common/sweep';
@@ -71,7 +72,7 @@ export class SepaAutomationService {
       () => this.notifyExpiringMandates(),
     ]) {
       await job().catch((err: unknown) =>
-        this.logger.warn(`[sepa] automatización: ${(err as Error).message}`),
+        cronProblem(this.logger, `[sepa] automatización: ${(err as Error).message}`),
       );
     }
   }
@@ -136,7 +137,10 @@ export class SepaAutomationService {
           .catch(() => undefined);
       } catch (err) {
         const message = (err as { response?: { message?: string } }).response?.message;
-        this.logger.warn(`[sepa] remesa automática (${s.tenantId}): ${(err as Error).message}`);
+        cronProblem(
+          this.logger,
+          `[sepa] remesa automática (${s.tenantId}): ${(err as Error).message}`,
+        );
         await this.notifications
           .create(s.tenantId, {
             type: 'sepa.remittance_auto_failed',
@@ -295,7 +299,10 @@ export class SepaAutomationService {
               : '/sepa-remittances',
         })
         .catch((err: unknown) =>
-          this.logger.warn(`[sepa] adeudos sin aplicar (${tenantId}): ${(err as Error).message}`),
+          cronProblem(
+            this.logger,
+            `[sepa] adeudos sin aplicar (${tenantId}): ${(err as Error).message}`,
+          ),
         );
     }
     return { notified };

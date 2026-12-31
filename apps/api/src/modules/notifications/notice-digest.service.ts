@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 
+import { cronProblem } from '../../common/cron-run-context';
 import { NoticeHoldService, type HeldBatch } from '../notice-hold/notice-hold.service';
 import { PushService } from '../push/push.service';
 import { TelegramDispatchService } from '../telegram/telegram-dispatch.service';
@@ -30,7 +31,7 @@ export class NoticeDigestService {
       if (batch.channel === 'push') await this.push.sendDigest(batch, now);
       else await this.telegram.sendDigest(batch, now);
     } catch (err) {
-      this.logger.warn(`[avisos] resumen (${batch.channel}): ${(err as Error).message}`);
+      cronProblem(this.logger, `[avisos] resumen (${batch.channel}): ${(err as Error).message}`);
     }
   }
 }
@@ -47,7 +48,7 @@ export class NoticeDigestCron {
     try {
       await this.digest.flush();
     } catch (err) {
-      this.logger.warn(`[avisos] resumen: ${(err as Error).message}`);
+      cronProblem(this.logger, `[avisos] resumen: ${(err as Error).message}`);
     }
   }
 }
