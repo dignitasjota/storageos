@@ -6098,3 +6098,7 @@ Sin migración. Con `NODE_ENV=production`, el API no arranca si falta `ENABLE_WO
 ## §336. Retomar tareas cortadas e informes con margen (2026-12-31)
 
 Migración `20270729100000_cron_run_finished` (dos columnas en `cron_runs`; se aplica sola). Una tarea diaria cortada por una caída se repite ese mismo día pasados 75 minutos, solo en las que no duplican cobros ni correos (`RESUMABLE_CRONS`). El informe mensual, el de posiciones y los resúmenes semanales tienen varios días de margen si el servidor estaba parado. Api, worker y web juntos.
+
+## §337. Repasos de lo que cuelga de un evento (2026-12-31)
+
+Sin migración. Si un reinicio o un fallo se come un evento, ahora se recupera solo: el acceso de quien ya pagó (o su primer código), la puerta del trastero nuevo tras un traslado y el cobro automático de una factura recién emitida. Solo lo reciente. Api y worker juntos.
