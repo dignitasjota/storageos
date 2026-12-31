@@ -6078,3 +6078,7 @@ Sin migración ni variables. Vale para un negocio **suspendido** (como hasta aho
 ## §331. El inquilino conserva su acceso con el negocio parado (2026-12-31)
 
 Sin migración ni variables. Con un negocio **suspendido o dado de baja**, sus inquilinos pueden entrar en el área de clientes, abrir la puerta y ver su código; lo demás responde 403. Antes se cerraba entera. Un acceso cortado por impago sigue cortado. Api y web juntos.
+
+## §332. Cierre ordenado del api y del worker (2026-12-31)
+
+Sin migración. Al parar, esperan hasta 60 s a las tareas programadas en curso, y los compose les dan 90 s (`stop_grace_period`). Un «Update the stack» puede tardar algo más en parar si coincide con una tarea larga.

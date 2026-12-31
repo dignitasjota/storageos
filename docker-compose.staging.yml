@@ -240,6 +240,8 @@ services:
     networks: [datos]
 
   staging-api:
+    # Margen para terminar la tarea en curso antes de parar.
+    stop_grace_period: 90s
     <<: *unprivileged
     image: ghcr.io/dignitasjota/storageos-api:${IMAGE_TAG:-develop}
     pull_policy: always
@@ -270,6 +272,8 @@ services:
     networks: [datos, proxy, ia]
 
   staging-worker:
+    # Margen para terminar la tarea en curso antes de parar.
+    stop_grace_period: 90s
     <<: *unprivileged
     image: ghcr.io/dignitasjota/storageos-worker:${IMAGE_TAG:-develop}
     pull_policy: always
