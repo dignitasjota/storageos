@@ -81,6 +81,9 @@ ENV NEXT_PUBLIC_SITE_URL=${NEXT_PUBLIC_SITE_URL}
 # sirve las fotos de las webs redimensionadas y en AVIF/WebP. Vacío = sin optimizar.
 ARG MINIO_PUBLIC_URL=
 ENV MINIO_PUBLIC_URL=${MINIO_PUBLIC_URL}
+# `staging` = compilación para staging (no se indexa, cookie propia, distintivo).
+ARG NEXT_PUBLIC_APP_ENV=
+ENV NEXT_PUBLIC_APP_ENV=${NEXT_PUBLIC_APP_ENV}
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_ENV=production
 

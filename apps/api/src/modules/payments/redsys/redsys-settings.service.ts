@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 
 import { CryptoService } from '../../../common/crypto/crypto.service';
+import { isStaging } from '../../../common/staging/staging';
 import { PrismaService } from '../../database/prisma.service';
 
 import type { RedsysSettingsDto, UpdateRedsysSettingsInput } from '@storageos/shared';
@@ -91,7 +92,8 @@ export class RedsysSettingsService {
       merchantCode: row.merchantCode,
       terminal: row.terminal,
       secretKey: this.crypto.decryptString(row.secretKeyEncrypted, tenantId),
-      environment: row.environment as 'test' | 'live',
+      // En staging, el TPV de pruebas aunque alguien ponga «real».
+      environment: isStaging() ? 'test' : (row.environment as 'test' | 'live'),
       enabled: row.enabled,
       bizumEnabled: row.bizumEnabled,
       cardOnFileEnabled: row.cardOnFileEnabled,

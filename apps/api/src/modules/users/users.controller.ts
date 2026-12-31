@@ -26,6 +26,7 @@ import {
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
 
+import { readTenantRefreshCookie } from '../../common/cookies/tenant-refresh-cookie';
 import {
   type AuthenticatedUser,
   CurrentUser,
@@ -68,10 +69,8 @@ export class UsersController {
 
   /** Sesión de este navegador (por la cookie de refresh), si es del mismo tenant. */
   private currentSessionId(req: Request, tenantId: string): string | null {
-    const cookies = (req as Request & { cookies?: Record<string, string> }).cookies;
-    const parsed = cookies?.['refresh_token']
-      ? this.tokens.parseRefreshToken(cookies['refresh_token'])
-      : null;
+    const refresh = readTenantRefreshCookie(req);
+    const parsed = refresh ? this.tokens.parseRefreshToken(refresh) : null;
     return parsed && parsed.tenantId === tenantId ? parsed.sessionId : null;
   }
 
@@ -287,8 +286,7 @@ export class UsersController {
     @Body() input: ChangePasswordDto,
     @Req() req: Request,
   ): Promise<void> {
-    const cookies = (req as Request & { cookies?: Record<string, string> }).cookies;
-    const refresh = cookies?.['refresh_token'];
+    const refresh = readTenantRefreshCookie(req);
     const currentSessionId =
       refresh && this.tokens.parseRefreshToken(refresh)?.sessionId === undefined
         ? null

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { type WhatsappAiProvider, whatsappAiBaseUrl } from '@storageos/shared';
 
 import { safePostJson } from '../../common/security/safe-http-post';
+import { isStaging } from '../../common/staging/staging';
 
 import { HANDOFF_MARKER, stripThinking } from './whatsapp-ai-reply';
 
@@ -94,7 +95,7 @@ function connectionError(err: unknown): WhatsappAiError {
 @Injectable()
 export class WhatsappAiClient {
   get stub(): boolean {
-    if (process.env.NODE_ENV === 'test') return true;
+    if (process.env.NODE_ENV === 'test' || isStaging()) return true;
     // En producción nunca se contesta a un cliente con una respuesta inventada.
     return process.env.WHATSAPP_BUSINESS_MODE === 'stub' && process.env.NODE_ENV !== 'production';
   }
