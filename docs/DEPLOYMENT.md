@@ -6074,3 +6074,7 @@ Sin migración ni variables. Vale para un negocio **suspendido** (como hasta aho
 - En solo lectura sí salen los correos que responden al inquilino (firma, primer pago, pago recibido, reserva caducada, código de acceso).
 - Las puertas y los códigos no cambian. La facturación mensual tampoco.
 - La primera pasada tras desplegar aplica esto a los negocios que ya estén en esos estados. Un corte de acceso ya hecho **no se deshace solo**: revisarlo en la ficha del inquilino.
+
+## §331. El inquilino conserva su acceso con el negocio parado (2026-12-31)
+
+Sin migración ni variables. Con un negocio **suspendido o dado de baja**, sus inquilinos pueden entrar en el área de clientes, abrir la puerta y ver su código; lo demás responde 403. Antes se cerraba entera. Un acceso cortado por impago sigue cortado. Api y web juntos.
