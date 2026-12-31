@@ -10,6 +10,7 @@ import { claimDailyCronRun } from '../../common/cron-claim';
 import { formatDateLong, formatEur, todayInTimezone } from '../../common/format';
 import { UNAPPLIED_DEBIT_ITEM } from '../../common/sepa-remittance-guard';
 import { afterId, sweep } from '../../common/sweep';
+import { OPERATING_TENANT } from '../../common/tenant-suspension';
 import { claimAlert } from '../admin/alert-state';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -82,23 +83,16 @@ export class SepaAutomationService {
    */
   async autoPrepareAll(now = new Date()): Promise<{ prepared: number }> {
     const rows = await this.admin.sepaSettings.findMany({
-      where: { enabled: true, autoPrepare: true },
+      where: { enabled: true, autoPrepare: true, tenant: OPERATING_TENANT },
       select: {
         tenantId: true,
         autoPrepareDay: true,
         lastAutoPreparedMonth: true,
-        tenant: { select: { timezone: true, status: true, deletedAt: true } },
+        tenant: { select: { timezone: true } },
       },
     });
     let prepared = 0;
     for (const s of rows) {
-      if (
-        s.tenant.deletedAt ||
-        s.tenant.status === 'suspended' ||
-        s.tenant.status === 'cancelled'
-      ) {
-        continue;
-      }
       const tz = s.tenant.timezone ?? 'Europe/Madrid';
       const today = day(todayInTimezone(tz, now));
       const month = today.slice(0, 7);
@@ -260,8 +254,8 @@ export class SepaAutomationService {
     const items = await this.admin.sepaRemittanceItem.findMany({
       where: {
         ...UNAPPLIED_DEBIT_ITEM,
-        // Un negocio suspendido o dado de baja no puede resolverlos.
-        tenant: { deletedAt: null, status: { notIn: ['suspended', 'cancelled'] } },
+        // Un negocio parado (suspendido, de baja o en solo lectura) no puede resolverlos.
+        tenant: OPERATING_TENANT,
       },
       select: {
         tenantId: true,

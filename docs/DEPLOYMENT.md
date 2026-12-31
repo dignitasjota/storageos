@@ -6065,3 +6065,12 @@ Rama `develop`, stack propio (`docker-compose.staging.yml`) e imágenes `develop
 - **Producción no cambia**: mismo compose, mismas etiquetas (`latest`, `sha-<commit>`) y mismas variables. No definir en ella `APP_ENV`.
 - A `main` solo se llega desde `develop` (o una rama `hotfix/…`).
 - Los nombres `api-staging`, `files-staging` y `mail-staging` quedan reservados como identificador de negocio. Sin migración.
+
+## §330. Qué se para cuando un negocio no puede actuar (2026-12-31)
+
+Sin migración ni variables. Vale para un negocio **suspendido** (como hasta ahora), **dado de baja** o en **solo lectura** por no pagar la suscripción:
+
+- Sus impagos no avanzan (cada día se aplazan un día), no se cobra solo a sus inquilinos, no se prepara la remesa SEPA y sus correos quedan en espera. Al volver, siguen donde estaban; un correo con más de 30 días en espera se omite.
+- En solo lectura sí salen los correos que responden al inquilino (firma, primer pago, pago recibido, reserva caducada, código de acceso).
+- Las puertas y los códigos no cambian. La facturación mensual tampoco.
+- La primera pasada tras desplegar aplica esto a los negocios que ya estén en esos estados. Un corte de acceso ya hecho **no se deshace solo**: revisarlo en la ficha del inquilino.
