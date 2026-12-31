@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 
 import { ACCESS_CUT_APPLIED_WHERE } from '../../common/access-cut';
+import { cronProblem } from '../../common/cron-run-context';
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { todayInTimezone, zonedDayStart } from '../../common/format';
 import { tenantPortalLoginUrl } from '../../common/portal-url';
@@ -45,6 +46,10 @@ function typedCode(pin: string, keypad: { number: number }[] | undefined): strin
   const first = keypad?.[0];
   return first ? `${first.number}#${pin}#` : pin;
 }
+
+/** Margen para que el oyente normal haga su trabajo antes que el repaso. */
+const RECONCILE_AFTER_MS = 15 * 60_000;
+const RECONCILE_PAID_WINDOW_MS = 7 * 86_400_000;
 
 @Injectable()
 export class AccessIntegrationsService {
@@ -396,6 +401,83 @@ export class AccessIntegrationsService {
     if (contractId) {
       await this.credentials.extendScopeForContract(tenantId, customerId, contractId);
     }
+  }
+
+  /**
+   * Repaso por estado de lo que cuelga de un evento en memoria: si el proceso se
+   * reinició o el oyente falló, nada más lo vuelve a intentar.
+   */
+  async reconcile(now = new Date()): Promise<{ restored: number; issued: number; moved: number }> {
+    const since = (ms: number) => new Date(now.getTime() - ms);
+    const settled = since(RECONCILE_AFTER_MS);
+    const result = { restored: 0, issued: 0, moved: 0 };
+
+    // 1. Sin acceso por un impago que ya está pagado.
+    const cut = await this.admin.accessCredential.findMany({
+      where: { status: 'suspended', suspendReason: { startsWith: 'dunning:' } },
+      select: { tenantId: true, customerId: true },
+      distinct: ['customerId'],
+    });
+    for (const c of cut) {
+      if (!c.customerId) continue;
+      try {
+        await this.restoreIfDebtCleared(c.tenantId, c.customerId);
+        result.restored += 1;
+      } catch (err) {
+        cronProblem(this.logger, `acceso por devolver ${c.customerId}: ${(err as Error).message}`);
+      }
+    }
+
+    // 2. Ha pagado y nunca ha tenido un acceso (ni siquiera revocado: ese se quitó
+    //    a propósito). Solo pagos recientes: no se reparten códigos a lo antiguo.
+    const paid = await this.admin.invoice.findMany({
+      where: {
+        status: 'paid',
+        deletedAt: null,
+        paidAt: { gte: since(RECONCILE_PAID_WINDOW_MS), lt: settled },
+        contract: {
+          status: { in: ['active', 'ending'] },
+          deletedAt: null,
+          ...STARTED_CONTRACT_WHERE,
+        },
+        customer: { deletedAt: null, credentials: { none: {} } },
+      },
+      select: { id: true, tenantId: true, customerId: true },
+      orderBy: { paidAt: 'asc' },
+      take: 500,
+    });
+    for (const inv of paid) {
+      await this.onInvoicePaid({
+        tenantId: inv.tenantId,
+        entityType: 'invoice',
+        entityId: inv.id,
+        customerId: inv.customerId,
+        recipientEmail: null,
+        scope: {},
+      });
+      result.issued += 1;
+    }
+
+    // 3. Traslados recientes: el acceso tiene que abrir el trastero nuevo. Cada
+    //    uno se mira en una sola pasada, para no deshacer un ajuste posterior.
+    const moves = await this.admin.contractEvent.findMany({
+      where: {
+        eventType: 'unit_changed',
+        occurredAt: { gte: since(2 * RECONCILE_AFTER_MS), lt: settled },
+      },
+      select: { tenantId: true, contract: { select: { customerId: true } } },
+    });
+    for (const m of moves) {
+      try {
+        result.moved += await this.credentials.rescopeForCustomer(
+          m.tenantId,
+          m.contract.customerId,
+        );
+      } catch (err) {
+        cronProblem(this.logger, `acceso tras traslado: ${(err as Error).message}`);
+      }
+    }
+    return result;
   }
 
   /** Anulada o sustituida: esa factura ya no se debe. */

@@ -6094,3 +6094,7 @@ Sin migración. Los fallos que una tarea atrapaba y seguía (un contrato, un neg
 ## §335. El API exige ENABLE_WORKERS_IN_API en producción (2026-12-31)
 
 Sin migración. Con `NODE_ENV=production`, el API no arranca si falta `ENABLE_WORKERS_IN_API`. Los compose de Portainer y de staging ya la ponen a `false`. El worker carga además productos y planes de pago, para enterarse de las facturas que cobra o anula.
+
+## §337. Repasos de lo que cuelga de un evento (2026-12-31)
+
+Sin migración. Si un reinicio o un fallo se come un evento, ahora se recupera solo: el acceso de quien ya pagó (o su primer código), la puerta del trastero nuevo tras un traslado y el cobro automático de una factura recién emitida. Solo lo reciente. Api y worker juntos.

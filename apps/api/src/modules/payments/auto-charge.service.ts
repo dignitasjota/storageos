@@ -19,6 +19,8 @@ export interface AutoChargeJobData {
   invoiceId: string;
   /** Emitida durante una sesión de soporte: el cobro se apunta también a ella. */
   impersonationId?: string;
+  /** La recuperó el repaso porque no llegó a encolarse. */
+  missed?: boolean;
 }
 
 /**
@@ -75,6 +77,43 @@ export class AutoChargeService {
   }
 
   /**
+   * Facturas emitidas hace poco que se quedaron sin encolar (el proceso se
+   * reinició o Redis no contestó). El `jobId` hace que cada una entre una vez.
+   */
+  async requeueMissed(now = new Date()): Promise<number> {
+    const invoices = await this.admin.invoice.findMany({
+      where: {
+        status: 'issued',
+        kind: 'invoice',
+        deletedAt: null,
+        chargeHeldAt: null,
+        issueOnPayment: false,
+        total: { gt: 0 },
+        issueDate: { gte: new Date(now.getTime() - 2 * 86_400_000) },
+        updatedAt: { lt: new Date(now.getTime() - 15 * 60_000) },
+        payments: { none: {} },
+        tenant: { autoChargeOnIssue: true, deletedAt: null },
+        customer: {
+          paymentMethods: {
+            some: { isDefault: true, deletedAt: null, type: { in: ['card', 'sepa_debit'] } },
+          },
+        },
+      },
+      select: { id: true, tenantId: true },
+      orderBy: { createdAt: 'asc' },
+      take: 500,
+    });
+    for (const inv of invoices) {
+      await this.queue.add(
+        JOB_PAYMENTS_AUTO_CHARGE,
+        { tenantId: inv.tenantId, invoiceId: inv.id, missed: true } satisfies AutoChargeJobData,
+        { jobId: `auto-charge-missed-${inv.id}` },
+      );
+    }
+    return invoices.length;
+  }
+
+  /**
    * El cobro llevaba demasiado en la cola: no se hace (nadie lo espera ya) y
    * queda en la actividad de la factura. Si sigue sin pagarse, entra en los
    * reintentos y recordatorios de siempre.
@@ -114,6 +153,10 @@ export class AutoChargeService {
     });
     if (!tenant?.autoChargeOnIssue) {
       return this.skip(invoiceId, 'flag_disabled');
+    }
+    // Recuperado por el repaso: si entretanto ya se intentó, no se repite.
+    if (data.missed && (await this.admin.payment.count({ where: { invoiceId, tenantId } }))) {
+      return this.skip(invoiceId, 'already_attempted');
     }
     // Con el negocio parado no se cobra a sus inquilinos: queda en espera
     // y `releaseHeld` lo intenta cuando vuelve a estar al día.
