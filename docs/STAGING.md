@@ -95,6 +95,8 @@ Todo corre de verdad (tareas programadas, colas, facturación, escalado de impag
 menos lo que sale fuera:
 
 - **Correo**: todo a Mailpit, también lo que iría por el dominio de un negocio.
+  El bloqueo de salida admite destinos por nombre: el SMTP abre la conexión por
+  nombre, así que no hace falta apuntar la IP del contenedor.
 - **Cobros, AEAT, WhatsApp, Holded, Google, Meta, SISTRIX**: simuladores, o sin configurar.
 - **Puertas**: siempre simuladas; un gateway, un lector o una cámara de verdad recibe 503.
 - **IA**: respuestas de demostración. Para usar la real, las cuatro variables del final de
