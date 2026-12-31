@@ -7,7 +7,7 @@ import { Queue } from 'bullmq';
 import { impersonationContext } from '../../common/async-context/impersonation-context';
 import { invoiceInActivePlan } from '../../common/payment-plan-guard';
 import { afterId, sweepPages } from '../../common/sweep';
-import { RELEASABLE_TENANT } from '../../common/tenant-suspension';
+import { OPERATING_TENANT, tenantHold } from '../../common/tenant-suspension';
 import { DOMAIN_EVENTS, type DomainEventPayload } from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { JOB_PAYMENTS_AUTO_CHARGE, QUEUE_PAYMENTS } from '../queues/queues.module';
@@ -110,19 +110,20 @@ export class AutoChargeService {
     // Re-chequear el flag: pudo apagarse entre el encolado y el proceso.
     const tenant = await this.admin.tenant.findUnique({
       where: { id: tenantId },
-      select: { autoChargeOnIssue: true, status: true },
+      select: { autoChargeOnIssue: true },
     });
     if (!tenant?.autoChargeOnIssue) {
       return this.skip(invoiceId, 'flag_disabled');
     }
-    // Con el tenant suspendido no se cobra a sus inquilinos: queda en espera
+    // Con el negocio parado no se cobra a sus inquilinos: queda en espera
     // y `releaseHeld` lo intenta cuando vuelve a estar al día.
-    if (tenant.status === 'suspended') {
+    const hold = await tenantHold(this.admin, tenantId);
+    if (hold) {
       await this.admin.invoice.updateMany({
         where: { id: invoiceId, tenantId, chargeHeldAt: null },
         data: { chargeHeldAt: new Date() },
       });
-      return this.skip(invoiceId, 'tenant_suspended');
+      return this.skip(invoiceId, `tenant_${hold}`);
     }
     const invoice = await this.admin.invoice.findFirst({
       where: { id: invoiceId, tenantId, deletedAt: null },
@@ -207,7 +208,7 @@ export class AutoChargeService {
         maxMs: 30 * 60_000,
         page: (after, take) =>
           this.admin.invoice.findMany({
-            where: { ...afterId(after), chargeHeldAt: { not: null }, tenant: RELEASABLE_TENANT },
+            where: { ...afterId(after), chargeHeldAt: { not: null }, tenant: OPERATING_TENANT },
             select: { id: true, tenantId: true, chargeHeldAt: true },
             orderBy: { id: 'asc' },
             take,

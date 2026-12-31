@@ -20,6 +20,7 @@ import { isUniqueViolation } from '../../common/prisma-errors';
 import { hasPaymentInFlight, NO_PAYMENT_IN_FLIGHT } from '../../common/sepa-remittance-guard';
 import { sweepPages } from '../../common/sweep';
 import { tenantHasFeature } from '../../common/tenant-features';
+import { OPERATING_TENANT, tenantHold } from '../../common/tenant-suspension';
 import { AccessIntegrationsService } from '../access/access-integrations.service';
 import { AuditService } from '../auth/audit.service';
 import {
@@ -124,14 +125,17 @@ export class DunningService {
    * desde el cron diario 06:00 UTC.
    */
   async dailyTick(): Promise<void> {
-    // Tenant suspendido: el reloj de los impagos de sus inquilinos se para (cada
+    // Negocio parado: el reloj de los impagos de sus inquilinos se para (cada
     // día se aplazan sus acciones un día, conservando el espacio entre ellas).
     // Al reactivarse sigue donde estaba, sin disparar todo de golpe.
     await this.admin.$executeRaw`
       UPDATE dunning_actions
          SET scheduled_for = scheduled_for + interval '1 day'
        WHERE status = 'scheduled'
-         AND tenant_id IN (SELECT id FROM tenants WHERE status = 'suspended')`;
+         AND tenant_id IN (
+           SELECT t.id FROM tenants t LEFT JOIN tenant_subscriptions s ON s.tenant_id = t.id
+            WHERE t.deleted_at IS NOT NULL OR t.status IN ('suspended', 'cancelled')
+               OR (NOT t.billing_exempt AND s.status = 'expired'))`;
     // Candidatas: vencen como muy tarde hoy (UTC). Cada negocio cuenta en su
     // zona: el día del vencimiento aún se puede pagar; vence al día siguiente.
     const candidates = await this.admin.invoice.findMany({
@@ -354,7 +358,7 @@ export class DunningService {
             where: {
               status: 'scheduled',
               scheduledFor: { lte: now },
-              tenant: { status: { not: 'suspended' } },
+              tenant: OPERATING_TENANT,
               // Por valores: las ya despachadas pueden haberse ejecutado entretanto.
               ...(at && id
                 ? {
@@ -399,6 +403,8 @@ export class DunningService {
       where: { id: data.actionId },
     });
     if (!action || action.status !== 'scheduled') return;
+    // Ya estaba en la cola cuando el negocio dejó de poder actuar.
+    if (await tenantHold(this.admin, action.tenantId)) return;
     const invoice = await this.admin.invoice.findUnique({
       where: { id: action.invoiceId },
       select: {

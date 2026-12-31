@@ -40,8 +40,9 @@ import {
 } from '../../common/tenant-email-layout';
 import {
   HELD_COMMUNICATION_MAX_AGE_MS,
-  RELEASABLE_TENANT,
-  isTenantSuspended,
+  OPERATING_TENANT,
+  answersToCustomer,
+  tenantHold,
 } from '../../common/tenant-suspension';
 import { WhatsappUncertainError } from '../../common/whatsapp-uncertain';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -424,7 +425,7 @@ export class CommunicationsService {
               ...afterId(after),
               heldAt: { not: null },
               status: 'pending',
-              tenant: RELEASABLE_TENANT,
+              tenant: OPERATING_TENANT,
             },
             select: { id: true, tenantId: true, createdAt: true },
             orderBy: { id: 'asc' },
@@ -526,9 +527,10 @@ export class CommunicationsService {
       });
       return;
     }
-    // Tenant suspendido: no se escribe a sus inquilinos. El envío queda en
-    // espera (`heldAt`) y `releaseHeld` lo manda cuando pague.
-    if (comm.status === 'pending' && (await isTenantSuspended(this.admin, tenantId))) {
+    // Negocio parado: no se escribe a sus inquilinos. El envío queda en
+    // espera (`heldAt`) y `releaseHeld` lo manda cuando vuelva.
+    const hold = comm.status === 'pending' ? await tenantHold(this.admin, tenantId) : null;
+    if (hold && !(hold === 'read_only' && answersToCustomer(comm.source))) {
       await this.admin.communication.updateMany({
         where: { id: comm.id, status: 'pending', heldAt: null },
         data: { heldAt: new Date() },

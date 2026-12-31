@@ -3088,6 +3088,11 @@ export class AdminTenantsService {
           deletedAt: now,
         },
       });
+      // Nada de lo programado sobre sus inquilinos llegará a hacerse.
+      await tx.dunningAction.updateMany({
+        where: { tenantId, status: 'scheduled' },
+        data: { status: 'cancelled', executedAt: now },
+      });
       const communications = await tx.communication.updateMany({
         where: { tenantId },
         data: {
