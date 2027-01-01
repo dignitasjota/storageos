@@ -1020,32 +1020,47 @@ export class ReservationsService {
    * soltar la unidad → quedaba `reserved` para siempre. Llamado por el cron.
    */
   async expireDue(tenantId: string): Promise<{ expired: number }> {
-    const { expired, releasedUnitIds } = await this.prisma.withTenant(async (tx) => {
-      const due = await tx.reservation.findMany({
-        where: { status: { in: ['pending', 'confirmed'] }, validUntil: { lt: new Date() } },
-        select: {
-          id: true,
-          unitId: true,
-          status: true,
-          depositInvoiceId: true,
-          unit: { select: { code: true, facilityId: true } },
-        },
-      });
-      const released: string[] = [];
-      for (const r of due) {
-        await tx.reservation.update({ where: { id: r.id }, data: { status: 'expired' } });
-        if (r.status === 'confirmed') {
-          const didRelease = await releaseReservedUnit(tx, {
-            tenantId,
-            unitId: r.unitId,
-            reservationId: r.id,
-            reason: `Reserva ${r.id} caducada`,
+    const due = await this.prisma.withTenant(
+      (tx) =>
+        tx.reservation.findMany({
+          where: { status: { in: ['pending', 'confirmed'] }, validUntil: { lt: new Date() } },
+          select: {
+            id: true,
+            unitId: true,
+            status: true,
+            depositInvoiceId: true,
+            unit: { select: { code: true, facilityId: true } },
+          },
+        }),
+      tenantId,
+    );
+    // Cada reserva por separado y solo si sigue como se leyó: una convertida
+    // entretanto no se caduca, y un fallo no impide las demás.
+    const expired: typeof due = [];
+    const releasedUnitIds: string[] = [];
+    for (const r of due) {
+      try {
+        await this.prisma.withTenant(async (tx) => {
+          const { count } = await tx.reservation.updateMany({
+            where: { id: r.id, status: r.status, validUntil: { lt: new Date() } },
+            data: { status: 'expired' },
           });
-          if (didRelease) released.push(r.unitId);
-        }
+          if (count === 0) return;
+          expired.push(r);
+          if (r.status === 'confirmed') {
+            const didRelease = await releaseReservedUnit(tx, {
+              tenantId,
+              unitId: r.unitId,
+              reservationId: r.id,
+              reason: `Reserva ${r.id} caducada`,
+            });
+            if (didRelease) releasedUnitIds.push(r.unitId);
+          }
+        }, tenantId);
+      } catch (err) {
+        this.logger.error(`No se ha podido caducar la reserva ${r.id}: ${String(err)}`);
       }
-      return { expired: due, releasedUnitIds: released };
-    }, tenantId);
+    }
     if (expired.some((r) => r.depositInvoiceId)) {
       const keep = (await this.getSettings(tenantId)).signalPolicy === 'keep';
       for (const r of expired) await this.settleSignal(tenantId, null, r, 'Reserva caducada', keep);

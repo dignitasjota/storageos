@@ -66,6 +66,10 @@ describe('Booking: hold de la unidad (e2e)', () => {
       });
     expect(booking.status).toBe(201);
 
+    // El borrador nace con su plazo: no puede quedar retenido para siempre.
+    const draft = await adminClient.contract.findFirstOrThrow({ where: { unitId: unitIds[0]! } });
+    expect(draft.firstPaymentDeadline).not.toBeNull();
+
     // La unidad quedó `reserved`.
     const unit = await adminClient.unit.findUnique({ where: { id: unitIds[0] } });
     expect(unit!.status).toBe('reserved');
