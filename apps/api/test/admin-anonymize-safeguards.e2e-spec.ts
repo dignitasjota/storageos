@@ -118,7 +118,11 @@ describe('Admin: salvaguardas al anonimizar un tenant (e2e)', () => {
       // Una programada de antes tampoco se ejecuta.
       await db.tenant.update({
         where: { id: own.tenantId },
-        data: { anonymizeScheduledAt: new Date(Date.now() - DAY), anonymizeScheduledBy: adminId },
+        data: {
+          status: 'cancelled',
+          anonymizeScheduledAt: new Date(Date.now() - DAY),
+          anonymizeScheduledBy: adminId,
+        },
       });
       await app.get(AdminTenantLifecycleService).runDueAnonymizations();
       const t = await db.tenant.findUniqueOrThrow({ where: { id: own.tenantId } });
@@ -225,7 +229,12 @@ describe('Admin: salvaguardas al anonimizar un tenant (e2e)', () => {
     // Una programada tampoco se ejecuta ese día: se vuelve a intentar al siguiente.
     await db.tenant.update({
       where: { id: owner.tenantId },
-      data: { anonymizeScheduledAt: new Date(), anonymizeScheduledBy: adminId },
+      // Una anonimización programada siempre va sobre una cuenta de baja.
+      data: {
+        status: 'cancelled',
+        anonymizeScheduledAt: new Date(),
+        anonymizeScheduledBy: adminId,
+      },
     });
     await app.get(AdminTenantLifecycleService).runDueAnonymizations();
     expect(
