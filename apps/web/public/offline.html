@@ -117,6 +117,19 @@
         } catch (e) {
           data = null;
         }
+        // Sin sesión vigente del área de clientes no se enseña ni se conserva.
+        var until = 0;
+        try {
+          until = JSON.parse(localStorage.getItem('storageos.portal.session')).expiresAtMs;
+        } catch (e) {
+          until = 0;
+        }
+        if (!(until > Date.now())) {
+          try {
+            localStorage.removeItem('storageos.portal.offline-access');
+          } catch (e) {}
+          return;
+        }
         if (!data || !Array.isArray(data.items)) return;
         var now = Date.now();
         var items = data.items.filter(function (it) {

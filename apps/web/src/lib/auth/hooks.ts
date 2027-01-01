@@ -42,6 +42,8 @@ export const meQueryKey = ['auth', 'me'] as const;
  */
 export function seedMeFromAuth(qc: QueryClient, data: AuthSuccessResponse): void {
   rememberOwnTab();
+  // Lo que quedara de otra sesión en esta pestaña no es de este usuario.
+  qc.clear();
   qc.setQueryData<MeResponse>(meQueryKey, {
     user: data.user,
     tenant: data.tenant,
@@ -233,7 +235,8 @@ export function useLogout() {
     onSettled: () => {
       useAuthStore.getState().clear();
       clearAppActivity();
-      queryClient.removeQueries({ queryKey: meQueryKey });
+      // Nada de esta sesión puede quedar para quien entre después en la pestaña.
+      queryClient.clear();
     },
   });
 }
@@ -248,7 +251,8 @@ export function useLogoutAll() {
       rememberStaffPush(null);
       useAuthStore.getState().clear();
       clearAppActivity();
-      queryClient.removeQueries({ queryKey: meQueryKey });
+      // Nada de esta sesión puede quedar para quien entre después en la pestaña.
+      queryClient.clear();
     },
   });
 }
