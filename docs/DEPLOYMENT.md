@@ -6126,3 +6126,7 @@ Sin migración. Sin control de accesos en el plan no se emite el PIN al firmar o
 ## §343. Dos cambios a la vez en un contrato (2027-01-01)
 
 Sin migración. Firmar, finalizar, cancelar, pedir o anular una baja y aceptar una oferta comprueban, con el contrato bloqueado, que nadie lo ha cambiado; la segunda operación recibe «El contrato acaba de cambiar» y no hace nada. Api y worker juntos.
+
+## §344. Quién puede anular una baja (2027-01-01)
+
+Sin migración. Desde el área de clientes solo se anula o se cambia de fecha la baja que pidió el propio inquilino, y antes de la fecha de salida. Las que registra el equipo, no. Api y web juntos.

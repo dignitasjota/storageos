@@ -17,6 +17,7 @@ import {
   facilitiesByName,
   flattenZodErrors,
   parseDecimal,
+  readAmount,
   parseRaw,
   buildTemplateCsv,
   buildTemplateXlsx,
@@ -280,6 +281,10 @@ export class UnitsImportService {
           };
         }
       }
+      const priceErrors: string[] = [];
+      const basePriceMonthly = readAmount(get('basePriceMonthly'), 'precio', priceErrors);
+      if (priceErrors.length) return { status: 'error', errors: priceErrors };
+
       const candidate = {
         facilityId,
         unitTypeId,
@@ -287,7 +292,7 @@ export class UnitsImportService {
         widthM: widthM ?? undefined,
         depthM: depthM ?? undefined,
         heightM: parseDecimal(get('heightM')) ?? DEFAULT_HEIGHT_M,
-        basePriceMonthly: parseDecimal(get('basePriceMonthly')) ?? undefined,
+        basePriceMonthly,
         notes: get('notes') || undefined,
       };
       const parsed = CreateUnitSchema.safeParse(candidate);

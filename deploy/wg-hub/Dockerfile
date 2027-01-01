@@ -5,7 +5,7 @@
 # Necesita NET_ADMIN y net.ipv4.ip_forward=1 (lo pone docker-compose.portainer.yml)
 # y el módulo WireGuard cargado en el servidor (`modprobe wireguard`).
 # =============================================================================
-FROM alpine:3.23
+FROM alpine:3.25
 
 RUN apk add --no-cache nodejs iproute2 iptables wireguard-tools
 

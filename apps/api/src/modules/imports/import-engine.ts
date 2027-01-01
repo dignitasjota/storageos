@@ -12,6 +12,7 @@ import {
   type ImportPreviewDto,
   type ImportPreviewRowDto,
   type ImportRowStatus,
+  parseLegacyAmount,
 } from '@storageos/shared';
 import ExcelJS from 'exceljs';
 import Papa from 'papaparse';
@@ -289,7 +290,21 @@ export function flattenZodErrors(error: {
   });
 }
 
-/** Convierte un decimal en texto (admite coma decimal española) a número, o null. */
+/**
+ * Importe de una celda («1.250», «1.250,00», «120 €»). Vacío = sin dato; un
+ * texto que no se entiende es un error de la fila, nunca un 0.
+ */
+export function readAmount(text: string, label: string, errors: string[]): number | undefined {
+  if (!text.trim()) return undefined;
+  const amount = parseLegacyAmount(text);
+  if (amount === null) errors.push(`${label}: «${text}» no es un importe`);
+  return amount ?? undefined;
+}
+
+/**
+ * Convierte un decimal en texto (admite coma decimal española) a número, o null.
+ * Para medidas y porcentajes: en un importe, «1.250» son mil (`readAmount`).
+ */
 export function parseDecimal(value: string | undefined): number | null {
   if (!value) return null;
   const n = Number(value.trim().replace(',', '.'));
