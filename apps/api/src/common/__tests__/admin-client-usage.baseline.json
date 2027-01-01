@@ -33,7 +33,7 @@
   "modules/access/access-alerts.service.ts": 0,
   "modules/access/access-credentials.service.ts": 4,
   "modules/access/access-devices.service.ts": 3,
-  "modules/access/access-integrations.service.ts": 0,
+  "modules/access/access-integrations.service.ts": 1,
   "modules/access/access-logs.controller.ts": 0,
   "modules/access/access-verify.service.ts": 13,
   "modules/access/gateway/gateway-agent.controller.ts": 1,
