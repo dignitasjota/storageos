@@ -12,6 +12,7 @@ import { ImpersonationBanner } from '@/components/layout/impersonation-banner';
 import { LegalAcceptanceBanner } from '@/components/layout/legal-acceptance-banner';
 import { PaymentAlertBanner } from '@/components/layout/payment-alert-banner';
 import { PlatformBanner } from '@/components/layout/platform-banner';
+import { RouteGuard } from '@/components/layout/route-guard';
 import { TrialBanner } from '@/components/layout/trial-banner';
 import { VerifactuAlertBanner } from '@/components/layout/verifactu-alert-banner';
 import { StaffNoTrack } from '@/components/marketing/staff-no-track';
@@ -64,7 +65,9 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                   <PaymentAlertBanner />
                   <VerifactuAlertBanner />
                   <TrialBanner />
-                  <div className="flex-1">{children}</div>
+                  <div className="flex-1">
+                    <RouteGuard>{children}</RouteGuard>
+                  </div>
                 </SidebarInset>
               </SidebarProvider>
             </AppLockGate>
