@@ -6126,3 +6126,7 @@ Sin migración. Sin control de accesos en el plan no se emite el PIN al firmar o
 ## §343. Dos cambios a la vez en un contrato (2027-01-01)
 
 Sin migración. Firmar, finalizar, cancelar, pedir o anular una baja y aceptar una oferta comprueban, con el contrato bloqueado, que nadie lo ha cambiado; la segunda operación recibe «El contrato acaba de cambiar» y no hace nada. Api y worker juntos.
+
+## §347. Campañas de WhatsApp sin repetidos (2027-01-01)
+
+Sin migración. Cada destinatario se apunta antes de enviarle, así que dos envíos a la vez o un reinicio no repiten el mensaje; uno cortado a medias queda como fallido. Api y worker juntos.

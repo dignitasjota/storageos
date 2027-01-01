@@ -326,6 +326,25 @@ describe('Mejoras de Campañas y Comunicaciones (e2e)', () => {
       where: { tenantId: tenant.id, waId: '34612345678' },
     });
     expect(conversation?.customerId).toBe(c);
+
+    // Dos envíos a la vez (el repaso creyó atascada una que seguía): un mensaje.
+    const source = `campaign:${created.body.id as string}`;
+    await db.communication.deleteMany({ where: { tenantId: tenant.id, source } });
+    await db.campaign.update({
+      where: { id: created.body.id as string },
+      data: { status: 'sending' },
+    });
+    const messages = () => db.whatsappMessage.count({ where: { tenantId: tenant.id } });
+    const before = await messages();
+    const service = app.get(CampaignsService) as unknown as {
+      deliver(tenantId: string, id: string): Promise<void>;
+    };
+    await Promise.all([
+      service.deliver(tenant.id, created.body.id as string),
+      service.deliver(tenant.id, created.body.id as string),
+    ]);
+    expect(await db.communication.count({ where: { tenantId: tenant.id, source } })).toBe(1);
+    expect((await messages()) - before).toBe(1);
   });
 
   it('campañas automáticas: aniversario y contactos que no avanzan', async () => {
