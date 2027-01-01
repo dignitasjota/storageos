@@ -165,6 +165,33 @@ describe('Cupones: casos límite (e2e)', () => {
     );
   });
 
+  it('un uso por cliente aunque lleguen dos contratos a la vez', async () => {
+    const owner = await registerVerifiedUser(app, 'coupon-race');
+    const a = auth(owner.accessToken);
+    const customerId = await createCustomer(app, owner.accessToken);
+    const { unitIds } = await createFacilityWithUnits(app, owner.accessToken, { unitsCount: 2 });
+    await http().post('/coupons').set(a).send({
+      code: 'SOLO1',
+      name: 'Solo una',
+      discountType: 'percentage',
+      discountValue: 10,
+      oncePerCustomer: true,
+    });
+    const both = await Promise.all(
+      unitIds.map((unitId) =>
+        http().post('/contracts').set(a).send({
+          customerId,
+          unitId,
+          startDate: '2026-03-15',
+          priceMonthly: 50,
+          couponCode: 'SOLO1',
+        }),
+      ),
+    );
+    expect(both.filter((r) => r.status === 201)).toHaveLength(1);
+    expect(await admin.couponRedemption.count({ where: { customerId } })).toBe(1);
+  });
+
   it('un uso por cliente y sin sumar un descuento manual', async () => {
     const owner = await registerVerifiedUser(app, 'coupon-once');
     const a = auth(owner.accessToken);

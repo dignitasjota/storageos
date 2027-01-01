@@ -68,6 +68,26 @@ describe('Revisión de Inquilinos (e2e)', () => {
       .expect(200);
   });
 
+  it('no borra a quien tiene una cesión viva', async () => {
+    const { owner, auth } = await setup('cus-held');
+    const id = await createCustomer(app, owner.accessToken);
+    const { unitIds } = await createFacilityWithUnits(app, owner.accessToken, { unitsCount: 1 });
+    const cession = await db.unitCession.create({
+      data: {
+        tenantId: owner.tenantId,
+        unitId: unitIds[0]!,
+        customerId: id,
+        startsOn: new Date(),
+        endsOn: new Date(Date.now() + 30 * DAY),
+        previousUnitStatus: 'available',
+      },
+    });
+    const res = await http().delete(`/customers/${id}`).set(auth).expect(409);
+    expect(res.body.code).toBe('customer_has_cession');
+    await db.unitCession.update({ where: { id: cession.id }, data: { endedAt: new Date() } });
+    await http().delete(`/customers/${id}`).set(auth).expect(204);
+  });
+
   it('avisa de duplicados por email, teléfono y documento', async () => {
     const { owner, auth } = await setup('cus-dup');
     const a = await createCustomer(app, owner.accessToken, { email: 'dup@example.com' });

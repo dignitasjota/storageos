@@ -1870,11 +1870,32 @@ export class ContractsService {
         await this.prisma.withTenant(async (tx) => {
           await assertContractUnchanged(tx, args.tenantId, existing);
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${args.tenantId}::text), hashtext(${existing.unitId}::text))`;
-          const unit = await tx.unit.findUnique({ where: { id: existing.unitId } });
+          const unit = await tx.unit.findUnique({
+            where: { id: existing.unitId },
+            include: { facility: { select: { deletedAt: true } } },
+          });
           if (!unit || (unit.status !== 'available' && unit.status !== 'reserved')) {
             throw new ConflictException({
               code: 'unit_not_available',
               message: `El trastero está ${unit?.status ?? 'perdido'}`,
+            });
+          }
+          if (unit.facility.deletedAt) {
+            throw new ConflictException({
+              code: 'facility_deleted',
+              message: 'El local de este trastero se ha borrado',
+            });
+          }
+          if (
+            await unitHeldByOther(tx, {
+              unitId: existing.unitId,
+              contractId: existing.id,
+              customerId: existing.customerId,
+            })
+          ) {
+            throw new ConflictException({
+              code: 'unit_reserved_for_other',
+              message: 'El trastero está reservado o retenido para otro inquilino',
             });
           }
           const hasDeposit = Number(existing.depositAmount) > 0;
