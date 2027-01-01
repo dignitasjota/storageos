@@ -30,6 +30,9 @@ Las imágenes las compila GitHub; el servidor solo las descarga. **Nada se despl
    image». Si la versión trae migraciones, antes: copia de seguridad (`backup-now`) y
    leer su apartado de `docs/DEPLOYMENT.md`.
 
+**Dependabot**: GitHub lee `dependabot.yml` de `main`, así que hasta el primer paso de
+`develop` a `main` abre sus PR contra `main`: se les cambia el destino a `develop`.
+
 La versión aprobada se vuelve a compilar porque la web lleva dentro las direcciones de su
 entorno: el código es el mismo, la imagen no.
 
