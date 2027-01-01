@@ -892,7 +892,9 @@ export class LandingService {
     const suspended = tenant.status === 'suspended';
     const readiness = await tenantReadiness(this.admin, tenant.id);
     const bookingPending = !bookingReady(readiness);
-    const showContact = suspended || bookingPending;
+    // Dado de baja: ya no opera aquí, así que su web no anuncia nada.
+    const cancelled = tenant.status === 'cancelled';
+    const showContact = suspended || cancelled || bookingPending;
     const contact = showContact
       ? await this.admin.facility.findFirst({
           where: {
@@ -907,7 +909,7 @@ export class LandingService {
       : null;
     return {
       portalUnavailable: suspended,
-      webUnavailable: suspended && this.webOffline(tenant),
+      webUnavailable: cancelled || (suspended && this.webOffline(tenant)),
       webPending: !webPublished(readiness),
       bookingPending,
       contactPhone: showContact ? (tenant.contactPhone ?? contact?.contactPhone ?? null) : null,
