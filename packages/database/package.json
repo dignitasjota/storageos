@@ -34,14 +34,14 @@
     "@prisma/client": "^6.1.0"
   },
   "devDependencies": {
-    "@node-rs/argon2": "^2.0.2",
+    "@node-rs/argon2": "^2.2.2",
     "@storageos/eslint-config": "workspace:*",
     "@storageos/tsconfig": "workspace:*",
-    "@types/node": "^24.0.0",
+    "@types/node": "^24.19.5",
     "eslint": "^9.17.0",
     "prisma": "^6.1.0",
-    "tsx": "^4.19.2",
+    "tsx": "^4.23.16",
     "typescript": "^5.7.2",
-    "vitest": "^3.0.0"
+    "vitest": "^3.2.7"
   }
 }
