@@ -574,6 +574,8 @@ export class CommunicationsService {
     }
     // Una vez entregado al proveedor, un fallo al anotarlo no es un envío fallido.
     let delivered: Prisma.CommunicationUpdateInput | null = null;
+    const save = (data: Prisma.CommunicationUpdateInput) =>
+      this.admin.communication.update({ where: { id: comm.id }, data });
     try {
       let providerMessageId: string | null = null;
       // Proveedor real que entregó el email (Brevo/Resend/SMTP, o el de respaldo).
@@ -684,13 +686,13 @@ export class CommunicationsService {
         sentAt: new Date(),
         errorMessage: null,
       };
-      await this.admin.communication.update({ where: { id: comm.id }, data: delivered });
+      await save(delivered);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.error(`dispatch communication ${communicationId} fallo: ${message}`);
       if (delivered) {
         // Ya salió: se vuelve a anotar en vez de darlo por fallido y repetirlo.
-        await this.admin.communication.update({ where: { id: comm.id }, data: delivered });
+        await save(delivered);
         return;
       }
       // Quién falló (lo apunta el enrutador); si no, quedaba como «auto».

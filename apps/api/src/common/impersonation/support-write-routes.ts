@@ -502,6 +502,7 @@ export const SUPPORT_WRITE_ROUTES: Record<
       'previewUnits',
       'removeColumnMapping',
       'setLegacyBalanceReminders',
+      'undoBatch',
       'undoLegacyBalances',
     ],
   },
