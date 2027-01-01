@@ -21,7 +21,10 @@ import {
   type AuthenticatedUser,
   CurrentUser,
 } from '../../common/decorators/current-user.decorator';
-import { RequireFeature } from '../../common/decorators/require-feature.decorator';
+import {
+  AllowWithoutFeature,
+  RequireFeature,
+} from '../../common/decorators/require-feature.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { resolveFacilityFilter } from '../../common/facility-scope';
 import { zonedDayStart, zonedNextDayStart } from '../../common/format';
@@ -104,6 +107,7 @@ export class AccessLogsController {
     private readonly files: FilesService,
   ) {}
 
+  @AllowWithoutFeature()
   @Get()
   async list(
     @CurrentUser() user: AuthenticatedUser,
@@ -185,6 +189,7 @@ export class AccessLogsController {
    * por hora (en la hora del tenant), quién entra más y quién acumula
    * denegaciones (PIN mal o acceso cortado).
    */
+  @AllowWithoutFeature()
   @Get('report')
   async report(
     @CurrentUser() user: AuthenticatedUser,
@@ -342,6 +347,7 @@ export class AccessLogsController {
     };
   }
 
+  @AllowWithoutFeature()
   @Get(':id')
   async detail(
     @CurrentUser() user: AuthenticatedUser,

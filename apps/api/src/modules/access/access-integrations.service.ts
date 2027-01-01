@@ -9,6 +9,7 @@ import { todayInTimezone, zonedDayStart } from '../../common/format';
 import { tenantPortalLoginUrl } from '../../common/portal-url';
 import { STARTED_CONTRACT_WHERE } from '../../common/pre-opening';
 import { PAYABLE_INVOICE_WHERE } from '../../common/sepa-remittance-guard';
+import { tenantHasFeature } from '../../common/tenant-features';
 import {
   type ContractPreOpeningStartedPayload,
   ContractUnitChangedPayload,
@@ -106,6 +107,8 @@ export class AccessIntegrationsService {
       );
       return;
     }
+    // Sin control de accesos en el plan ni puertas en marcha, el PIN no abriría nada.
+    if (!(await this.usesAccess(args.tenantId))) return;
     const created = await this.credentials.create({
       tenantId: args.tenantId,
       userId: null,
@@ -165,6 +168,12 @@ export class AccessIntegrationsService {
     this.logger.log(
       `${args.source}: credencial PIN emitida + email encolado tenant=${args.tenantId} customer=${args.customerId}`,
     );
+  }
+
+  /** Con la función o, si la perdió, con alguna puerta que aún esté activa. */
+  private async usesAccess(tenantId: string): Promise<boolean> {
+    if (await tenantHasFeature(this.admin, tenantId, 'access_control')) return true;
+    return (await this.admin.accessDevice.count({ where: { tenantId, isActive: true } })) > 0;
   }
 
   /**
@@ -670,6 +679,19 @@ export class AccessIntegrationsService {
       onlyIfReasonStartsWith: 'dunning:',
       meta: {},
     });
+  }
+
+  /**
+   * La factura pudo cobrarse mientras se cortaba: su aviso de pago llegó antes
+   * de que constara el corte. Se mira otra vez con el corte ya apuntado.
+   */
+  async restoreIfPaidMeanwhile(tenantId: string, customerId: string): Promise<void> {
+    try {
+      await this.restoreIfDebtCleared(tenantId, customerId);
+    } catch (err) {
+      // El repaso periódico lo vuelve a intentar.
+      this.logger.warn(`acceso sin devolver a ${customerId}: ${(err as Error).message}`);
+    }
   }
 
   /**

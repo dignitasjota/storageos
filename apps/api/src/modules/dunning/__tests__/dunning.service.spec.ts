@@ -42,7 +42,7 @@ function buildService(
   deps: {
     queue?: { add: jest.Mock };
     events?: { emit: jest.Mock };
-    access?: { suspendForDunning: jest.Mock };
+    access?: { suspendForDunning: jest.Mock; restoreIfPaidMeanwhile?: jest.Mock };
     collections?: { openFromDunning: jest.Mock };
   } = {},
 ) {
@@ -366,6 +366,7 @@ describe('DunningService.executeAction (access_block)', () => {
     const admin = adminFor('scheduled');
     const access = {
       suspendForDunning: jest.fn().mockResolvedValue({ applied: true, suspended: 2 }),
+      restoreIfPaidMeanwhile: jest.fn(),
     };
     await run(buildService(admin, { enqueue: jest.fn() }, { access }));
     expect(access.suspendForDunning).toHaveBeenCalledWith({
