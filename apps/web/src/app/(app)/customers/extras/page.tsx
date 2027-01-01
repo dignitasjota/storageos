@@ -6,6 +6,7 @@ import { useMemo, useState } from 'react';
 
 import type { CustomerExtrasRowDto } from '@storageos/shared';
 
+import { SectionError } from '@/components/dashboard/section-state';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -109,7 +110,9 @@ export default function CustomerExtrasPage() {
 
       <Card>
         <CardContent className="overflow-x-auto p-0">
-          {extras.isLoading ? (
+          {extras.isError ? (
+            <SectionError onRetry={() => void extras.refetch()} />
+          ) : extras.isLoading ? (
             <p className="p-6 text-sm text-muted-foreground">Cargando…</p>
           ) : rows.length === 0 ? (
             <p className="p-6 text-center text-sm text-muted-foreground">

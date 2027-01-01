@@ -88,6 +88,8 @@ export default function CustomerDetailPage() {
   const ask = useConfirm();
   const canReadInvoices = useHasPermission('invoices:read');
   const canReadPayments = useHasPermission('payments:read');
+  // El historial suma facturas y cobros: sin los dos permisos no se enseña.
+  const canSeeHistory = canReadInvoices && canReadPayments;
   const canMerge = useHasPermission('customers:delete');
   const canRgpd = useHasPermission('rgpd:manage');
   const exportData = useExportCustomerData();
@@ -306,6 +308,7 @@ export default function CustomerDetailPage() {
               {CUSTOMER_TABS.filter(
                 (t) =>
                   (t.value !== 'access' || canSeeAccess) &&
+                  (t.value !== 'history' || canSeeHistory) &&
                   (t.value !== 'contacts' || c.customerType === 'business'),
               ).map((t) => (
                 <SelectItem key={t.value} value={t.value} textValue={t.label}>
@@ -341,7 +344,7 @@ export default function CustomerDetailPage() {
           <TabsTrigger value="authorized">Autorizados</TabsTrigger>
           {c.customerType === 'business' && <TabsTrigger value="contacts">Contactos</TabsTrigger>}
           {canSeeAccess && <TabsTrigger value="access">Accesos</TabsTrigger>}
-          <TabsTrigger value="history">Historial de pagos</TabsTrigger>
+          {canSeeHistory && <TabsTrigger value="history">Historial de pagos</TabsTrigger>}
           <TabsTrigger value="payments">Métodos de pago</TabsTrigger>
           <TabsTrigger value="info">Datos</TabsTrigger>
         </TabsList>
@@ -377,9 +380,11 @@ export default function CustomerDetailPage() {
             <CustomerAccessTab customerId={c.id} />
           </TabsContent>
         )}
-        <TabsContent value="history" className="mt-6">
-          <CustomerPaymentHistoryTab customerId={c.id} />
-        </TabsContent>
+        {canSeeHistory && (
+          <TabsContent value="history" className="mt-6">
+            <CustomerPaymentHistoryTab customerId={c.id} />
+          </TabsContent>
+        )}
         <TabsContent value="payments" className="mt-6">
           <CustomerPaymentMethodsTab customerId={c.id} />
         </TabsContent>
