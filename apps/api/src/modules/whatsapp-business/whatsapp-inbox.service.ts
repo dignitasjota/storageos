@@ -72,6 +72,16 @@ type ConversationRow = Prisma.WhatsappConversationGetPayload<{
  * tenant por su número), lo muestra en el panel y envía las respuestas del
  * equipo con las credenciales del propio tenant.
  */
+/** Solo el mensaje entero: «quiero darme de baja del trastero» no es esto. */
+export function isOptOutMessage(body: string): boolean {
+  return /^(baja|stop)$/i.test(
+    body
+      .trim()
+      .replace(/[.!¡\s]+$/g, '')
+      .replace(/^[¡\s]+/, ''),
+  );
+}
+
 @Injectable()
 export class WhatsappInboxService {
   private readonly logger = new Logger(WhatsappInboxService.name);
@@ -199,6 +209,10 @@ export class WhatsappInboxService {
         .catch(() => undefined);
     }
 
+    // «BAJA» o «STOP»: se anota la baja y el asistente no contesta a eso.
+    const optOut = !msg.media && isOptOutMessage(msg.body);
+    if (optOut) await this.recordOptOut(tenantId, conversation);
+
     if (msg.media) {
       void this.storeInboundMedia({
         tenantId,
@@ -211,7 +225,7 @@ export class WhatsappInboxService {
       });
     }
 
-    if (!active) return true;
+    if (!active || optOut) return true;
     // El asistente (si está activo) responde en segundo plano: el webhook
     // tiene que contestar a Meta enseguida.
     void this.assistant.handleInbound({
@@ -220,6 +234,26 @@ export class WhatsappInboxService {
       messageId: createdId,
     });
     return true;
+  }
+
+  /** El contacto no quiere más mensajes: ni campañas ni recordatorios por WhatsApp. */
+  private async recordOptOut(
+    tenantId: string,
+    conversation: { customerId: string | null; leadId: string | null },
+  ): Promise<void> {
+    const db = this.admin.forTenant(tenantId);
+    if (conversation.customerId) {
+      await db.customer.updateMany({
+        where: { id: conversation.customerId, whatsappOptOutAt: null },
+        data: { whatsappOptOutAt: new Date() },
+      });
+    }
+    if (conversation.leadId) {
+      await db.lead.updateMany({
+        where: { id: conversation.leadId, marketingOptOutAt: null },
+        data: { marketingOptOutAt: new Date() },
+      });
+    }
   }
 
   /** Aviso de entrega de Meta para un mensaje enviado (sent/delivered/read/failed). */
