@@ -542,6 +542,8 @@
       "payWithRedsys": "Pagar con tarjeta",
       "saveCard": "Guardar mi tarjeta para que las próximas cuotas se cobren solas",
       "paymentEmailNote": "También recibirás un email con el enlace a tu portal para pagarla más tarde.",
+      "pendingLoadError": "No hemos podido cargar lo que queda por pagar.",
+      "retry": "Reintentar",
       "paymentStartError": "No se pudo iniciar el pago.",
       "redsysUnavailable": "El pago con tarjeta no está disponible ahora.",
       "paymentFailed": "El pago no se pudo completar. Inténtalo de nuevo.",
