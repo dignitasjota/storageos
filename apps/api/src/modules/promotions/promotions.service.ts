@@ -449,6 +449,10 @@ export class PromotionsService {
         message: 'Código promocional no encontrado',
       });
     }
+    // Condiciones por cliente: dos contratos suyos a la vez se ponen en cola.
+    if ((promo.oncePerCustomer || promo.newCustomersOnly) && customerId) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${promo.id}::text), hashtext(${customerId}::text))`;
+    }
     const check = this.checkUsable(
       promo,
       await this.contextInTx(tx, tenantId, promo, unitId, customerId),

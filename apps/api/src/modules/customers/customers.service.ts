@@ -8,6 +8,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { billToDto, isValidSpanishTaxId, normalizeTaxId, suggestEmailFix } from '@storageos/shared';
 
 import { customerScopeWhere } from '../../common/customer-scope';
+import { depositWasCollected } from '../../common/deposit-collected';
 import { insensitiveContains, insensitiveEquals } from '../../common/insensitive-match';
 import { applyMarketingOptOutByEmail } from '../../common/marketing/opt-out';
 import { subtractAmounts } from '../../common/money';
@@ -384,6 +385,49 @@ export class CustomersService {
       throw new ConflictException({
         code: 'customer_has_reservations',
         message: 'Tiene una reserva o está en lista de espera: cancélalas antes de borrarlo.',
+      });
+    }
+    const held = await this.prisma.withTenant(async (tx) => {
+      const deposits = await tx.contract.findMany({
+        where: {
+          customerId: args.customerId,
+          status: { in: ['ended', 'cancelled'] },
+          depositStatus: 'held',
+          deletedAt: null,
+        },
+        select: { id: true },
+      });
+      let deposit = false;
+      for (const c of deposits) deposit ||= await depositWasCollected(tx, c.id);
+      return {
+        deposit,
+        cessions: await tx.unitCession.count({
+          where: { customerId: args.customerId, endedAt: null },
+        }),
+        cases: await tx.delinquencyCase.count({
+          where: {
+            customerId: args.customerId,
+            status: { notIn: ['closed_paid', 'closed_disposed', 'closed_cancelled'] },
+          },
+        }),
+      };
+    }, args.tenantId);
+    if (held.deposit) {
+      throw new ConflictException({
+        code: 'customer_has_deposit',
+        message: 'Tiene una fianza sin liquidar: liquídala en su contrato antes de borrarlo.',
+      });
+    }
+    if (held.cessions > 0) {
+      throw new ConflictException({
+        code: 'customer_has_cession',
+        message: 'Tiene un trastero cedido: termina la cesión antes de borrarlo.',
+      });
+    }
+    if (held.cases > 0) {
+      throw new ConflictException({
+        code: 'customer_has_delinquency_case',
+        message: 'Tiene un expediente de impago abierto: ciérralo antes de borrarlo.',
       });
     }
     const pending = subtractAmounts(
