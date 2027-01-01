@@ -336,6 +336,11 @@ function AdminGuard({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // La sesión se ha perdido con el panel abierto: al inicio de sesión.
+  useEffect(() => {
+    if (!isBootstrapping && !token && !failed) router.replace('/admin/login');
+  }, [isBootstrapping, token, failed, router]);
+
   if (failed && !token) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 px-4 text-center text-sm">
