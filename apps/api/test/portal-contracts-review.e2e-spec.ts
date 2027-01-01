@@ -184,7 +184,13 @@ describe('Área de clientes: contratos y facturas (e2e)', () => {
   it('cancelar la baja recupera la subida que se había saltado', async () => {
     const x = await setup('pcr-increase');
     const tenantId = (await contractOf(x.contractId)).tenantId;
-    await http().post(`/contracts/${x.contractId}/request-end`).set(x.auth).send({}).expect(200);
+    await http()
+      .post(`/portal/me/contracts/${x.contractId}/request-move-out`)
+      .set(x.portal)
+      .send({
+        endDate: new Date(Date.parse(madridToday()) + 40 * 86_400_000).toISOString().slice(0, 10),
+      })
+      .expect(200);
     const batch = await admin.rentIncrease.create({
       data: {
         tenantId,
