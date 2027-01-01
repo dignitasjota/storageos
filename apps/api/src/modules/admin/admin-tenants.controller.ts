@@ -923,6 +923,25 @@ export class AdminTenantsController {
     });
   }
 
+  /** Reabre una cuenta dada de baja (queda en solo lectura hasta que pague). */
+  @RequireSuperadmin()
+  @Post(':id/reopen')
+  @HttpCode(HttpStatus.OK)
+  async reopen(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: AdminTenantActionDto,
+    @Req() req: Request,
+  ): Promise<AdminTenantDto> {
+    const meta = extractMeta(req);
+    return this.tenants.reopen(id, {
+      superAdminId: admin.sub,
+      reason: input.reason,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+  }
+
   @RequireSuperadmin()
   @Post(':id/reactivate')
   @HttpCode(HttpStatus.OK)

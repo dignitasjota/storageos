@@ -119,6 +119,7 @@ export const ConsistencyCodeEnum = z.enum([
   'stripe_addons_without_subscription',
   'suspended_with_autocharge',
   'anonymized_with_live_subscription',
+  'active_with_cancelled_subscription',
 ]);
 export type ConsistencyCode = z.infer<typeof ConsistencyCodeEnum>;
 

@@ -58,6 +58,7 @@ import { PlatformEmailLog } from '@/components/admin/platform-email-log';
 import { TenantRepCard } from '@/components/admin/sales/tenant-rep-card';
 import { SepaMandateHistory } from '@/components/admin/sepa-mandate-history';
 import { SupportTicketList } from '@/components/admin/support-ticket-list';
+import { useConfirm } from '@/components/confirm-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -111,6 +112,7 @@ import {
   useSwitchToManualBilling,
   useImpersonateTenant,
   useReactivateTenant,
+  useReopenTenant,
   useSuspendTenant,
 } from '@/lib/admin/hooks';
 import { subscriptionStatusLabel, tenantStatusLabel } from '@/lib/admin/labels';
@@ -183,6 +185,27 @@ export default function AdminTenantDetailPage() {
   const [customersOpen, setCustomersOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
+  const ask = useConfirm();
+  const reopen = useReopenTenant();
+
+  async function reopenAccount() {
+    const answer = await ask({
+      title: 'Reabrir cuenta',
+      description:
+        'Vuelve en solo lectura hasta que el negocio elija cómo pagar. Se anula la anonimización programada.',
+      confirmLabel: 'Reabrir',
+      input: { label: 'Motivo', required: true },
+    });
+    if (!answer) return;
+    try {
+      await reopen.mutateAsync({ id, input: { reason: answer.value } });
+      toast.success('Cuenta reabierta');
+    } catch (err) {
+      toast.error(
+        (err as { body?: { message?: string } }).body?.message ?? 'No se ha podido reabrir',
+      );
+    }
+  }
 
   // Para los «recientes» de la búsqueda ⌘K.
   const tenantName = tenant.data?.name;
@@ -263,7 +286,10 @@ export default function AdminTenantDetailPage() {
               </Button>
             </>
           )}
-          {canEdit && t.status !== 'suspended' && (
+          {canEdit && t.status === 'cancelled' && (
+            <Button onClick={() => void reopenAccount()}>Reabrir cuenta</Button>
+          )}
+          {canEdit && t.status !== 'suspended' && t.status !== 'cancelled' && (
             <Button variant="destructive" onClick={() => setDialog('suspend')}>
               Suspender
             </Button>

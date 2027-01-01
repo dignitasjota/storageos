@@ -117,6 +117,7 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
   Tenants: {
     'admin.tenant.suspended': { label: 'Tenant suspendido', tone: 'destructive' },
     'admin.tenant.reactivated': { label: 'Tenant reactivado' },
+    'admin.tenant.reopened': { label: 'Cuenta reabierta tras la baja' },
     'admin.tenant.anonymized': { label: 'Tenant anonimizado', tone: 'destructive' },
     'admin.tenant.anonymized_without_export': {
       label: 'Anonimizado sin exportación reciente',

@@ -185,6 +185,16 @@ const ANONYMIZE_FILE_PREFIXES = [
  * Usa `PrismaAdminService` (bypass RLS) porque las super admins ven todos
  * los tenants. Cada accion deja rastro en `audit_logs` del tenant afectado.
  */
+/** A una cuenta dada de baja solo se vuelve con «Reabrir cuenta». */
+function assertNotCancelled(status: string): void {
+  if (status === 'cancelled') {
+    throw new BadRequestException({
+      code: 'tenant_cancelled',
+      message: 'La cuenta está dada de baja: usa «Reabrir cuenta».',
+    });
+  }
+}
+
 @Injectable()
 export class AdminTenantsService {
   private readonly logger = new Logger(AdminTenantsService.name);
@@ -1636,6 +1646,7 @@ export class AdminTenantsService {
     if (tenant.status === 'suspended') {
       return this.detail(tenantId);
     }
+    assertNotCancelled(tenant.status);
     await this.admin.tenant.update({
       where: { id: tenantId },
       data: {
@@ -1667,6 +1678,76 @@ export class AdminTenantsService {
       ipAddress: meta.ipAddress ?? null,
       userAgent: meta.userAgent ?? null,
       changes: { reason: meta.reason, previousStatus: tenant.status },
+    });
+    return this.detail(tenantId);
+  }
+
+  /**
+   * Vuelve un negocio dado de baja. Queda como al terminar una prueba: en solo
+   * lectura hasta que elija cómo pagar. Anula la anonimización programada.
+   */
+  async reopen(tenantId: string, meta: ActionMeta): Promise<AdminTenantDto> {
+    const tenant = await this.findOrThrow(tenantId);
+    if (tenant.status !== 'cancelled' || tenant.deletedAt) {
+      throw new BadRequestException({
+        code: 'tenant_not_cancelled',
+        message: 'Solo se puede reabrir una cuenta dada de baja y sin anonimizar.',
+      });
+    }
+    const now = new Date();
+    await this.admin.tenant.update({
+      where: { id: tenantId },
+      data: {
+        status: 'active',
+        trialEndsAt: null,
+        churnReason: null,
+        canceledAt: null,
+        cancelScheduledAt: null,
+        cancelScheduledReason: null,
+        cancelScheduledBy: null,
+        anonymizeScheduledAt: null,
+        anonymizeScheduledReason: null,
+        anonymizeScheduledBy: null,
+      },
+    });
+    if (!tenant.billingExempt) {
+      await this.admin.tenantSubscription.updateMany({
+        where: { tenantId },
+        data: {
+          status: 'expired',
+          billingMode: 'manual',
+          stripeSubscriptionId: null,
+          cancelAtPeriodEnd: false,
+          currentPeriodStart: now,
+          currentPeriodEnd: now,
+        },
+      });
+    } else {
+      await this.admin.tenantSubscription.updateMany({
+        where: { tenantId },
+        data: { status: 'active', cancelAtPeriodEnd: false },
+      });
+    }
+    await rearmDunning(this.admin, tenantId);
+    await this.audit.write({
+      tenantId,
+      userId: null,
+      action: 'admin.tenant.reopened',
+      entityType: 'Tenant',
+      entityId: tenantId,
+      changes: { superAdminId: meta.superAdminId, reason: meta.reason },
+      ipAddress: meta.ipAddress ?? null,
+      userAgent: meta.userAgent ?? null,
+    });
+    await this.superAdminAudit.record({
+      superAdminId: meta.superAdminId,
+      action: 'admin.tenant.reopened',
+      targetType: 'tenant',
+      targetId: tenantId,
+      targetTenantId: tenantId,
+      ipAddress: meta.ipAddress ?? null,
+      userAgent: meta.userAgent ?? null,
+      changes: { reason: meta.reason },
     });
     return this.detail(tenantId);
   }
@@ -1791,6 +1872,7 @@ export class AdminTenantsService {
     meta: ActionMeta,
   ): Promise<AdminTenantDto> {
     const tenant = await this.findOrThrow(tenantId);
+    if (exempt) assertNotCancelled(tenant.status);
     await this.admin.tenant.update({
       where: { id: tenantId },
       // Al eximir, dejarlo activo y sin trial (no debe expirar ni entrar en dunning).

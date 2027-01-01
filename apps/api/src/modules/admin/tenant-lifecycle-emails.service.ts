@@ -511,6 +511,22 @@ export class TenantLifecycleEmailsService {
       }),
     ]);
     const paying = new Set([...mandates, ...inBank, ...charging].map((r) => r.tenantId));
+    // Sin un aviso enviado (correos apagados o sin destinatario) no se
+    // suspende: lo decide una persona.
+    const warned = new Set(
+      (
+        await this.admin.tenantLifecycleEmail.findMany({
+          where: {
+            tenantId: { in: ids },
+            OR: [
+              { type: { startsWith: 'trial_ended' } },
+              { type: { startsWith: 'free_plan_ended' } },
+            ],
+          },
+          select: { tenantId: true },
+        })
+      ).map((r) => r.tenantId),
+    );
     // Con una promesa de pago vigente no se le suspende.
     const promised = await this.pausedByPromise(ids, now);
     let suspended = 0;
@@ -518,11 +534,15 @@ export class TenantLifecycleEmailsService {
       if (promised.has(s.tenantId)) continue;
       try {
         if (dryRun) {
-          if (!paying.has(s.tenantId)) suspended += 1;
+          if (!paying.has(s.tenantId) && warned.has(s.tenantId)) suspended += 1;
           continue;
         }
         if (paying.has(s.tenantId)) {
           await this.notifyReadOnlyPaying(s.tenantId, s.tenant.name, now);
+          continue;
+        }
+        if (!warned.has(s.tenantId)) {
+          await this.notifyReadOnlyUnwarned(s.tenantId, s.tenant.name, now);
           continue;
         }
         const { count } = await this.admin.tenant.updateMany({
@@ -563,6 +583,27 @@ export class TenantLifecycleEmailsService {
       this.logger.log(`tenant-lifecycle: ${suspended} cuentas en solo lectura suspendidas`);
     }
     return suspended;
+  }
+
+  /** Más de 30 días en solo lectura sin ningún aviso: uno por semana al super admin. */
+  private async notifyReadOnlyUnwarned(tenantId: string, name: string, now: Date): Promise<void> {
+    const link = `/admin/tenants/${tenantId}?tab=payments`;
+    const type = 'platform_dunning.read_only_unwarned';
+    const already = await this.admin.superAdminNotification.findFirst({
+      where: { type, link, createdAt: { gte: new Date(now.getTime() - 7 * DAY_MS) } },
+      select: { id: true },
+    });
+    if (already) return;
+    await this.admin.superAdminNotification
+      .create({
+        data: {
+          type,
+          title: `${name} lleva más de ${EXPIRED_READ_ONLY_DAYS} días en solo lectura sin haber recibido aviso`,
+          body: 'No se suspende sola porque no consta ningún correo de fin de prueba. Decide si la suspendes.',
+          link,
+        },
+      })
+      .catch(() => undefined);
   }
 
   /** Solo lectura que ya está pagando por domiciliación o tarjeta: aviso al super admin (uno por semana). */

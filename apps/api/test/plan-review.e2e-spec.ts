@@ -278,10 +278,57 @@ describe('Revisión de los planes (e2e)', () => {
       where: { tenantId: other.tenantId },
       data: { status: 'expired', currentPeriodEnd: new Date(Date.now() - 31 * DAY) },
     });
+    // Sin ningún aviso enviado no se suspende: lo decide el super admin.
+    await app.get(TenantLifecycleEmailsService).suspendLongReadOnly();
+    expect((await db.tenant.findUniqueOrThrow({ where: { id: other.tenantId } })).status).toBe(
+      'active',
+    );
+    expect(
+      await db.superAdminNotification.count({
+        where: {
+          type: 'platform_dunning.read_only_unwarned',
+          link: { contains: other.tenantId },
+        },
+      }),
+    ).toBe(1);
+    await db.tenantLifecycleEmail.create({
+      data: { tenantId: other.tenantId, type: 'trial_ended:2027-01-01' },
+    });
     await app.get(TenantLifecycleEmailsService).suspendLongReadOnly();
     const t = await db.tenant.findUniqueOrThrow({ where: { id: other.tenantId } });
     expect(t.status).toBe('suspended');
     expect(t.churnReason).toBe('nonpayment');
+  });
+
+  it('una cuenta dada de baja solo vuelve con «Reabrir cuenta»', async () => {
+    const owner = await registerVerifiedUser(app, 'plrev-reopen');
+    const id = owner.tenantId;
+    await db.tenant.update({
+      where: { id },
+      data: {
+        status: 'cancelled',
+        canceledAt: new Date(),
+        anonymizeScheduledAt: new Date(Date.now() + 20 * DAY),
+      },
+    });
+    await db.tenantSubscription.update({ where: { tenantId: id }, data: { status: 'cancelled' } });
+    const post = (path: string, body: object) =>
+      http()
+        .post(`/admin/tenants/${id}/${path}`)
+        .set({ Authorization: `Bearer ${adminToken}` })
+        .send(body);
+    await post('suspend', { reason: 'Prueba de atajo' }).expect(400);
+    await post('billing-exempt', { exempt: true }).expect(400);
+    await post('reopen', { reason: 'Vuelve como cliente' }).expect(200);
+    const t = await db.tenant.findUniqueOrThrow({
+      where: { id },
+      include: { subscription: true },
+    });
+    expect(t.status).toBe('active');
+    expect(t.anonymizeScheduledAt).toBeNull();
+    expect(t.canceledAt).toBeNull();
+    expect(t.subscription?.status).toBe('expired');
+    await post('reopen', { reason: 'Otra vez' }).expect(400);
   });
 
   it('puede pagar su propio plan aunque no quepa en él', async () => {

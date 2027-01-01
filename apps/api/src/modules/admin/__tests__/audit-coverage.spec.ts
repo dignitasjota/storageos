@@ -183,6 +183,7 @@ const AUDITED_IN_CODE = [
   'AdminTenantsController.revokeCustomDomain',
   'AdminTenantsController.suspend',
   'AdminTenantsController.reactivate',
+  'AdminTenantsController.reopen',
   'AdminTenantsController.endTrial',
   'AdminTenantsController.setBillingExempt',
   'AdminTenantsController.extendTrial',
