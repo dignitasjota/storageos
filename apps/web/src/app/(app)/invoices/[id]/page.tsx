@@ -960,7 +960,14 @@ export default function InvoiceDetailPage() {
               (!awaitingPayment || i.amountPaid > 0 || i.total === 0) && (
                 <Button
                   disabled={issue.isPending}
-                  onClick={() => safe(() => issue.mutateAsync({ id: i.id }), 'Factura emitida.')}
+                  onClick={async () => {
+                    const ok = await ask({
+                      title: '¿Emitir esta factura?',
+                      description: 'Se numera y ya no se puede borrar ni editar.',
+                      confirmLabel: 'Emitir',
+                    });
+                    if (ok) await safe(() => issue.mutateAsync({ id: i.id }), 'Factura emitida.');
+                  }}
                 >
                   {issue.isPending ? (
                     <Loader2 className="mr-1 h-4 w-4 animate-spin" />

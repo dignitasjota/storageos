@@ -16,6 +16,7 @@ import { useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { signHref } from '../../s/[slug]/i18n/messages';
 import { intlLocaleForPortal } from '../i18n/messages';
 import { usePortalLocale } from '../i18n/provider';
 
@@ -196,7 +197,7 @@ export function AdditionalUnitCard({
         requiresAuth: false,
       });
       // Lee el contrato, lo firma y paga en la misma página que la reserva online.
-      window.location.href = `/sign/${res.signingToken}`;
+      window.location.href = signHref(res.signingToken, locale);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : t('bookError'));
       setBooking(false);
