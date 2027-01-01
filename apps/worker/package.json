@@ -34,7 +34,7 @@
     "@sentry/nestjs": "^10.78.2",
     "@storageos/database": "workspace:*",
     "@storageos/shared": "workspace:*",
-    "bullmq": "^5.81.6",
+    "bullmq": "5.76.10",
     "exceljs": "^4.4.0",
     "handlebars": "^4.7.10",
     "ioredis": "^5.11.1",
@@ -54,7 +54,7 @@
     "react": "^19.3.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
-    "stripe": "^22.6.2",
+    "stripe": "22.1.1",
     "web-push": "^3.6.7",
     "zod": "^3.24.1"
   },
