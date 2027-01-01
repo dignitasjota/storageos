@@ -6,7 +6,11 @@ import { registerVerifiedUser } from './helpers/auth-flow';
 import { ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
-import { cleanupTestTenants, setTenantPlan } from './helpers/tenant-fixtures';
+import {
+  cleanupTestTenants,
+  setTenantFeatureOverride,
+  setTenantPlan,
+} from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
 import type { INestApplication } from '@nestjs/common';
@@ -157,5 +161,30 @@ describe('Insurance / protección recurrente (e2e)', () => {
       .send({ planId: null });
     expect(removed.status).toBe(200);
     expect(removed.body.insurancePlanId).toBeNull();
+  });
+
+  it('con la función por un extra, fuera del plan, también se puede asignar', async () => {
+    const owner = await registerVerifiedUser(app, 'insurance-addon');
+    const auth = { Authorization: `Bearer ${owner.accessToken}` };
+    const plan = await request(app.getHttpServer())
+      .post('/insurance-plans')
+      .set(auth)
+      .send({ name: 'Básica', monthlyPrice: 5, coverageAmount: 3000, taxRate: 21 });
+    const { unitIds } = await createFacilityWithUnits(app, owner.accessToken, { unitsCount: 1 });
+    const customerId = await createCustomer(app, owner.accessToken);
+    await setTenantPlan(owner.slug, 'free');
+    await setTenantFeatureOverride(owner.slug, 'insurance', true);
+
+    const contract = await request(app.getHttpServer()).post('/contracts').set(auth).send({
+      customerId,
+      unitId: unitIds[0],
+      startDate: '2026-06-01',
+      priceMonthly: 80,
+      depositAmount: 0,
+      insurancePlanId: plan.body.id,
+    });
+
+    expect(contract.status).toBe(201);
+    expect(contract.body.insurancePlanId).toBe(plan.body.id);
   });
 });

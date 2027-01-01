@@ -6126,3 +6126,7 @@ Sin migración. Sin control de accesos en el plan no se emite el PIN al firmar o
 ## §343. Dos cambios a la vez en un contrato (2027-01-01)
 
 Sin migración. Firmar, finalizar, cancelar, pedir o anular una baja y aceptar una oferta comprueban, con el contrato bloqueado, que nadie lo ha cambiado; la segunda operación recibe «El contrato acaba de cambiar» y no hace nada. Api y worker juntos.
+
+## §345. Seguro por extra y candado del trastero (2027-01-01)
+
+Sin migración. El extra «Seguros» ya permite asignar un seguro a un contrato. El aviso de la lista de espera y el cambio manual de estado toman el candado del trastero: un cambio simultáneo recibe «El trastero acaba de cambiar de estado». Api y worker juntos.
