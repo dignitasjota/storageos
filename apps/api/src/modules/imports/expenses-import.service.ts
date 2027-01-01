@@ -25,6 +25,7 @@ import {
   flattenZodErrors,
   normalizeDate,
   parseDecimal,
+  readAmount,
   parseRaw,
   buildTemplateCsv,
   buildTemplateXlsx,
@@ -287,8 +288,8 @@ export class ExpensesImportService {
         }
       }
 
-      const base = parseDecimal(get('baseAmount'));
-      const amount = parseDecimal(get('amount'));
+      const base = readAmount(get('baseAmount'), 'base', errors) ?? null;
+      const amount = readAmount(get('amount'), 'importe', errors) ?? null;
       const vatRate = parseDecimal(get('vatRate'));
       const withholdingRate = parseDecimal(get('withholdingRate'));
       const modelText = get('withholdingModel');

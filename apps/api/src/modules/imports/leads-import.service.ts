@@ -7,6 +7,7 @@ import {
   type ImportPreviewDto,
   type ImportFieldKey,
   LEAD_IMPORT_FIELDS,
+  parseLegacyAmount,
 } from '@storageos/shared';
 
 import { withLeadChannel } from '../../common/marketing/lead-channel';
@@ -17,7 +18,6 @@ import {
   buildPreview,
   facilitiesByName,
   normalizeDate,
-  parseDecimal,
   parseRaw,
   buildTemplateCsv,
   buildTemplateXlsx,
@@ -258,7 +258,7 @@ export class LeadsImportService {
         );
       }
       const budgetText = get('budget');
-      const budget = budgetText ? parseDecimal(budgetText) : null;
+      const budget = budgetText ? parseLegacyAmount(budgetText) : null;
       if (budgetText && (budget === null || budget < 0 || budget > 100_000)) {
         errors.push('presupuesto: escribe un importe');
       }
