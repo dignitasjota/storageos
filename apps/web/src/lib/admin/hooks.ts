@@ -670,6 +670,18 @@ export function useExtendTrial() {
 }
 
 /** Finaliza el trial → el tenant pasa a `active` (sin esperar a un pago). */
+export function useReopenTenant() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { id: string; input: AdminTenantActionInput }) =>
+      adminApiFetch<AdminTenantDto>(`/admin/tenants/${args.id}/reopen`, {
+        method: 'POST',
+        json: args.input,
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin'] }),
+  });
+}
+
 export function useEndTrial() {
   const qc = useQueryClient();
   return useMutation({

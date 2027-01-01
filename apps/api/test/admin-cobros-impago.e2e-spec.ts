@@ -323,6 +323,9 @@ describe('Cobros: recordatorios de impago (e2e)', () => {
         signatureStatus: 'signed',
       },
     });
+    await db.tenantLifecycleEmail.create({
+      data: { tenantId: idle.tenantId, type: 'trial_ended:2027-01-01' },
+    });
     await lifecycle.suspendLongReadOnly();
     expect((await db.tenant.findUniqueOrThrow({ where: { id: paying.tenantId } })).status).toBe(
       'active',

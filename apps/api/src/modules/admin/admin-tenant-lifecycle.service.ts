@@ -464,7 +464,11 @@ export class AdminTenantLifecycleService {
   /** Ejecuta las anonimizaciones programadas que tocan (cron diario). */
   async runDueAnonymizations(now = new Date()): Promise<number> {
     const due = await this.admin.tenant.findMany({
-      where: { deletedAt: null, anonymizeScheduledAt: { lt: endOfTodayMadrid(now) } },
+      where: {
+        status: 'cancelled',
+        deletedAt: null,
+        anonymizeScheduledAt: { lt: endOfTodayMadrid(now) },
+      },
       select: { id: true, anonymizeScheduledReason: true, anonymizeScheduledBy: true },
     });
     let done = 0;
@@ -775,6 +779,14 @@ export class AdminTenantLifecycleService {
         'Cortar los cobros',
       );
     }
+    if (t.status === 'active' && !t.billingExempt && sub?.status === 'cancelled') {
+      add(
+        'active_with_cancelled_subscription',
+        'Activo con la suscripción cancelada',
+        'Funciona con normalidad y no se le cobra: ninguna vía de cobro lo recoge.',
+        'Dejarlo en solo lectura',
+      );
+    }
     if (t.billingExempt && auto) {
       add(
         'exempt_with_autocharge',
@@ -848,6 +860,19 @@ export class AdminTenantLifecycleService {
         await this.admin.tenantSubscription.update({
           where: { tenantId },
           data: { status: willCharge ? 'active' : 'expired' },
+        });
+        break;
+      }
+      case 'active_with_cancelled_subscription': {
+        const now = new Date();
+        await this.admin.tenantSubscription.update({
+          where: { tenantId },
+          data: {
+            status: 'expired',
+            billingMode: 'manual',
+            currentPeriodStart: now,
+            currentPeriodEnd: now,
+          },
         });
         break;
       }
