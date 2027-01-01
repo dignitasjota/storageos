@@ -6122,3 +6122,7 @@ Sin migración. Sin SEPA en el plan no se prepara la remesa automática; las ya 
 ## §342. Funciones que un negocio deja de tener (2027-01-01)
 
 Sin migración. Sin control de accesos en el plan no se emite el PIN al firmar o pagar, salvo si el negocio tiene alguna puerta activa. Sin accesos, subidas de precio o impagos, lo ya creado se puede consultar y cerrar, pero no crear. El menú sigue ocultando esas secciones: se llega por los avisos o por la dirección. Api, worker y web juntos.
+
+## §343. Dos cambios a la vez en un contrato (2027-01-01)
+
+Sin migración. Firmar, finalizar, cancelar, pedir o anular una baja y aceptar una oferta comprueban, con el contrato bloqueado, que nadie lo ha cambiado; la segunda operación recibe «El contrato acaba de cambiar» y no hace nada. Api y worker juntos.
