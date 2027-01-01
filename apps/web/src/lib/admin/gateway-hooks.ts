@@ -52,6 +52,13 @@ export function useGatewayActions(tenantId: string) {
     update: (id: string, input: UpdateGatewayInput) => call('PATCH', `/${id}`, input),
     renewCode: (id: string) => call('POST', `/${id}/enrol-code`) as Promise<GatewayEnrolCodeDto>,
     disconnect: (id: string) => call('POST', `/${id}/disconnect`),
+    lost: (id: string) =>
+      call('POST', `/${id}/lost`) as Promise<{
+        changed: number;
+        emailed: number;
+        manual: string[];
+        failed: number;
+      }>,
     addController: (id: string, input: CreateControllerInput) =>
       call('POST', `/${id}/controllers`, input),
     updateController: (id: string, controllerId: string, input: UpdateControllerInput) =>

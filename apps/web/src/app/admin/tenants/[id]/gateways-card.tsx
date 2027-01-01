@@ -201,6 +201,28 @@ function GatewayItem({
     }
   }
 
+  async function lost() {
+    const ok = await ask({
+      title: `¿Dar por perdido el equipo de ${g.facilityName}?`,
+      description:
+        'Lo desconecta y cambia TODOS los PIN de este local. Los inquilinos con correo reciben el nuevo. Los PIN antiguos pueden seguir abriendo hasta que conectes otro equipo que los quite, y la contraseña de las controladoras hay que cambiarla a mano: el equipo perdido la guarda.',
+      confirmLabel: 'Desconectar y cambiar los PIN',
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      const r = await actions.lost(g.id);
+      toast.success(
+        `${r.changed} PIN cambiados, ${r.emailed} avisos enviados.` +
+          (r.manual.length ? ` Avisa a mano a: ${r.manual.join(', ')}.` : '') +
+          (r.failed ? ` ${r.failed} no se han podido cambiar.` : ''),
+        { duration: 30_000 },
+      );
+    } catch (err) {
+      toast.error(errorText(err));
+    }
+  }
+
   async function retryFailed() {
     const ok = await ask({
       title: `¿Volver a ofrecer ${g.failedVersions.join(', ')}?`,
@@ -333,7 +355,13 @@ function GatewayItem({
                     className="text-destructive focus:text-destructive"
                     onClick={() => void disconnect()}
                   >
-                    Desconectar (perdido o robado)
+                    Desconectar
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className="text-destructive focus:text-destructive"
+                    onClick={() => void lost()}
+                  >
+                    Equipo perdido o robado…
                   </DropdownMenuItem>
                 </>
               )}
