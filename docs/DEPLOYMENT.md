@@ -6138,3 +6138,11 @@ Sin migración. El extra «Seguros» ya permite asignar un seguro a un contrato.
 ## §346. Campañas de WhatsApp sin repetidos (2027-01-01)
 
 Sin migración. Cada destinatario se apunta antes de enviarle, así que dos envíos a la vez o un reinicio no repiten el mensaje; uno cortado a medias queda como fallido. Api y worker juntos.
+
+## §347. Vuelta de Redsys a la reserva (2027-01-01)
+
+Sin migración. Solo web.
+
+## §348. Reabrir cuenta y aviso antes de suspender (2027-01-01)
+
+Sin migración. Api, worker y web juntos. Una cuenta dada de baja vuelve con «Reabrir cuenta», en solo lectura. Una cuenta en solo lectura sin ningún correo de fin de prueba ya no se suspende sola: llega un aviso al super admin. Tras desplegar, mirar en la ficha de cada negocio activo si sale «Activo con la suscripción cancelada».
