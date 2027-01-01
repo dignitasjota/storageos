@@ -31,7 +31,10 @@ import {
   type AuthenticatedUser,
   CurrentUser,
 } from '../../common/decorators/current-user.decorator';
-import { RequireFeature } from '../../common/decorators/require-feature.decorator';
+import {
+  AllowWithoutFeature,
+  RequireFeature,
+} from '../../common/decorators/require-feature.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { parsePageRequest, toPage } from '../../common/pagination';
 
@@ -74,6 +77,7 @@ export class AccessCredentialsController {
   constructor(private readonly service: AccessCredentialsService) {}
 
   @RequirePermission('access:read')
+  @AllowWithoutFeature()
   @Get()
   list(
     @CurrentUser() user: AuthenticatedUser,
@@ -96,6 +100,7 @@ export class AccessCredentialsController {
 
   /** La lista por páginas, con búsqueda por inquilino. Antes de `:id`. */
   @RequirePermission('access:read')
+  @AllowWithoutFeature()
   @Get('page')
   async page(
     @CurrentUser() user: AuthenticatedUser,
@@ -124,6 +129,7 @@ export class AccessCredentialsController {
 
   /** Pases nocturnos del tenant (subpágina de accesos) + ingresos. */
   @RequirePermission('access:read')
+  @AllowWithoutFeature()
   @Get('night-passes')
   nightPasses(
     @CurrentUser() user: AuthenticatedUser,
@@ -133,6 +139,7 @@ export class AccessCredentialsController {
   }
 
   @RequirePermission('access:read')
+  @AllowWithoutFeature()
   @Get(':id')
   detail(
     @CurrentUser() user: AuthenticatedUser,
@@ -194,6 +201,7 @@ export class AccessCredentialsController {
     });
   }
 
+  @AllowWithoutFeature()
   @Post(':id/suspend')
   @RequirePermission('access:manage')
   @HttpCode(HttpStatus.OK)
@@ -214,6 +222,7 @@ export class AccessCredentialsController {
     return row!;
   }
 
+  @AllowWithoutFeature()
   @Post(':id/resume')
   @RequirePermission('access:manage')
   @HttpCode(HttpStatus.OK)
@@ -232,6 +241,7 @@ export class AccessCredentialsController {
     return row!;
   }
 
+  @AllowWithoutFeature()
   @Post(':id/revoke')
   @RequirePermission('access:manage')
   @HttpCode(HttpStatus.OK)
