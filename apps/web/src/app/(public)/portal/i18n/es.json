@@ -756,7 +756,9 @@
         "title": "Abrir puerta",
         "subtitle": "Abre la puerta de tu local desde el móvil. Se aplican tu horario de acceso y el estado de tu cuenta.",
         "openButton": "Abrir",
-        "openError": "No se pudo abrir la puerta."
+        "openError": "No se pudo abrir la puerta.",
+        "loadError": "No hemos podido cargar tus puertas.",
+        "retry": "Reintentar"
       },
       "helpCenter": {
         "title": "Centro de ayuda"
@@ -1128,7 +1130,9 @@
         "noCodes": "No tienes ningún código. Las tarjetas y llaves siguen funcionando como siempre.",
         "loadFailed": "No hemos podido cargar tu código. Vuelve a intentarlo.",
         "logout": "Cerrar sesión"
-      }
+      },
+      "partialError": "Parte de tu información no se ha podido cargar.",
+      "partialRetry": "Reintentar"
     },
     "gocardless": {
       "loading": "Activando tu domiciliación…",

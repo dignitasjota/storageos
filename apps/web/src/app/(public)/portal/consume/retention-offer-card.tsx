@@ -22,7 +22,10 @@ import { portalApiFetch } from '@/lib/portal/portal-fetch';
 export function RetentionOfferCard({
   session,
   onChanged,
+  onLoadError,
 }: {
+  /** La página avisa de que falta algo (la tarjeta se oculta). */
+  onLoadError?: () => void;
   session: PortalSessionDto;
   /** Se llama tras aceptar (para recargar contratos/facturas). */
   onChanged?: () => void;
@@ -40,7 +43,10 @@ export function RetentionOfferCard({
       requiresAuth: false,
     })
       .then(setOffers)
-      .catch(() => setOffers([]));
+      .catch(() => {
+        setOffers([]);
+        onLoadError?.();
+      });
   }
 
   useEffect(() => {

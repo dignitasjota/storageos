@@ -756,7 +756,9 @@
         "title": "Open door",
         "subtitle": "Open your facility's door from your phone. Your access hours and account status apply.",
         "openButton": "Open",
-        "openError": "Couldn't open the door."
+        "openError": "Couldn't open the door.",
+        "loadError": "We couldn't load your doors.",
+        "retry": "Try again"
       },
       "helpCenter": {
         "title": "Help center"
@@ -1128,7 +1130,9 @@
         "noCodes": "You don't have a code. Cards and keys keep working as usual.",
         "loadFailed": "We couldn't load your code. Please try again.",
         "logout": "Sign out"
-      }
+      },
+      "partialError": "Some of your information couldn't be loaded.",
+      "partialRetry": "Try again"
     },
     "gocardless": {
       "loading": "Setting up your direct debit…",

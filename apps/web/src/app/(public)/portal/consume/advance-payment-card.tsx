@@ -23,7 +23,10 @@ export function AdvancePaymentCard({
   methods,
   refreshKey,
   onPay,
+  onLoadError,
 }: {
+  /** La página avisa de que falta algo (la tarjeta se oculta). */
+  onLoadError?: () => void;
   session: PortalSessionDto;
   methods: AdvanceMethod[];
   /** Cambia cuando se paga algo: las opciones son otras. */
@@ -47,7 +50,10 @@ export function AdvancePaymentCard({
         if (alive) setOptions(rows);
       })
       .catch(() => {
-        if (alive) setOptions([]);
+        if (alive) {
+          setOptions([]);
+          onLoadError?.();
+        }
       });
     return () => {
       alive = false;

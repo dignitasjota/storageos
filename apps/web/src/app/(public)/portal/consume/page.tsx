@@ -504,6 +504,8 @@ function PortalConsumeContent() {
   const [loading, setLoading] = useState(true);
   // Facturas o contratos que no se han podido cargar: no se da nada por vacío.
   const [loadFailed, setLoadFailed] = useState(false);
+  // Alguna sección no ha cargado: se dice, en vez de enseñarla vacía.
+  const [partialFailed, setPartialFailed] = useState(false);
   const [setupIntent, setSetupIntent] = useState<SetupIntentResponseDto | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [addPending, setAddPending] = useState(false);
@@ -644,6 +646,7 @@ function PortalConsumeContent() {
         const safe = <U,>(p: Promise<U>, fallback: U): Promise<U> =>
           p.catch((err: unknown) => {
             if (err instanceof ApiError && err.statusCode === 401) throw err;
+            if (!cancelled) setPartialFailed(true);
             return fallback;
           });
         const essential = <U,>(p: Promise<U>, fallback: U): Promise<U> =>
@@ -1515,6 +1518,14 @@ function PortalConsumeContent() {
           ))}
         </nav>
 
+        {partialFailed && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+            <p>{t('partialError')}</p>
+            <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
+              {t('partialRetry')}
+            </Button>
+          </div>
+        )}
         <Tabs
           value={tab}
           onValueChange={(v) => {
@@ -1536,7 +1547,11 @@ function PortalConsumeContent() {
               documentsPending={documentsPending}
               onNavigate={handleNav}
             />
-            <CollectionsCard session={session} onNavigate={handleNav} />
+            <CollectionsCard
+              onLoadError={() => setPartialFailed(true)}
+              session={session}
+              onNavigate={handleNav}
+            />
             <OffersCard session={session} onNavigate={handleNav} />
           </TabsContent>
 
@@ -1552,6 +1567,7 @@ function PortalConsumeContent() {
               onNavigate={handleNav}
             />
             <RetentionOfferCard
+              onLoadError={() => setPartialFailed(true)}
               session={session}
               onChanged={() => {
                 void apiFetch<PortalContractDto[]>('/portal/me/contracts', {
@@ -1857,6 +1873,7 @@ function PortalConsumeContent() {
             </Card>
 
             <AdvancePaymentCard
+              onLoadError={() => setPartialFailed(true)}
               session={session}
               methods={[
                 ...(canChargeAutomatically && (paymentMethods ?? []).some((pm) => pm.isDefault)
@@ -1931,7 +1948,7 @@ function PortalConsumeContent() {
 
             <AnnualInvoicesCard session={session} invoices={invoices} />
 
-            <LegacyInvoicesCard session={session} />
+            <LegacyInvoicesCard onLoadError={() => setPartialFailed(true)} session={session} />
 
             {session && <ShopCard session={session} onPurchased={reloadInvoices} />}
 
