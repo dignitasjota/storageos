@@ -359,6 +359,16 @@ Bloque construido tras Fase 16 al preparar el despliegue real: el medio de pago 
 
 Primer despliegue real sobre **VPS con Portainer + Nginx Proxy Manager** (stack de tipo Repository: Portainer clona el repo y construye las imágenes con `docker-compose.portainer.yml`). Se sanearon los Dockerfiles de producción (que nunca se habían construido end-to-end) y se añadió `apps/api/src/scripts/bootstrap.ts` (siembra de planes + super admin, idempotente). App viva sobre un dominio de prueba. Detalle en `docs/DEPLOYMENT.md` (§6B Portainer, §7 bootstrap). **Pendiente para el primer cliente real (operativo, no código):** Resend con dominio definitivo (hoy `RESEND_API_KEY` inválida), Stripe live + webhook, cert FNMT + `AEAT_MODE` sandbox→production, Uptime Kuma a `/health/ready` y `/health/worker`, y cron de backups a Backblaze B2.
 
+## Entorno de staging y rama `develop` ✅ (2026-12-31)
+
+Todo cambio pasa por `develop` y se prueba en staging antes de llegar a `main`
+(`docs/STAGING.md`). Después se siguió con las fases 3 (accesos y automatizaciones) y
+4 (estabilización funcional) de la revisión interna; el detalle, en el historial de PR.
+
+Pendiente: probar en staging, webhooks salientes sin pérdidas ante un reinicio, las
+tareas que necesitan la controladora física, actualizar BullMQ y Stripe (piden cambios
+de código) y el resto de la fase 4.
+
 ## Backlog de valor añadido (post-MVP)
 
 Análisis de funcionalidades y mejoras para diferenciar el producto, ordenado por su impacto para un operador de self-storage en España. La lente: **(a)** reducir trabajo manual del staff (local desatendido), **(b)** cobrar más y mejor (menos morosidad, mejor precio/trastero), **(c)** captar y migrar clientes.
