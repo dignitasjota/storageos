@@ -6103,6 +6103,18 @@ Migración `20270729100000_cron_run_finished` (dos columnas en `cron_runs`; se a
 
 Sin migración. Si un reinicio o un fallo se come un evento, ahora se recupera solo: el acceso de quien ya pagó (o su primer código), la puerta del trastero nuevo tras un traslado y el cobro automático de una factura recién emitida. Solo lo reciente. Api y worker juntos.
 
+## §338. Accesos del personal ligados a su usuario (2026-12-31)
+
+Migración `20270730100000_access_credential_user` (una columna; se aplica sola). Al crear un acceso temporal de tipo «Equipo» se puede elegir el usuario; al desactivarlo, el acceso se retira. Los accesos ya creados no tienen usuario: hay que retirarlos a mano. Api, worker y web juntos.
+
+## §339. Gateway perdido o robado (2027-01-01)
+
+Sin migración. En la ficha del negocio → Accesos → gateway, «Equipo perdido o robado» desconecta el equipo, cambia todos los PIN del local y los envía por correo; dice a quién hay que avisar a mano. Después: cambiar la contraseña de las controladoras, desenchufar el equipo si aparece y conectar otro (hasta entonces los PIN antiguos pueden seguir abriendo). Api, worker y web juntos.
+
 ## §340. Aviso de intentos de adivinar PIN (2027-01-01)
 
 Sin migración. Con 15 códigos rechazados en 10 minutos en una puerta con gateway, el equipo recibe un aviso (como mucho uno cada seis horas por puerta; se apaga con el interruptor de fallos repetidos). No bloquea la puerta. Api, worker y web juntos.
+
+## §341. Remesas SEPA sin la función (2027-01-01)
+
+Sin migración. Sin SEPA en el plan no se prepara la remesa automática; las ya creadas se pueden consultar, descargar, registrar y cancelar. Api, worker y web juntos.
