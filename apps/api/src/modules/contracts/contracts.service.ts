@@ -18,7 +18,6 @@ import {
   rentTax,
   latestMoveOutDate,
   proratedMonthly,
-  resolvePlanFeatures,
   UNIT_STATUS_TEXT,
 } from '@storageos/shared';
 
@@ -40,6 +39,7 @@ import { isPendingPreOpening, preOpeningDto } from '../../common/pre-opening';
 import { nextPriceChange, pendingPriceChanges } from '../../common/price-changes';
 import { NO_PAYMENT_IN_FLIGHT } from '../../common/sepa-remittance-guard';
 import { afterId, sweep } from '../../common/sweep';
+import { tenantHasFeature } from '../../common/tenant-features';
 import { termMonths } from '../../common/term-months';
 import { releaseReservedUnit, unitHeldByOther } from '../../common/unit-holds';
 import { AuditService } from '../auth/audit.service';
@@ -4908,15 +4908,8 @@ export class ContractsService {
    * (downgrade) debe poder seguir retirando un seguro ya asignado.
    */
   private async assertInsuranceFeature(tenantId: string): Promise<void> {
-    const sub = await this.prisma.withTenant(
-      (tx) =>
-        tx.tenantSubscription.findUnique({
-          where: { tenantId },
-          include: { plan: { select: { slug: true, tenantFeatures: true } } },
-        }),
-      tenantId,
-    );
-    if (!(sub ? resolvePlanFeatures(sub.plan) : []).includes('insurance')) {
+    // La función efectiva: la del plan y la que venga de un extra o una prueba.
+    if (!(await tenantHasFeature(this.admin, tenantId, 'insurance'))) {
       throw new ForbiddenException({
         code: 'feature_not_in_plan',
         message: 'El seguro de contenido no está incluido en tu plan',

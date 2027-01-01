@@ -772,6 +772,17 @@ export class UnitsService {
 
     let finalStatus: UnitStatusValue = to;
     const updated = await this.prisma.withTenant(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${args.tenantId}::text), hashtext(${args.unitId}::text))`;
+      const current = await tx.unit.findUniqueOrThrow({
+        where: { id: args.unitId },
+        select: { status: true },
+      });
+      if (current.status !== from) {
+        throw new ConflictException({
+          code: 'unit_changed',
+          message: 'El trastero acaba de cambiar de estado. Vuelve a cargarlo y repite.',
+        });
+      }
       // Con un inquilino dentro el estado lo llevan los contratos. Una reserva
       // anticipada de un local por abrir aún no ha empezado.
       const live = await tx.contract.count({

@@ -778,6 +778,9 @@ export class WaitlistService {
       // Una cola, una persona cada vez: si se liberan dos trasteros a la vez, el
       // segundo tiene que ver ya avisada a la primera persona.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${tenantId}::text), hashtext(${`waitlist:${unit.facilityId}:${unit.unitTypeId}`}::text))`;
+      // Y el del trastero, el que toman la web y el panel: sin él se podía
+      // prometer a la vez a la cola y a quien reserva.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${tenantId}::text), hashtext(${unitId}::text))`;
       if (await unitHeldByOther(tx, { unitId })) return null;
       const queue = {
         facilityId: unit.facilityId,
