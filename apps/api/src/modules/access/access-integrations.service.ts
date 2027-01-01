@@ -682,6 +682,19 @@ export class AccessIntegrationsService {
   }
 
   /**
+   * La factura pudo cobrarse mientras se cortaba: su aviso de pago llegó antes
+   * de que constara el corte. Se mira otra vez con el corte ya apuntado.
+   */
+  async restoreIfPaidMeanwhile(tenantId: string, customerId: string): Promise<void> {
+    try {
+      await this.restoreIfDebtCleared(tenantId, customerId);
+    } catch (err) {
+      // El repaso periódico lo vuelve a intentar.
+      this.logger.warn(`acceso sin devolver a ${customerId}: ${(err as Error).message}`);
+    }
+  }
+
+  /**
    * Llamado desde `DunningService.executeAction` cuando el `action_type`
    * es `access_block`. No usa EventEmitter porque el dunning quiere saber
    * si el corte se aplicó antes de marcar la acción como ejecutada. Si falla,

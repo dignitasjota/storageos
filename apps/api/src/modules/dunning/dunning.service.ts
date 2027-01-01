@@ -665,6 +665,9 @@ export class DunningService {
       entityId: action.id,
       changes: { invoiceId: action.invoiceId, invoiceNumber: invoice.invoiceNumber },
     });
+    if (result.accessBlocked === true && invoice.customerId) {
+      await this.access.restoreIfPaidMeanwhile(action.tenantId, invoice.customerId);
+    }
     this.logger.log(`Dunning ${action.actionType} ejecutada para invoice ${action.invoiceId}`);
   }
 
