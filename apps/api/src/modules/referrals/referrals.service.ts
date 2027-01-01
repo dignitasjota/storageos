@@ -329,10 +329,14 @@ export class ReferralsService {
 
   @OnEvent(DOMAIN_EVENTS.invoice_refunded, { async: true, promisify: true })
   async onInvoiceRefunded(payload: InvoiceRefundedPayload): Promise<void> {
-    const invoice = await this.admin.invoice.findFirst({
-      where: { id: payload.invoiceId, tenantId: payload.tenantId },
-      select: { customerId: true },
-    });
+    const invoice = await this.prisma.withTenant(
+      (tx) =>
+        tx.invoice.findFirst({
+          where: { id: payload.invoiceId, tenantId: payload.tenantId },
+          select: { customerId: true },
+        }),
+      payload.tenantId,
+    );
     if (invoice?.customerId) await this.revokeIfRefunded(payload.tenantId, invoice.customerId);
   }
 
@@ -343,21 +347,17 @@ export class ReferralsService {
    */
   private async revokeIfRefunded(tenantId: string, referredId: string): Promise<void> {
     try {
-      const referral = await this.admin.referral.findFirst({
-        where: { tenantId, referredCustomerId: referredId, status: 'converted' },
-        select: {
-          id: true,
-          rewardValue: true,
-          rewardAppliedAt: true,
-          rewardAppliedAmount: true,
-        },
-      });
-      if (!referral) return;
-      const [refunded, stillPaid] = await Promise.all([
-        this.admin.invoice.count({
+      const referral = await this.prisma.withTenant(async (tx) => {
+        const found = await tx.referral.findFirst({
+          where: { tenantId, referredCustomerId: referredId, status: 'converted' },
+          select: { id: true, rewardValue: true, rewardAppliedAt: true, rewardAppliedAmount: true },
+        });
+        if (!found) return null;
+        const refunded = await tx.invoice.count({
           where: { tenantId, customerId: referredId, status: 'refunded' },
-        }),
-        this.admin.invoice.count({
+        });
+        // Lo retenido al desistir (los días usados) no cuenta como cliente.
+        const stillPaid = await tx.invoice.count({
           where: {
             tenantId,
             customerId: referredId,
@@ -365,19 +365,19 @@ export class ReferralsService {
             deletedAt: null,
             total: { gt: 0 },
             status: { in: ['paid', 'partially_refunded'] },
-            // Lo retenido al desistir (los días usados) no cuenta como cliente.
             OR: [{ contractId: null }, { contract: { withdrawnAt: null } }],
           },
-        }),
-      ]);
-      const withdrawn = await this.admin.contract.count({
-        where: { tenantId, customerId: referredId, withdrawnAt: { not: null } },
-      });
-      if (stillPaid > 0 || refunded + withdrawn === 0) return;
+        });
+        const withdrawn = await tx.contract.count({
+          where: { tenantId, customerId: referredId, withdrawnAt: { not: null } },
+        });
+        return stillPaid > 0 || refunded + withdrawn === 0 ? null : found;
+      }, tenantId);
+      if (!referral) return;
       const applied = referral.rewardAppliedAt !== null || Number(referral.rewardAppliedAmount) > 0;
       if (!applied) {
         // Vuelve a poder convertirse si más adelante paga de nuevo.
-        await this.admin.referral.updateMany({
+        await this.updateReferral(tenantId, {
           where: {
             id: referral.id,
             status: 'converted',
@@ -389,7 +389,7 @@ export class ReferralsService {
         return;
       }
       if (referral.rewardValue === null) return;
-      const marked = await this.admin.referral.updateMany({
+      const marked = await this.updateReferral(tenantId, {
         where: { id: referral.id, rewardSkippedReason: null },
         data: { rewardSkippedReason: 'refunded_after_reward' },
       });
@@ -405,6 +405,10 @@ export class ReferralsService {
         `[referrals] no se pudo revisar el premio por ${referredId}: ${err instanceof Error ? err.message : err}`,
       );
     }
+  }
+
+  private updateReferral(tenantId: string, args: Prisma.ReferralUpdateManyArgs) {
+    return this.prisma.withTenant((tx) => tx.referral.updateMany(args), tenantId);
   }
 
   /**
