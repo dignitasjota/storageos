@@ -8,6 +8,8 @@ import { Providers } from './providers';
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 
+import { StagingBadge } from '@/components/staging-badge';
+import { IS_STAGING } from '@/lib/app-env';
 import { intlClientConfig } from '@/lib/i18n/intl-client-config';
 import { RootIntlClientProvider } from '@/lib/i18n/intl-client-providers';
 import { SITE_URL } from '@/lib/marketing/site';
@@ -26,17 +28,19 @@ export const metadata: Metadata = {
   // layout de las páginas de TrasterOS. Aquí los heredaban también las webs de
   // los negocios, que no son de TrasterOS (SEO rev. 2).
   formatDetection: { telephone: false, email: false, address: false },
-  robots: {
-    index: true,
-    follow: true,
-    googleBot: {
-      index: true,
-      follow: true,
-      'max-image-preview': 'large',
-      'max-snippet': -1,
-      'max-video-preview': -1,
-    },
-  },
+  robots: IS_STAGING
+    ? { index: false, follow: false }
+    : {
+        index: true,
+        follow: true,
+        googleBot: {
+          index: true,
+          follow: true,
+          'max-image-preview': 'large',
+          'max-snippet': -1,
+          'max-video-preview': -1,
+        },
+      },
   openGraph: {
     type: 'website',
     siteName: 'TrasterOS',
@@ -99,6 +103,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         */}
         <RootIntlClientProvider {...intl}>
           <Providers>{children}</Providers>
+          {IS_STAGING ? <StagingBadge /> : null}
         </RootIntlClientProvider>
       </body>
     </html>

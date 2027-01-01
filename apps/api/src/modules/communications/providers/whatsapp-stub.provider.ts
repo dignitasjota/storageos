@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import { isStaging } from '../../../common/staging/staging';
+
 import {
   WHATSAPP_NOT_CONFIGURED,
   WhatsAppProvider,
@@ -25,7 +27,7 @@ export class WhatsAppStubProvider extends WhatsAppProvider {
 
   constructor(config: ConfigService<Env, true>) {
     super();
-    this.simulate = config.get('NODE_ENV', { infer: true }) !== 'production';
+    this.simulate = isStaging() || config.get('NODE_ENV', { infer: true }) !== 'production';
   }
 
   get name(): string {

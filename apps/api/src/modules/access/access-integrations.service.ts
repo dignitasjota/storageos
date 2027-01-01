@@ -3,11 +3,13 @@ import { ConfigService } from '@nestjs/config';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 
 import { ACCESS_CUT_APPLIED_WHERE } from '../../common/access-cut';
+import { cronProblem } from '../../common/cron-run-context';
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { todayInTimezone, zonedDayStart } from '../../common/format';
 import { tenantPortalLoginUrl } from '../../common/portal-url';
 import { STARTED_CONTRACT_WHERE } from '../../common/pre-opening';
 import { PAYABLE_INVOICE_WHERE } from '../../common/sepa-remittance-guard';
+import { tenantHasFeature } from '../../common/tenant-features';
 import {
   type ContractPreOpeningStartedPayload,
   ContractUnitChangedPayload,
@@ -45,6 +47,18 @@ function typedCode(pin: string, keypad: { number: number }[] | undefined): strin
   const first = keypad?.[0];
   return first ? `${first.number}#${pin}#` : pin;
 }
+
+export interface ReplacedCodes {
+  changed: number;
+  emailed: number;
+  /** Con código nuevo pero sin correo: hay que dárselo a mano. */
+  manual: string[];
+  failed: number;
+}
+
+/** Margen para que el oyente normal haga su trabajo antes que el repaso. */
+const RECONCILE_AFTER_MS = 15 * 60_000;
+const RECONCILE_PAID_WINDOW_MS = 7 * 86_400_000;
 
 @Injectable()
 export class AccessIntegrationsService {
@@ -93,6 +107,8 @@ export class AccessIntegrationsService {
       );
       return;
     }
+    // Sin control de accesos en el plan ni puertas en marcha, el PIN no abriría nada.
+    if (!(await this.usesAccess(args.tenantId))) return;
     const created = await this.credentials.create({
       tenantId: args.tenantId,
       userId: null,
@@ -152,6 +168,12 @@ export class AccessIntegrationsService {
     this.logger.log(
       `${args.source}: credencial PIN emitida + email encolado tenant=${args.tenantId} customer=${args.customerId}`,
     );
+  }
+
+  /** Con la función o, si la perdió, con alguna puerta que aún esté activa. */
+  private async usesAccess(tenantId: string): Promise<boolean> {
+    if (await tenantHasFeature(this.admin, tenantId, 'access_control')) return true;
+    return (await this.admin.accessDevice.count({ where: { tenantId, isActive: true } })) > 0;
   }
 
   /**
@@ -398,6 +420,208 @@ export class AccessIntegrationsService {
     }
   }
 
+  /** Retira los accesos de los usuarios del equipo desactivados. */
+  async revokeForInactiveUsers(tenantId?: string): Promise<number> {
+    const owned = await this.admin.accessCredential.findMany({
+      where: {
+        ...(tenantId ? { tenantId } : {}),
+        userId: { not: null },
+        status: { in: ['pending', 'active', 'suspended'] },
+      },
+      select: { id: true, tenantId: true, userId: true },
+    });
+    if (owned.length === 0) return 0;
+    const inactive = new Set(
+      (
+        await this.admin.user.findMany({
+          where: { id: { in: owned.map((c) => c.userId!) }, isActive: false },
+          select: { id: true },
+        })
+      ).map((u) => u.id),
+    );
+    let revoked = 0;
+    for (const c of owned.filter((o) => inactive.has(o.userId!))) {
+      try {
+        await this.credentials.revoke({
+          tenantId: c.tenantId,
+          userId: null,
+          id: c.id,
+          meta: {},
+        });
+        revoked += 1;
+      } catch (err) {
+        cronProblem(this.logger, `acceso de un usuario desactivado ${c.id}: ${String(err)}`);
+      }
+    }
+    return revoked;
+  }
+
+  @OnEvent(DOMAIN_EVENTS.user_deactivated, { async: true, promisify: true })
+  async onUserDeactivated(payload: { tenantId: string }): Promise<void> {
+    await this.revokeForInactiveUsers(payload.tenantId);
+  }
+
+  /**
+   * Equipo perdido: los PIN que guardaba dejan de valer. Cambia los del local y
+   * manda el nuevo a cada inquilino; devuelve a quién hay que avisar a mano.
+   */
+  async replaceFacilityCodes(tenantId: string, facilityId: string): Promise<ReplacedCodes> {
+    const credentials = await this.admin.accessCredential.findMany({
+      where: {
+        tenantId,
+        method: 'pin',
+        status: { in: ['pending', 'active', 'suspended'] },
+        AND: [
+          {
+            OR: [
+              { allowedFacilityIds: { isEmpty: true } },
+              { allowedFacilityIds: { has: facilityId } },
+            ],
+          },
+          { OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+        ],
+      },
+      select: { id: true, customerId: true, holderName: true, status: true },
+    });
+    const tenant = await this.admin.tenant.findUniqueOrThrow({
+      where: { id: tenantId },
+      select: { name: true, slug: true, customDomain: true, customDomainVerifiedAt: true },
+    });
+    const facility = await this.admin.facility.findFirstOrThrow({
+      where: { id: facilityId, tenantId },
+      select: { name: true },
+    });
+    const result: ReplacedCodes = { changed: 0, emailed: 0, manual: [], failed: 0 };
+    for (const c of credentials) {
+      try {
+        const rotated = await this.credentials.rotate({
+          tenantId,
+          userId: null,
+          id: c.id,
+          input: {},
+          meta: {},
+          fromCession: true,
+        });
+        result.changed += 1;
+        // Uno suspendido no abre: se le dará el código cuando vuelva a valer.
+        if (c.status !== 'active') continue;
+        const customer = c.customerId
+          ? await this.admin.customer.findFirst({
+              where: { id: c.customerId, tenantId, deletedAt: null },
+              select: { email: true, firstName: true, companyName: true },
+            })
+          : null;
+        if (!customer?.email || !rotated.revealedSecret) {
+          result.manual.push(c.holderName ?? customer?.companyName ?? customer?.firstName ?? c.id);
+          continue;
+        }
+        const scope = await this.resolveCustomerScope(tenantId, c.customerId!);
+        await this.communications.enqueue({
+          tenantId,
+          channel: 'email',
+          recipient: customer.email,
+          templateCode: 'access_credential_issued_email',
+          variables: {
+            customer: { firstName: customer.firstName ?? '' },
+            credential: { secret: typedCode(rotated.revealedSecret, rotated.keypad) },
+            unit: { code: scope.unitCode ?? '' },
+            facility: { name: facility.name },
+            tenant: { name: tenant.name },
+            portal: {
+              url: tenantPortalLoginUrl(this.config.get('WEB_BASE_URL', { infer: true }), tenant),
+            },
+          },
+          secretVariables: ['credential.secret'],
+          customerId: c.customerId!,
+          source: 'access.code_replaced',
+        });
+        result.emailed += 1;
+      } catch (err) {
+        result.failed += 1;
+        this.logger.warn(`código sin cambiar ${c.id}: ${(err as Error).message}`);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Repaso por estado de lo que cuelga de un evento en memoria: si el proceso se
+   * reinició o el oyente falló, nada más lo vuelve a intentar.
+   */
+  async reconcile(now = new Date()): Promise<{ restored: number; issued: number; moved: number }> {
+    const since = (ms: number) => new Date(now.getTime() - ms);
+    const settled = since(RECONCILE_AFTER_MS);
+    const result = { restored: 0, issued: 0, moved: 0 };
+    await this.revokeForInactiveUsers();
+
+    // 1. Sin acceso por un impago que ya está pagado.
+    const cut = await this.admin.accessCredential.findMany({
+      where: { status: 'suspended', suspendReason: { startsWith: 'dunning:' } },
+      select: { tenantId: true, customerId: true },
+      distinct: ['customerId'],
+    });
+    for (const c of cut) {
+      if (!c.customerId) continue;
+      try {
+        await this.restoreIfDebtCleared(c.tenantId, c.customerId);
+        result.restored += 1;
+      } catch (err) {
+        cronProblem(this.logger, `acceso por devolver ${c.customerId}: ${(err as Error).message}`);
+      }
+    }
+
+    // 2. Ha pagado y nunca ha tenido un acceso (ni siquiera revocado: ese se quitó
+    //    a propósito). Solo pagos recientes: no se reparten códigos a lo antiguo.
+    const paid = await this.admin.invoice.findMany({
+      where: {
+        status: 'paid',
+        deletedAt: null,
+        paidAt: { gte: since(RECONCILE_PAID_WINDOW_MS), lt: settled },
+        contract: {
+          status: { in: ['active', 'ending'] },
+          deletedAt: null,
+          ...STARTED_CONTRACT_WHERE,
+        },
+        customer: { deletedAt: null, credentials: { none: {} } },
+      },
+      select: { id: true, tenantId: true, customerId: true },
+      orderBy: { paidAt: 'asc' },
+      take: 500,
+    });
+    for (const inv of paid) {
+      await this.onInvoicePaid({
+        tenantId: inv.tenantId,
+        entityType: 'invoice',
+        entityId: inv.id,
+        customerId: inv.customerId,
+        recipientEmail: null,
+        scope: {},
+      });
+      result.issued += 1;
+    }
+
+    // 3. Traslados recientes: el acceso tiene que abrir el trastero nuevo. Cada
+    //    uno se mira en una sola pasada, para no deshacer un ajuste posterior.
+    const moves = await this.admin.contractEvent.findMany({
+      where: {
+        eventType: 'unit_changed',
+        occurredAt: { gte: since(2 * RECONCILE_AFTER_MS), lt: settled },
+      },
+      select: { tenantId: true, contract: { select: { customerId: true } } },
+    });
+    for (const m of moves) {
+      try {
+        result.moved += await this.credentials.rescopeForCustomer(
+          m.tenantId,
+          m.contract.customerId,
+        );
+      } catch (err) {
+        cronProblem(this.logger, `acceso tras traslado: ${(err as Error).message}`);
+      }
+    }
+    return result;
+  }
+
   /** Anulada o sustituida: esa factura ya no se debe. */
   @OnEvent(DOMAIN_EVENTS.invoice_voided, { async: true, promisify: true })
   async onInvoiceVoided(payload: InvoiceVoidedPayload): Promise<void> {
@@ -455,6 +679,19 @@ export class AccessIntegrationsService {
       onlyIfReasonStartsWith: 'dunning:',
       meta: {},
     });
+  }
+
+  /**
+   * La factura pudo cobrarse mientras se cortaba: su aviso de pago llegó antes
+   * de que constara el corte. Se mira otra vez con el corte ya apuntado.
+   */
+  async restoreIfPaidMeanwhile(tenantId: string, customerId: string): Promise<void> {
+    try {
+      await this.restoreIfDebtCleared(tenantId, customerId);
+    } catch (err) {
+      // El repaso periódico lo vuelve a intentar.
+      this.logger.warn(`acceso sin devolver a ${customerId}: ${(err as Error).message}`);
+    }
   }
 
   /**

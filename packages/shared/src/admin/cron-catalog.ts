@@ -55,6 +55,11 @@ export const ADMIN_CRON_INFO: Record<string, AdminCronInfo> = {
     'Reintento de cobros rechazados',
     'Vuelve a cobrar las facturas vencidas a quien tiene tarjeta o domiciliación guardada.',
   ),
+  'cron-runs.resume': cron(
+    'platform',
+    'Retomar tareas cortadas',
+    'Repite las tareas diarias que se quedaron a medias porque el proceso se cayó.',
+  ),
   'payments.stale-charges': cron(
     'billing',
     'Cobros sin respuesta',
@@ -205,7 +210,7 @@ export const ADMIN_CRON_INFO: Record<string, AdminCronInfo> = {
   'tenant-monthly-digest.monthly': cron(
     'platform',
     'Informe mensual del negocio',
-    'El día 1 envía a cada operador el resumen de su mes.',
+    'Entre el 1 y el 5, una vez, envía a cada operador el resumen de su mes.',
   ),
   'suspension-holds.release': cron(
     'platform',
@@ -488,7 +493,7 @@ export const ADMIN_CRON_INFO: Record<string, AdminCronInfo> = {
   'web-chat.weekly-ratings': cron(
     'marketing',
     'Valoraciones del chat de la web',
-    'Los lunes avisa de las respuestas que no gustaron.',
+    'Cada semana avisa de las respuestas que no gustaron.',
   ),
   'whatsapp.booking-reminders': cron(
     'marketing',
@@ -543,7 +548,7 @@ export const ADMIN_CRON_INFO: Record<string, AdminCronInfo> = {
   'seo-report.monthly': cron(
     'marketing',
     'Informe mensual de posiciones',
-    'El día 3 envía el informe de Google del mes anterior.',
+    'Entre el 3 y el 7, una vez, envía el informe de Google del mes anterior.',
   ),
   'custom-domains.dns-check': cron(
     'marketing',
@@ -744,7 +749,10 @@ export function describeCronSchedule(expression: string, timeZone: string | null
   let when: string;
   if (everyDay) when = 'Cada día';
   else if (day === '*' && /^[0-7]$/.test(weekday)) when = `Los ${WEEKDAYS[Number(weekday) % 7]}`;
-  else if (weekday === '*' && /^\d+$/.test(day)) when = `El día ${day} de cada mes`;
+  else if (day === '*' && /^[0-7]-[0-7]$/.test(weekday)) {
+    const [from, to] = weekday.split('-').map((d) => WEEKDAYS[Number(d) % 7]);
+    when = `De ${from} a ${to}`;
+  } else if (weekday === '*' && /^\d+$/.test(day)) when = `El día ${day} de cada mes`;
   else if (weekday === '*' && /^\d+-\d+$/.test(day)) {
     const [from, to] = day.split('-');
     when = `Del día ${from} al ${to} de cada mes`;

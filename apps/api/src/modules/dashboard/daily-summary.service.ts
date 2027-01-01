@@ -12,6 +12,7 @@ import {
 } from '@storageos/shared';
 import { Queue } from 'bullmq';
 
+import { cronProblem } from '../../common/cron-run-context';
 import { formatEur, todayInTimezone } from '../../common/format';
 import {
   noticeSilencedByTenant,
@@ -183,7 +184,10 @@ export class DailySummaryService {
     try {
       await this.sendDue();
     } catch (err) {
-      this.logger.warn(`[daily-summary] ${err instanceof Error ? err.message : String(err)}`);
+      cronProblem(
+        this.logger,
+        `[daily-summary] ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
 
@@ -434,7 +438,8 @@ export class DailySummaryService {
         });
         queued += 1;
       } catch (err) {
-        this.logger.warn(
+        cronProblem(
+          this.logger,
           `[daily-summary] usuario ${u.id}: ${err instanceof Error ? err.message : String(err)}`,
         );
       }

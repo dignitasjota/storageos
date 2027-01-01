@@ -513,6 +513,8 @@ export interface PortalSessionDto {
   expiresIn: number;
   /** Idioma preferido del inquilino (persistido en su perfil). */
   locale: PortalLocaleValue;
+  /** El negocio está suspendido o de baja: solo puede abrir la puerta y ver su código. */
+  limited?: boolean;
 }
 
 /** Resultado del cobro lanzado desde el portal (`POST /portal/me/invoices/:id/charge`). */

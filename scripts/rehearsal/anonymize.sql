@@ -6,6 +6,10 @@
 -- nueva queda anonimizada sin tocar nada aquí. La sustitución es la misma para el
 -- mismo valor (se conservan cruces y unicidad) y cambia en cada ejecución.
 -- Los importes, fechas, identificadores y enumerados no se tocan.
+--
+-- La usa también staging (`scripts/staging/anonymize.sql`), que antes pone valores de
+-- mentira legibles en algunas columnas y las excluye con `anon.skip` (lista de
+-- `tabla.*` y `tabla.columna` separada por comas). Sin esa variable, no se excluye nada.
 \set ON_ERROR_STOP on
 BEGIN;
 -- Sin disparadores ni claves ajenas mientras se reescribe.
@@ -72,6 +76,7 @@ DECLARE
   ];
   -- El slug de estas tablas lo usa el código; el de las demás identifica a un negocio.
   keep_slug CONSTANT text[] := ARRAY['subscription_plans','subscription_addons','platform_legal_documents'];
+  skip CONSTANT text[] := string_to_array(COALESCE(current_setting('anon.skip', true), ''), ',');
   t record;
   sets text;
 BEGIN
@@ -79,6 +84,7 @@ BEGIN
     SELECT c.table_name FROM information_schema.tables c
     WHERE c.table_schema = 'public' AND c.table_type = 'BASE TABLE'
       AND c.table_name <> '_prisma_migrations'
+      AND c.table_name || '.*' <> ALL (skip)
   LOOP
     SELECT string_agg(
       CASE
@@ -102,6 +108,7 @@ BEGIN
            -- Solo listas de texto: las de identificadores o números no dicen nada.
            OR udt_name IN ('_text','_varchar'))
       AND column_name <> ALL (keep)
+      AND t.table_name || '.' || column_name <> ALL (skip)
       AND column_name !~ '_(status|type|mode|method|provider)$'
       AND NOT (column_name = 'slug' AND table_name = ANY (keep_slug))
       -- Con un valor por defecto del tipo 'none' o 'default' es una opción.
@@ -130,6 +137,8 @@ BEGIN
   FOR c IN
     SELECT table_name, column_name FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name <> '_prisma_migrations'
+      AND table_name || '.*' <> ALL
+        (string_to_array(COALESCE(current_setting('anon.skip', true), ''), ','))
       AND data_type IN ('text','character varying','jsonb','json','ARRAY')
   LOOP
     EXECUTE format(

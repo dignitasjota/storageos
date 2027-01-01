@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 
-import { claimDailyCronRun } from '../../common/cron-claim';
+import { claimDailyCronRun, firstOfMonth } from '../../common/cron-claim';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { SearchConsoleService } from './search-console.service';
@@ -33,10 +33,10 @@ export class SearchConsoleCron {
     }
   }
 
-  @Cron('0 9 3 * *', { name: 'seo-report.monthly' })
+  @Cron('0 9 3-7 * *', { name: 'seo-report.monthly' })
   async monthly(): Promise<void> {
     try {
-      if (!(await claimDailyCronRun(this.admin, 'seo-report.monthly'))) return;
+      if (!(await claimDailyCronRun(this.admin, 'seo-report.monthly', firstOfMonth()))) return;
       const res = await this.report.sendDueAll();
       if (res.tenants > 0) this.logger.log(`Informe de SEO: ${res.sent}/${res.tenants} tenant(s)`);
     } catch (err) {

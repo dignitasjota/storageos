@@ -426,6 +426,36 @@ describe('Gateway de accesos: la puerta (e2e)', () => {
     expect(await s.notices('access.improper_entry')).toHaveLength(2);
   });
 
+  it('barrido de números: muchos rechazos en una puerta avisan una vez', async () => {
+    const s = await setup('gwp-barrido');
+    const { gateway, controllerId } = s;
+    const at = new Date().toISOString();
+    const send = (from: number, count: number) =>
+      gateway
+        .post('events', {
+          controllerId,
+          cursor: String(from + count),
+          events: Array.from({ length: count }, (_, i) => ({
+            id: String(from + i),
+            at,
+            ref: String(100 + from + i),
+            door: 1,
+            allowed: false,
+            method: 'pin' as const,
+          })),
+        })
+        .expect(200);
+
+    // Despistes: no avisa.
+    await send(1, 14);
+    expect(await s.notices('access.door_bruteforce')).toHaveLength(0);
+    await send(15, 1);
+    await send(16, 5);
+    const notices = await s.notices('access.door_bruteforce');
+    expect(notices).toHaveLength(1);
+    expect(notices[0]!.body).toContain('15 códigos rechazados');
+  });
+
   it('corte por impago: «pendiente de llegar» hasta que la orden de quitar se aplica', async () => {
     const s = await setup('gwp-corte');
     const { gateway, controllerId } = s;

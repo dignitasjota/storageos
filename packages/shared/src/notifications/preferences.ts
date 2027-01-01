@@ -197,6 +197,7 @@ export const NOTICE_GROUP_INFO: Record<NoticeGroup, NoticeGroupInfo> = {
       'access.door_tamper',
       'access.door_duress',
       'access.improper_entry',
+      'access.door_bruteforce',
     ],
   },
   deadlines: {
@@ -298,6 +299,7 @@ export const NOTICE_TYPE_PERMISSIONS: Record<string, Permission> = {
   'access.door_forced': 'access:read',
   'access.door_held_open': 'access:read',
   'access.door_tamper': 'access:read',
+  'access.door_bruteforce': 'access:read',
   'access.door_duress': 'access:read',
   'access.improper_entry': 'access:read',
 };

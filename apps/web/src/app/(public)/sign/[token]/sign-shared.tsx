@@ -73,9 +73,11 @@ export function SignPageBody({
   // Vuelve al enlace tras firmar: sesión para pagar lo pendiente.
   const [payToken, setPayToken] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
+  const [pendingFailed, setPendingFailed] = useState(false);
   const [changingDeposit, setChangingDeposit] = useState(false);
 
   async function loadPending(portalToken: string) {
+    setPendingFailed(false);
     try {
       const invoices = await apiFetch<PortalInvoiceDto[]>('/portal/me/invoices', {
         requiresAuth: false,
@@ -88,7 +90,8 @@ export function SignPageBody({
         ),
       );
     } catch {
-      /* el pago es opcional aquí */
+      // Sin la lista no se puede ofrecer el pago: se dice y se deja reintentar.
+      setPendingFailed(true);
     }
   }
 
@@ -261,7 +264,15 @@ export function SignPageBody({
                 invoice={paymentHead(pending)}
                 locale={locale}
                 serverConversion={view.serverConversion === true}
+                onRefresh={() => void loadPending(portalToken)}
               />
+            ) : pendingFailed && portalToken ? (
+              <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3">
+                <p>{t('pendingLoadError')}</p>
+                <Button variant="outline" onClick={() => void loadPending(portalToken)}>
+                  {t('retry')}
+                </Button>
+              </div>
             ) : !result && view.paymentPending ? (
               <>
                 {!view.generalTerms.accepted && (
@@ -511,12 +522,15 @@ function BookingPayment({
   invoice,
   locale,
   serverConversion,
+  onRefresh,
 }: {
   portalToken: string;
   invoice: PortalInvoiceDto;
   locale: PublicWebLocale;
   /** El primer pago lo manda el servidor a GA4: aquí no se repite. */
   serverConversion: boolean;
+  /** Vuelve a leer lo que queda por pagar. */
+  onRefresh: () => void;
 }) {
   const t = useTranslations('publicWeb.sign');
   const [paid, setPaid] = useState(false);
@@ -640,6 +654,17 @@ function BookingPayment({
   }
 
   async function onConfirmed(gatewayToken: string) {
+    try {
+      await chargeWithCard(gatewayToken);
+    } catch (err) {
+      // No se sabe cómo ha quedado: se avisa y se vuelve a leer lo pendiente.
+      toast.error(err instanceof ApiError ? err.body.message : t('paymentFailed'));
+      setSetupIntent(null);
+      onRefresh();
+    }
+  }
+
+  async function chargeWithCard(gatewayToken: string) {
     await apiFetch('/portal/me/payment-methods', {
       method: 'POST',
       requiresAuth: false,

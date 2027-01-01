@@ -16,6 +16,7 @@ import {
 import { CryptoService } from '../../../common/crypto/crypto.service';
 import { toCents } from '../../../common/money';
 import { assertNotRecovering } from '../../../common/recovery/recovery-mode';
+import { isStaging } from '../../../common/staging/staging';
 import { sweep } from '../../../common/sweep';
 import { claimAlert } from '../../admin/alert-state';
 import { SuperAdminAuditService } from '../../admin/super-admin-audit.service';
@@ -141,7 +142,7 @@ export class PlatformRedsysService {
    */
   private readonly stub =
     process.env.NODE_ENV === 'test' ||
-    (process.env.REDSYS_MODE === 'stub' && process.env.NODE_ENV !== 'production');
+    (process.env.REDSYS_MODE === 'stub' && (process.env.NODE_ENV !== 'production' || isStaging()));
 
   constructor(
     private readonly admin: PrismaAdminService,
@@ -155,7 +156,7 @@ export class PlatformRedsysService {
     private readonly cardNotices: PlatformRedsysCardNoticesService,
     private readonly redsysCharge: RedsysChargeService,
   ) {
-    if (process.env.REDSYS_MODE === 'stub' && process.env.NODE_ENV === 'production') {
+    if (!this.stub && process.env.REDSYS_MODE === 'stub') {
       this.logger.error('REDSYS_MODE=stub se ignora en producción: el TPV cobra de verdad.');
     }
   }
@@ -348,7 +349,8 @@ export class PlatformRedsysService {
       merchantCode: row.merchantCode,
       terminal: row.terminal,
       secretKey,
-      environment: row.environment as 'test' | 'live',
+      // En staging, el TPV de pruebas aunque alguien ponga «real».
+      environment: isStaging() ? 'test' : (row.environment as 'test' | 'live'),
       enabled: row.enabled,
       bizumEnabled: row.bizumEnabled,
       cardOnFileEnabled: row.cardOnFileEnabled,

@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 
+import { cronProblem } from '../../common/cron-run-context';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { ReviewsService } from './reviews.service';
@@ -106,7 +107,8 @@ export class ReviewRequestCron {
           });
           requested += 1;
         } catch (err) {
-          this.logger.warn(
+          cronProblem(
+            this.logger,
             `[reviews] auto-request contrato ${c.id} falló: ${err instanceof Error ? err.message : err}`,
           );
         }
@@ -116,11 +118,16 @@ export class ReviewRequestCron {
     // Recordatorio a los 7 días y valoración anual (cada una con su interruptor).
     const yearly = await this.reviews
       .requestYearly(now)
-      .catch((err) => (this.logger.warn(`[reviews] anual: ${String(err)}`), { requested: 0 }));
+      .catch(
+        (err) => (cronProblem(this.logger, `[reviews] anual: ${String(err)}`), { requested: 0 }),
+      );
     const reminders = await this.reviews
       .sendReminders(now)
       .catch(
-        (err) => (this.logger.warn(`[reviews] recordatorios: ${String(err)}`), { reminded: 0 }),
+        (err) => (
+          cronProblem(this.logger, `[reviews] recordatorios: ${String(err)}`),
+          { reminded: 0 }
+        ),
       );
     if (yearly.requested > 0 || reminders.reminded > 0) {
       this.logger.log(

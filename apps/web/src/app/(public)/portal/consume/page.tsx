@@ -77,6 +77,7 @@ import { FacilityNotices, IncidentList } from './incident-list';
 import { InsuranceCard } from './insurance-card';
 import { InvoicesList } from './invoices-list';
 import { LegacyInvoicesCard } from './legacy-invoices-card';
+import { LimitedAccess } from './limited-access';
 import { MoveOutPreview } from './move-out-preview';
 import { NightAccessCard } from './night-access-card';
 import { NoticesCard } from './notices-card';
@@ -617,6 +618,26 @@ function PortalConsumeContent() {
         }
         if (cancelled) return;
         setSession(s);
+        // Negocio suspendido o de baja: solo su acceso. Una sesión de antes no lo
+        // dice, así que se pregunta por los contratos.
+        const limited =
+          s.limited ||
+          (await portalFetch(s, '/portal/me/contracts').then(
+            () => false,
+            (err: unknown) =>
+              err instanceof ApiError &&
+              err.statusCode === 403 &&
+              err.body.code === 'account_unavailable',
+          ));
+        if (limited) {
+          const acc = await portalFetch<PortalAccessCredentialDto[]>(s, '/portal/me/access').catch(
+            () => null,
+          );
+          if (cancelled) return;
+          setSession({ ...s, limited: true });
+          setAccess(acc);
+          return;
+        }
         // Un fallo transitorio en UNA sección no debe tumbar todo el portal:
         // cada fetch cae a un valor por defecto, salvo el 401 (sesión muerta),
         // que se re-lanza para llevar a la pantalla de re-login.
@@ -1346,6 +1367,10 @@ function PortalConsumeContent() {
         <Loader2 className="size-6 animate-spin text-muted-foreground" />
       </div>
     );
+  }
+
+  if (!error && session?.limited) {
+    return <LimitedAccess session={session} credentials={access} onLogout={logout} />;
   }
 
   if (!error && session && loadFailed) {

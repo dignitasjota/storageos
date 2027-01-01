@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { type Prisma, PrismaClient } from '@storageos/database';
 
 import { AsyncContextService } from '../../common/async-context/async-context.service';
+import { waitForRunningCrons } from '../../common/cron-run-context';
 
 import type { Env } from '../../config/env.schema';
 
@@ -44,6 +45,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   }
 
   async onModuleDestroy(): Promise<void> {
+    await waitForRunningCrons();
     await this.$disconnect();
   }
 

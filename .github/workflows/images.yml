@@ -1,23 +1,26 @@
 name: Imágenes Docker (GHCR)
 
-# Compila las imágenes de producción (api, worker y web) en GitHub y las sube a
-# GitHub Container Registry. El servidor solo las descarga: compilar las tres
+# Compila las imágenes (api, worker, web…) en GitHub y las sube a GitHub Container
+# Registry. El servidor solo las descarga: compilar las tres
 # en el VPS (4 GB) lo dejaba sin memoria y tumbaba la web durante el despliegue.
 #
 # - En cada push a `main` (cada PR fusionada): compila y sube
 #   `ghcr.io/dignitasjota/storageos-<servicio>:sha-<commit>` y, solo cuando están
 #   todas, mueve `latest` a ese commit (nunca quedan mezcladas dos versiones).
 #   El redespliegue es a mano desde Portainer (docs/DEPLOYMENT.md).
+# - En cada push a `develop`: lo mismo para staging, con otras etiquetas:
+#   `develop-<commit>` y `develop`. Nunca toca `latest` ni `sha-…` (docs/STAGING.md).
 # - En una PR que toca los Dockerfiles, las dependencias o este flujo: solo
 #   compila (no sube nada), para no descubrir un Dockerfile roto tras fusionar.
 #
-# La web lleva horneadas las URL públicas (NEXT_PUBLIC_*): salen de las
+# La web lleva horneadas las URL públicas (NEXT_PUBLIC_*). Las de staging están en
+# `images-build.yml`; las de producción salen de las
 # variables del repositorio (Settings → Secrets and variables → Actions →
 # Variables): NEXT_PUBLIC_API_URL, NEXT_PUBLIC_SITE_URL y MINIO_PUBLIC_URL.
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
     paths:
       - 'apps/*/Dockerfile'
@@ -30,6 +33,7 @@ on:
       - 'deploy/wg-hub/**'
       - 'deploy/backup/**'
       - 'scripts/app-role-privileges.sql'
+      - 'scripts/staging/**'
   workflow_dispatch:
 
 permissions:
@@ -47,20 +51,23 @@ jobs:
     uses: ./.github/workflows/images-build.yml
     with:
       push: false
+      # En la PR hacia `main` se prueba la compilación de producción.
+      channel: ${{ github.base_ref == 'main' && 'production' || 'staging' }}
 
   publicar:
-    if: github.event_name != 'pull_request'
+    # Solo desde las dos ramas protegidas: a mano (`workflow_dispatch`), también.
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
     permissions:
       contents: read
       packages: write
     uses: ./.github/workflows/images-build.yml
     with:
       push: true
+      channel: ${{ github.ref == 'refs/heads/main' && 'production' || 'staging' }}
 
   etiquetar:
-    name: Mover latest
+    name: Mover latest (producción) o develop (staging)
     needs: publicar
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -72,10 +79,15 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # Un servicio nuevo en images-build.yml se añade también a esta lista.
-      - name: latest = este commit
+      # Un servicio nuevo en images-build.yml se añade también a estas listas.
+      - name: Este commit pasa a ser el que se despliega
         run: |
-          for service in api worker web wg-hub backup; do
+          case "$GITHUB_REF" in
+            refs/heads/main) from=sha to=latest services='api worker web wg-hub backup' ;;
+            refs/heads/develop) from=develop to=develop services='api worker web backup' ;;
+            *) echo "::error::Rama sin entorno: $GITHUB_REF"; exit 1 ;;
+          esac
+          for service in $services; do
             image="ghcr.io/dignitasjota/storageos-${service}"
-            docker buildx imagetools create -t "${image}:latest" "${image}:sha-${GITHUB_SHA}"
+            docker buildx imagetools create -t "${image}:${to}" "${image}:${from}-${GITHUB_SHA}"
           done

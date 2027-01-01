@@ -27,6 +27,7 @@ import {
 } from '@storageos/shared';
 
 import { claimDailyCronRun } from '../../common/cron-claim';
+import { cronProblem } from '../../common/cron-run-context';
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { formatDateLong, formatEur, todayInTimezone, zonedDayStart } from '../../common/format';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
@@ -893,7 +894,7 @@ export class CollectionsExtrasService {
   async cron(): Promise<void> {
     if (!(await claimDailyCronRun(this.admin, 'collections.alerts'))) return;
     await this.sendAlerts().catch((err: unknown) =>
-      this.logger.warn(`collections.alerts: ${(err as Error).message}`),
+      cronProblem(this.logger, `collections.alerts: ${(err as Error).message}`),
     );
   }
 
@@ -990,7 +991,9 @@ export class CollectionsExtrasService {
             .then(() => {
               sent++;
             })
-            .catch((err: unknown) => this.logger.warn(`${d.type}: ${(err as Error).message}`));
+            .catch((err: unknown) =>
+              cronProblem(this.logger, `${d.type}: ${(err as Error).message}`),
+            );
         }
       },
     );

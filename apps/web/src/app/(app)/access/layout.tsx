@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 
 import type { ReactNode } from 'react';
 
-import { FeatureGate } from '@/components/auth/feature-gate';
+import { LostFeatureGate } from '@/components/auth/lost-feature-gate';
 import { cn } from '@/lib/utils';
 
 interface NavTab {
@@ -27,7 +27,7 @@ export default function AccessLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
 
   return (
-    <FeatureGate feature="access_control">
+    <LostFeatureGate feature="access_control" listPath="/access/credentials/page?limit=1">
       <div className="flex flex-col gap-4 px-4 py-4 sm:px-6 sm:py-6">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Control de accesos</h1>
@@ -57,6 +57,6 @@ export default function AccessLayout({ children }: { children: ReactNode }) {
         </nav>
         <div>{children}</div>
       </div>
-    </FeatureGate>
+    </LostFeatureGate>
   );
 }

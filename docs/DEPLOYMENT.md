@@ -6057,3 +6057,72 @@ Primeras tareas de la fase 3. Sin variables nuevas.
 - **Accesos (#1217).** Si una controladora trae un código que TrasterOS ya había quitado, se manda quitar otra vez y se avisa al equipo. Al sustituir o desconectar un equipo, desenchufar el anterior.
 - **Gateway.** El cambio de la Raspberry (dejar de escribir si la nube no la reconoce, inventario cada hora) necesita publicar una versión nueva del gateway; hasta entonces sigue igual.
 - **Automatizaciones (#1216).** Migración `20270723100000_automation_run_idempotency` (aditiva). Una regla escribe una sola vez por hecho y los envíos con retraso salen como «Programado». El historial de ejecuciones anterior a `RETENTION_COMMUNICATIONS_DAYS` se borra en la primera limpieza. Comprobar si alguna regla tiene condiciones guardadas, que no se aplican: `SELECT count(*) FROM automation_rules WHERE conditions <> '{}'::jsonb;`
+
+## §329. Entorno de staging (2026-12-31)
+
+Rama `develop`, stack propio (`docker-compose.staging.yml`) e imágenes `develop`. Montaje, uso, paso a producción, refresco de datos y vuelta atrás: **`docs/STAGING.md`**.
+
+- **Producción no cambia**: mismo compose, mismas etiquetas (`latest`, `sha-<commit>`) y mismas variables. No definir en ella `APP_ENV`.
+- A `main` solo se llega desde `develop` (o una rama `hotfix/…`).
+- Los nombres `api-staging`, `files-staging` y `mail-staging` quedan reservados como identificador de negocio. Sin migración.
+
+## §330. Qué se para cuando un negocio no puede actuar (2026-12-31)
+
+Sin migración ni variables. Vale para un negocio **suspendido** (como hasta ahora), **dado de baja** o en **solo lectura** por no pagar la suscripción:
+
+- Sus impagos no avanzan (cada día se aplazan un día), no se cobra solo a sus inquilinos, no se prepara la remesa SEPA y sus correos quedan en espera. Al volver, siguen donde estaban; un correo con más de 30 días en espera se omite.
+- En solo lectura sí salen los correos que responden al inquilino (firma, primer pago, pago recibido, reserva caducada, código de acceso).
+- Las puertas y los códigos no cambian. La facturación mensual tampoco.
+- La primera pasada tras desplegar aplica esto a los negocios que ya estén en esos estados. Un corte de acceso ya hecho **no se deshace solo**: revisarlo en la ficha del inquilino.
+
+## §331. El inquilino conserva su acceso con el negocio parado (2026-12-31)
+
+Sin migración ni variables. Con un negocio **suspendido o dado de baja**, sus inquilinos pueden entrar en el área de clientes, abrir la puerta y ver su código; lo demás responde 403. Antes se cerraba entera. Un acceso cortado por impago sigue cortado. Api y web juntos.
+
+## §332. Cierre ordenado del api y del worker (2026-12-31)
+
+Sin migración. Al parar, esperan hasta 60 s a las tareas programadas en curso, y los compose les dan 90 s (`stop_grace_period`). Un «Update the stack» puede tardar algo más en parar si coincide con una tarea larga.
+
+## §333. Reintentos largos de los mensajes (2026-12-31)
+
+Sin migración. Correo, mensajes y automatizaciones se reintentan durante unas cuatro horas (antes, 15 segundos). Un envío cortado a medias se recupera solo: el correo se reenvía y el WhatsApp queda como fallido. Api y worker juntos.
+
+## §334. Fallos de las tareas programadas a la vista (2026-12-31)
+
+Sin migración. Los fallos que una tarea atrapaba y seguía (un contrato, un negocio, un envío) ahora la marcan como fallida en «Sistema y colas», y a la tercera vez seguida avisa. Al principio pueden salir avisos de cosas que ya fallaban sin verse.
+
+## §335. El API exige ENABLE_WORKERS_IN_API en producción (2026-12-31)
+
+Sin migración. Con `NODE_ENV=production`, el API no arranca si falta `ENABLE_WORKERS_IN_API`. Los compose de Portainer y de staging ya la ponen a `false`. El worker carga además productos y planes de pago, para enterarse de las facturas que cobra o anula.
+
+## §336. Retomar tareas cortadas e informes con margen (2026-12-31)
+
+Migración `20270729100000_cron_run_finished` (dos columnas en `cron_runs`; se aplica sola). Una tarea diaria cortada por una caída se repite ese mismo día pasados 75 minutos, solo en las que no duplican cobros ni correos (`RESUMABLE_CRONS`). El informe mensual, el de posiciones y los resúmenes semanales tienen varios días de margen si el servidor estaba parado. Api, worker y web juntos.
+
+## §337. Repasos de lo que cuelga de un evento (2026-12-31)
+
+Sin migración. Si un reinicio o un fallo se come un evento, ahora se recupera solo: el acceso de quien ya pagó (o su primer código), la puerta del trastero nuevo tras un traslado y el cobro automático de una factura recién emitida. Solo lo reciente. Api y worker juntos.
+
+## §338. Accesos del personal ligados a su usuario (2026-12-31)
+
+Migración `20270730100000_access_credential_user` (una columna; se aplica sola). Al crear un acceso temporal de tipo «Equipo» se puede elegir el usuario; al desactivarlo, el acceso se retira. Los accesos ya creados no tienen usuario: hay que retirarlos a mano. Api, worker y web juntos.
+
+## §339. Gateway perdido o robado (2027-01-01)
+
+Sin migración. En la ficha del negocio → Accesos → gateway, «Equipo perdido o robado» desconecta el equipo, cambia todos los PIN del local y los envía por correo; dice a quién hay que avisar a mano. Después: cambiar la contraseña de las controladoras, desenchufar el equipo si aparece y conectar otro (hasta entonces los PIN antiguos pueden seguir abriendo). Api, worker y web juntos.
+
+## §340. Aviso de intentos de adivinar PIN (2027-01-01)
+
+Sin migración. Con 15 códigos rechazados en 10 minutos en una puerta con gateway, el equipo recibe un aviso (como mucho uno cada seis horas por puerta; se apaga con el interruptor de fallos repetidos). No bloquea la puerta. Api, worker y web juntos.
+
+## §341. Remesas SEPA sin la función (2027-01-01)
+
+Sin migración. Sin SEPA en el plan no se prepara la remesa automática; las ya creadas se pueden consultar, descargar, registrar y cancelar. Api, worker y web juntos.
+
+## §342. Funciones que un negocio deja de tener (2027-01-01)
+
+Sin migración. Sin control de accesos en el plan no se emite el PIN al firmar o pagar, salvo si el negocio tiene alguna puerta activa. Sin accesos, subidas de precio o impagos, lo ya creado se puede consultar y cerrar, pero no crear. El menú sigue ocultando esas secciones: se llega por los avisos o por la dirección. Api, worker y web juntos.
+
+## §343. Dos cambios a la vez en un contrato (2027-01-01)
+
+Sin migración. Firmar, finalizar, cancelar, pedir o anular una baja y aceptar una oferta comprueban, con el contrato bloqueado, que nadie lo ha cambiado; la segunda operación recibe «El contrato acaba de cambiar» y no hace nada. Api y worker juntos.

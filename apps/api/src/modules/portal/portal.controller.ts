@@ -350,7 +350,9 @@ export class PortalController {
     @Headers('authorization') auth: string | undefined,
     @Body() input: PortalRenewSessionDto,
   ): Promise<PortalSessionDto> {
-    const { customerId, tenantId, authTime } = await this.requirePortalSession(auth);
+    const { customerId, tenantId, authTime } = await this.requirePortalSession(auth, {
+      whileHeld: true,
+    });
     return this.portal.renewSession(tenantId, customerId, input.installedApp ?? false, authTime);
   }
 
@@ -664,7 +666,7 @@ export class PortalController {
   @Public()
   @Get('me/doors')
   async myDoors(@Headers('authorization') auth: string | undefined): Promise<PortalDoorDto[]> {
-    const { customerId, tenantId } = await this.requirePortalSession(auth);
+    const { customerId, tenantId } = await this.requirePortalSession(auth, { whileHeld: true });
     return this.accessVerify.listDoorsForCustomer(tenantId, customerId);
   }
 
@@ -677,7 +679,7 @@ export class PortalController {
     @Param('deviceId', new ParseUUIDPipe()) deviceId: string,
     @Req() req: Request,
   ): Promise<PortalOpenDoorResultDto> {
-    const { customerId, tenantId } = await this.requirePortalSession(auth);
+    const { customerId, tenantId } = await this.requirePortalSession(auth, { whileHeld: true });
     return this.accessVerify.openForCustomer({
       tenantId,
       customerId,
@@ -871,7 +873,7 @@ export class PortalController {
   async myAccess(
     @Headers('authorization') auth: string | undefined,
   ): Promise<PortalAccessCredentialDto[]> {
-    const { customerId, tenantId } = await this.requirePortalSession(auth);
+    const { customerId, tenantId } = await this.requirePortalSession(auth, { whileHeld: true });
     return this.access.listForPortal(tenantId, customerId);
   }
 
@@ -2011,6 +2013,7 @@ export class PortalController {
    */
   private async requirePortalSession(
     auth: string | undefined,
+    opts: { whileHeld?: boolean } = {},
   ): Promise<{ customerId: string; tenantId: string; authTime: number }> {
     if (!auth?.startsWith('Bearer ')) {
       throw new UnauthorizedException({
@@ -2018,6 +2021,6 @@ export class PortalController {
         message: 'Token requerido',
       });
     }
-    return this.portal.verifyPortalToken(auth.slice('Bearer '.length));
+    return this.portal.verifyPortalToken(auth.slice('Bearer '.length), opts);
   }
 }

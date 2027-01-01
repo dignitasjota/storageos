@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { render } from '@react-email/render';
 
 import { isRecoveryMode } from '../../common/recovery/recovery-mode';
+import { isStaging } from '../../common/staging/staging';
 
 import { EmailSuppressionsService } from './email-suppressions.service';
 import { PlatformEmailLogService } from './platform-email-log.service';
@@ -202,7 +203,12 @@ export class EmailService {
     }
     // Direcciones de ejemplo (inquilinos de la cuenta de demostración): no
     // existen, rebotarían y dañarían la reputación de la cuenta de envío.
-    if (process.env.NODE_ENV === 'production' && isReservedExampleAddress(args.to)) {
+    // (En staging sí: van al capturador, y todas son de ejemplo.)
+    if (
+      process.env.NODE_ENV === 'production' &&
+      !isStaging() &&
+      isReservedExampleAddress(args.to)
+    ) {
       return {
         providerMessageId: null,
         suppressed: 'No enviado: es una dirección de ejemplo',

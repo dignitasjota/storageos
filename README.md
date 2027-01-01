@@ -107,35 +107,34 @@ Ver `docs/DATA_MODEL.md` para detalles de RLS y el helper `withTenantContext`.
 
 ## Flujo de contribución (PR + gate de CI)
 
-`main` está protegida: solo avanza vía **Pull Request** y únicamente si el gate
-de smoke tests **`Smoke E2E (Playwright)`** está verde. Así, lo que despliega
-Portainer (que hace `pull` de `main`) nunca incluye un cambio que rompa el
-registro, la facturación, el panel admin o el widget.
+Los cambios van a **`develop`** (staging) y, cuando el dueño los da por buenos, de
+`develop` a **`main`** (producción). Las dos ramas están protegidas: solo avanzan vía
+**Pull Request** con la CI en verde. Todo el recorrido, en [`docs/STAGING.md`](docs/STAGING.md).
 
 ### Ciclo por cada cambio
 
 ```bash
-# 1. Rama nueva desde main
-git checkout main && git pull
+# 1. Rama nueva desde develop
+git checkout develop && git pull
 git checkout -b feat/lo-que-sea        # o fix/..., chore/...
 
 # 2. Commit(s) en la rama (Conventional Commits)
 git add -A
 git commit -m "feat: ..."
 
-# 3. Push de la RAMA (no de main)
+# 3. Push de la RAMA (no de develop ni main)
 git push -u origin feat/lo-que-sea
 ```
 
 Después, con la GitHub CLI (`gh`):
 
 ```bash
-gh pr create --fill --base main        # crea el PR con título/cuerpo del commit
+gh pr create --fill --base develop     # crea el PR con título/cuerpo del commit
 gh pr checks --watch                    # espera y muestra el gate en vivo (~3-5 min)
 gh pr merge --squash --delete-branch    # mergea cuando esté verde + borra la rama
 
 # 4. Sincroniza tu local
-git checkout main && git pull
+git checkout develop && git pull
 ```
 
 > Alternativa "fire-and-forget": `gh pr merge --squash --auto --delete-branch`
@@ -144,9 +143,8 @@ git checkout main && git pull
 
 ### Qué dispara el despliegue
 
-El merge a `main` es lo que mueve la rama → Portainer hace `pull` (igual que
-antes lo hacía el `push` directo). Si redespliegas a mano desde Portainer, lo
-haces **después del merge**. El gate garantiza que ese `main` está verde.
+Nada: GitHub publica las imágenes (`develop` → staging, `main` → producción) y el
+despliegue se hace **a mano** desde Portainer cuando han terminado de compilarse.
 
 ### Reglas de la branch protection (GitHub → Settings → Branches → `main`)
 

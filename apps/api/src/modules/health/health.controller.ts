@@ -5,6 +5,7 @@ import { Queue } from 'bullmq';
 import { appVersion } from '../../common/app-version';
 import { Public } from '../../common/decorators/public.decorator';
 import { isRecoveryMode } from '../../common/recovery/recovery-mode';
+import { isStaging } from '../../common/staging/staging';
 import { withTimeout } from '../../common/with-timeout';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { QUEUE_BILLING } from '../queues/queues.module';
@@ -80,6 +81,7 @@ export class HealthController {
       checks,
       // Visible a propósito: que nadie se deje el freno puesto.
       ...(isRecoveryMode() ? { recoveryMode: true } : {}),
+      ...(isStaging() ? { environment: 'staging' } : {}),
       timestamp: new Date().toISOString(),
     };
   }
