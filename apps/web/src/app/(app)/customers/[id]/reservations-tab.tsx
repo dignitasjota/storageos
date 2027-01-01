@@ -4,6 +4,7 @@ import { type ReservationDto } from '@storageos/shared';
 import { type ColumnDef } from '@tanstack/react-table';
 import Link from 'next/link';
 
+import { SectionError } from '@/components/dashboard/section-state';
 import { DataTable } from '@/components/data-table';
 import { ReservationStatusBadge } from '@/components/reservation-status-badge';
 import { useReservations } from '@/lib/customers/hooks';
@@ -49,6 +50,8 @@ export function CustomerReservationsTab({ customerId }: { customerId: string }) 
       cell: ({ row }) => <ReservationStatusBadge status={row.original.status} />,
     },
   ];
+
+  if (reservations.isError) return <SectionError onRetry={() => void reservations.refetch()} />;
 
   return (
     <DataTable

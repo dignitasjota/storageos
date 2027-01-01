@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 
+import { SectionError } from '@/components/dashboard/section-state';
 import { InvoiceStatusBadge } from '@/components/invoice-status-badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useInvoices } from '@/lib/billing/hooks';
@@ -23,6 +24,16 @@ export function ContractBillingTab({
   const a = account.data;
   // Los borradores no, salvo el primer pago (se emite, con su número, al cobrarse).
   const rows = (invoices.data ?? []).filter((i) => i.status !== 'draft' || i.issueOnPayment);
+  if (account.isError || invoices.isError) {
+    return (
+      <SectionError
+        onRetry={() => {
+          void account.refetch();
+          void invoices.refetch();
+        }}
+      />
+    );
+  }
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">

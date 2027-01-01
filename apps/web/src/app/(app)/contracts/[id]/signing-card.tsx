@@ -7,6 +7,7 @@ import { GeneralTermsCard } from './general-terms-card';
 
 import type { ContractSignatureDetailDto } from '@storageos/shared';
 
+import { SectionError } from '@/components/dashboard/section-state';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useHasPermission } from '@/lib/auth/hooks';
@@ -28,6 +29,7 @@ export function SigningCard({ contractId }: { contractId: string }) {
   const record = useContractSigning(contractId);
   const canWrite = useHasPermission('contracts:write');
 
+  if (record.isError) return <SectionError onRetry={() => void record.refetch()} />;
   if (record.isLoading || !record.data) {
     return (
       <div className="flex justify-center py-8">
