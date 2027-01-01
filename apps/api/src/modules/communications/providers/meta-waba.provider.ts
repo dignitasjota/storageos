@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import { whatsappId } from '../../../common/whatsapp-number';
 import { neverSent, WhatsappUncertainError } from '../../../common/whatsapp-uncertain';
 
 import {
@@ -98,7 +99,7 @@ export class MetaWabaProvider extends WhatsAppProvider {
 
 /** Número en formato que acepta Meta: dígitos con prefijo de país, sin símbolos. */
 function normalizePhone(to: string): string {
-  return to.replace(/[^\d]/g, '');
+  return whatsappId(to) ?? to.replace(/\D/g, '');
 }
 
 function buildTextPayload(args: SendWhatsAppArgs) {
