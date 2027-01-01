@@ -12,6 +12,7 @@ import {
   type BookingExpiredPayload,
   DOMAIN_EVENTS,
   type DomainEventPayload,
+  type InvoiceRefundedPayload,
 } from '../automations/domain-events';
 import { CommunicationsService } from '../communications/communications.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -314,7 +315,89 @@ export class ReferralsService {
 
   @OnEvent(DOMAIN_EVENTS.contract_ended, { async: true, promisify: true })
   async onContractEnded(payload: DomainEventPayload): Promise<void> {
-    if (payload.customerId) await this.cancelIfGone(payload.tenantId, payload.customerId);
+    if (!payload.customerId) return;
+    await this.cancelIfGone(payload.tenantId, payload.customerId);
+    await this.revokeIfRefunded(payload.tenantId, payload.customerId);
+  }
+
+  @OnEvent(DOMAIN_EVENTS.invoice_refunded, { async: true, promisify: true })
+  async onInvoiceRefunded(payload: InvoiceRefundedPayload): Promise<void> {
+    const invoice = await this.admin.invoice.findFirst({
+      where: { id: payload.invoiceId, tenantId: payload.tenantId },
+      select: { customerId: true },
+    });
+    if (invoice?.customerId) await this.revokeIfRefunded(payload.tenantId, invoice.customerId);
+  }
+
+  /**
+   * Al recomendado se le ha devuelto todo (desistimiento o reembolso): el premio
+   * que aún no se ha descontado se anula; si ya se descontó, no se reclama y se
+   * avisa al equipo.
+   */
+  private async revokeIfRefunded(tenantId: string, referredId: string): Promise<void> {
+    try {
+      const referral = await this.admin.referral.findFirst({
+        where: { tenantId, referredCustomerId: referredId, status: 'converted' },
+        select: {
+          id: true,
+          rewardValue: true,
+          rewardAppliedAt: true,
+          rewardAppliedAmount: true,
+        },
+      });
+      if (!referral) return;
+      const [refunded, stillPaid] = await Promise.all([
+        this.admin.invoice.count({
+          where: { tenantId, customerId: referredId, status: 'refunded' },
+        }),
+        this.admin.invoice.count({
+          where: {
+            tenantId,
+            customerId: referredId,
+            kind: 'invoice',
+            deletedAt: null,
+            total: { gt: 0 },
+            status: { in: ['paid', 'partially_refunded'] },
+            // Lo retenido al desistir (los días usados) no cuenta como cliente.
+            OR: [{ contractId: null }, { contract: { withdrawnAt: null } }],
+          },
+        }),
+      ]);
+      const withdrawn = await this.admin.contract.count({
+        where: { tenantId, customerId: referredId, withdrawnAt: { not: null } },
+      });
+      if (stillPaid > 0 || refunded + withdrawn === 0) return;
+      const applied = referral.rewardAppliedAt !== null || Number(referral.rewardAppliedAmount) > 0;
+      if (!applied) {
+        // Vuelve a poder convertirse si más adelante paga de nuevo.
+        await this.admin.referral.updateMany({
+          where: {
+            id: referral.id,
+            status: 'converted',
+            rewardAppliedAt: null,
+            rewardAppliedAmount: 0,
+          },
+          data: { status: 'cancelled', rewardType: null, rewardValue: null },
+        });
+        return;
+      }
+      if (referral.rewardValue === null) return;
+      const marked = await this.admin.referral.updateMany({
+        where: { id: referral.id, rewardSkippedReason: null },
+        data: { rewardSkippedReason: 'refunded_after_reward' },
+      });
+      if (marked.count === 0) return;
+      await this.notifications.create(tenantId, {
+        type: 'referral.refunded',
+        title: 'Se ha devuelto el pago de un recomendado',
+        body: 'El premio por recomendarlo ya estaba descontado: no se reclama solo, revísalo.',
+        link: '/referrals',
+      });
+    } catch (err) {
+      this.logger.warn(
+        `[referrals] no se pudo revisar el premio por ${referredId}: ${err instanceof Error ? err.message : err}`,
+      );
+    }
   }
 
   /**
