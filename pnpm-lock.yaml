@@ -346,8 +346,8 @@ importers:
         specifier: ^1.10.0
         version: 1.10.0(next@15.5.31(@opentelemetry/api@1.9.1)(@playwright/test@1.66.1)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))
       konva:
-        specifier: ^10.14.0
-        version: 10.14.0
+        specifier: 10.3.0
+        version: 10.3.0
       lucide-react:
         specifier: ^0.577.0
         version: 0.577.0(react@19.3.1)
@@ -373,8 +373,8 @@ importers:
         specifier: ^7.94.0
         version: 7.94.0(@types/react@19.3.4)(react@19.3.1)
       react-konva:
-        specifier: ^19.3.2
-        version: 19.3.2(@types/react@19.3.4)(konva@10.14.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: 19.2.4
+        version: 19.2.4(@types/react@19.3.4)(konva@10.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react-markdown:
         specifier: ^10.1.0
         version: 10.1.0(@types/react@19.3.4)(react@19.3.1)
@@ -4904,10 +4904,10 @@ packages:
     peerDependencies:
       '@types/react': '*'
 
-  '@types/react-reconciler@0.34.0':
+  '@types/react-reconciler@0.33.1':
     resolution:
       {
-        integrity: sha512-zVDzX0Fk1XgDP2IutTpSrxd57jwOHlX3rlPrFz68Sc+06tpgOFRlqSUK2ZiqQeQXqnIfUb2cfJQUupXBKy498w==,
+        integrity: sha512-0kF59ji2mKuHUd5wytHSpmORybMYVerJvq0K10pz9ZFoOlJ3e+w1LBjLshWpCrokeyQOioRodNbO4PH4ddvRfg==,
       }
     peerDependencies:
       '@types/react': '*'
@@ -8888,22 +8888,11 @@ packages:
       }
     engines: { node: '>=6' }
 
-  konva@10.14.0:
+  konva@10.3.0:
     resolution:
       {
-        integrity: sha512-D7ap6uop/JQ2HEPUK2MvQB8oky+YPknzE7RbsTNGIz/PSV+2S8Hba3R8Z/sU7VujOqdd3jc2WucfHTfGsztnPQ==,
+        integrity: sha512-gt19K2gzY4lHbnkvsku7eSmB+A9PTS2jG4F9coBMsdjM1UKfJNxJbDbXVpeCW1wjEGRwBD3nBamcHnqJhAeKlg==,
       }
-    peerDependencies:
-      '@napi-rs/canvas': ^1.1.0
-      canvas: ^3.0.0
-      skia-canvas: ^3.0.0 || ^4.0.0
-    peerDependenciesMeta:
-      '@napi-rs/canvas':
-        optional: true
-      canvas:
-        optional: true
-      skia-canvas:
-        optional: true
 
   lazystream@1.0.1:
     resolution:
@@ -10753,15 +10742,15 @@ packages:
         integrity: sha512-/LLMVyas0ljjAtoYiPqYiL8VWXzUUdThrmU5+n20DZv+a+ClRoevUzw5JxU+Ieh5/c87ytoTBV9G1FiKfNJdmg==,
       }
 
-  react-konva@19.3.2:
+  react-konva@19.2.4:
     resolution:
       {
-        integrity: sha512-Uv0xlWoRSCByHinqs/03SFL8E28fYbe59sQ+2EJpwa1O4Zlz0+T+8DaKwlma9C2rkYwYj6j8eHD41F5oJafagg==,
+        integrity: sha512-AjRT4CwGprm/DV7fTXAjLCjYgNKZlwL+ghhw1pb1RSL7E0BKOlXeiiUSfF/ajd7OdSJOhkf9iuVUNlFk1PvlzQ==,
       }
     peerDependencies:
       konva: ^8.0.1 || ^7.2.5 || ^9.0.0 || ^10.0.0
-      react: ^19.3.0
-      react-dom: ^19.3.0
+      react: ^19.2.0
+      react-dom: ^19.2.0
 
   react-markdown@10.1.0:
     resolution:
@@ -10778,14 +10767,14 @@ packages:
         integrity: sha512-I42jl7L3Ze6kZaq+7zXWSunBa3b1on5yfvUW6Eo/3fFOj6dZ5Bqmcd264nJbTK/gn1HjjILAjSwnZbV4RpSaNQ==,
       }
 
-  react-reconciler@0.34.0:
+  react-reconciler@0.33.0:
     resolution:
       {
-        integrity: sha512-eVibvB1fc9j5Qf1KRkiM3GzRPBdjg2P6G6QV2f3P6Eb3OGMxRBhdg2rrUwjbV5JrQaJj8nOa8uajmmJA5tJWjQ==,
+        integrity: sha512-KetWRytFv1epdpJc3J4G75I4WrplZE5jOL7Yq0p34+OVOKF4Se7WrdIdVC45XsSSmUTlht2FM/fM1FZb1mfQeA==,
       }
     engines: { node: '>=0.10.0' }
     peerDependencies:
-      react: ^19.3.0
+      react: ^19.2.0
 
   react-redux@9.3.3:
     resolution:
@@ -11196,6 +11185,12 @@ packages:
         integrity: sha512-5LBh1Tls8c9xgGjw3QrMwETmTMVk0oFgvrFSvWx62llR2hcEInrKNZ2GZCCuuy2lvWrdl5jhbpeqc5hRYKFOcw==,
       }
     engines: { node: '>=10' }
+
+  scheduler@0.27.0:
+    resolution:
+      {
+        integrity: sha512-eNv+WrVbKu1f3vbYJT/xtiF5syA5HPIMtf9IgY/nKg0sWqzAUEvqY/xm7OcZc/qafLx/iO9FgOmeSAp4v5ti/Q==,
+      }
 
   scheduler@0.28.0:
     resolution:
@@ -15791,7 +15786,7 @@ snapshots:
     dependencies:
       '@types/react': 19.3.4
 
-  '@types/react-reconciler@0.34.0(@types/react@19.3.4)':
+  '@types/react-reconciler@0.33.1(@types/react@19.3.4)':
     dependencies:
       '@types/react': 19.3.4
 
@@ -18650,7 +18645,7 @@ snapshots:
 
   kleur@3.0.3: {}
 
-  konva@10.14.0: {}
+  konva@10.3.0: {}
 
   lazystream@1.0.1:
     dependencies:
@@ -19875,15 +19870,15 @@ snapshots:
 
   react-is@18.3.1: {}
 
-  react-konva@19.3.2(@types/react@19.3.4)(konva@10.14.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  react-konva@19.2.4(@types/react@19.3.4)(konva@10.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
-      '@types/react-reconciler': 0.34.0(@types/react@19.3.4)
+      '@types/react-reconciler': 0.33.1(@types/react@19.3.4)
       its-fine: 2.1.1(@types/react@19.3.4)(react@19.3.1)
-      konva: 10.14.0
+      konva: 10.3.0
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
-      react-reconciler: 0.34.0(react@19.3.1)
-      scheduler: 0.28.0
+      react-reconciler: 0.33.0(react@19.3.1)
+      scheduler: 0.27.0
     transitivePeerDependencies:
       - '@types/react'
 
@@ -19909,10 +19904,10 @@ snapshots:
     dependencies:
       fast-deep-equal: 2.0.1
 
-  react-reconciler@0.34.0(react@19.3.1):
+  react-reconciler@0.33.0(react@19.3.1):
     dependencies:
       react: 19.3.1
-      scheduler: 0.28.0
+      scheduler: 0.27.0
 
   react-redux@9.3.3(@types/react@19.3.4)(react@19.3.1)(redux@5.0.1):
     dependencies:
@@ -20223,6 +20218,8 @@ snapshots:
   saxes@5.0.1:
     dependencies:
       xmlchars: 2.2.0
+
+  scheduler@0.27.0: {}
 
   scheduler@0.28.0: {}
 
