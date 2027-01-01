@@ -16,6 +16,7 @@ import { AuthModule } from '../../api/src/modules/auth/auth.module';
 import { AutomationsModule } from '../../api/src/modules/automations/automations.module';
 import { BillingModule } from '../../api/src/modules/billing/billing.module';
 import { BlogScheduleModule } from '../../api/src/modules/blog/blog-schedule.module';
+import { CollectionsOpsModule } from '../../api/src/modules/collections-ops/collections-ops.module';
 import { CommunicationsModule } from '../../api/src/modules/communications/communications.module';
 import { ContractsModule } from '../../api/src/modules/contracts/contracts.module';
 import { CustomerEmailsModule } from '../../api/src/modules/customer-emails/customer-emails.module';
@@ -37,6 +38,7 @@ import { OperationsModule } from '../../api/src/modules/operations/operations.mo
 import { PaymentsModule } from '../../api/src/modules/payments/payments.module';
 import { PlanLimitsModule } from '../../api/src/modules/plan-limits/plan-limits.module';
 import { ProductUpdatesDigestModule } from '../../api/src/modules/product-updates/product-updates-digest.module';
+import { ProductsModule } from '../../api/src/modules/products/products.module';
 import { PushModule } from '../../api/src/modules/push/push.module';
 import { QueuesModule } from '../../api/src/modules/queues/queues.module';
 import { RealtimeModule } from '../../api/src/modules/realtime/realtime.module';
@@ -198,6 +200,10 @@ import type { Options as PinoHttpOptions } from 'pino-http';
     BlogScheduleModule,
     // ProductUpdatesDigestModule: resumen mensual de «Novedades» por correo (día 2).
     ProductUpdatesDigestModule,
+    // Sin tareas propias: sus oyentes (factura pagada o anulada) deben estar
+    // también aquí, porque el worker cobra y anula.
+    ProductsModule,
+    CollectionsOpsModule,
     // HelpImagesCleanupModule: borra las imágenes de guías subidas y nunca guardadas.
     HelpImagesCleanupModule,
   ],

@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 
+import { isStaging } from '../../../common/staging/staging';
 import {
   PlatformEmailSettingsService,
   type EmailProviderKey,
@@ -39,6 +40,8 @@ export class RoutingEmailProvider extends EmailProvider {
   }
 
   async send(args: SendEmailArgs): Promise<SendEmailResult> {
+    // En staging todo va al capturador, diga lo que diga el panel.
+    if (isStaging()) return { ...(await this.smtp.send(args)), provider: 'smtp' };
     const configured = await this.settings.sendOrder(args.forceProvider);
     const order = args.forceProvider ? configured : await this.forSender(configured, args);
     const errors: { key: EmailProviderKey; message: string }[] = [];

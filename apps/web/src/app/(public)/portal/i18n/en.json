@@ -29,7 +29,7 @@
       "missingFields": "Enter the company and email.",
       "forgotSuccess": "If that email belongs to a customer, we've sent you a link to set or change your password. Check your spam folder too.",
       "unavailableTitle": "Customer area temporarily unavailable",
-      "unavailableBody": "{tenantName}'s customer area is not available right now. Your access to the storage units keeps working as usual.",
+      "unavailableBody": "{tenantName}'s customer area is not available right now. You can sign in to open the door and see your code.",
       "unavailableContact": "For anything you need, please contact the business directly:",
       "iosAppLinkHint": "In the iPhone app, the email link opens in Safari and won't sign you in to the app. Sign in with your password; if you don't have one yet, request it below under “Forgot your password or don't have one yet?”."
     },
@@ -1121,6 +1121,13 @@
         "send": "Alert the team",
         "sent": "Alert sent. You will find it under Issues.",
         "error": "The alert could not be sent"
+      },
+      "limited": {
+        "title": "Access only",
+        "body": "{tenantName}'s customer area is not available right now. You can still open the door and see your code.",
+        "noCodes": "You don't have a code. Cards and keys keep working as usual.",
+        "loadFailed": "We couldn't load your code. Please try again.",
+        "logout": "Sign out"
       }
     },
     "gocardless": {

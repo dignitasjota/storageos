@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { stagingProblems } from '../../common/staging/staging';
 import { envSchema } from '../env.schema';
 
 /**
@@ -26,16 +27,19 @@ const NOT_CONFIGURABLE = new Set([
   'SOCIAL_MODE',
   'AD_CONVERSIONS_MODE',
   'GA4_MP_MODE',
+  // Solo en staging (`docker-compose.staging.yml`): en producción no se definen.
+  'APP_ENV',
+  'STAGING_ALLOWED_HOSTS',
 ]);
 
-const compose = readFileSync(
-  join(__dirname, '../../../../../docker-compose.portainer.yml'),
-  'utf8',
-);
-const block = compose.slice(compose.indexOf('x-app-env:'), compose.indexOf('\nservices:'));
-const passed = new Map(
-  [...block.matchAll(/^ {2}([A-Z][A-Z0-9_]+): (.*)$/gm)].map((m) => [m[1]!, m[2]!]),
-);
+const root = join(__dirname, '../../../../..');
+
+function appEnv(file: string): Map<string, string> {
+  const compose = readFileSync(join(root, file), 'utf8');
+  const block = compose.slice(compose.indexOf('x-app-env:'), compose.indexOf('\nx-logging:'));
+  return new Map([...block.matchAll(/^ {2}([A-Z][A-Z0-9_]+): (.*)$/gm)].map((m) => [m[1]!, m[2]!]));
+}
+const passed = appEnv('docker-compose.portainer.yml');
 const schema = (envSchema as unknown as { _def: { schema: { shape: Record<string, unknown> } } })
   ._def.schema.shape;
 
@@ -72,5 +76,45 @@ describe('variables del API en el compose de producción', () => {
     });
     const parsed = envSchema.safeParse(env);
     expect(parsed.error?.issues ?? []).toEqual([]);
+  });
+});
+
+describe('compose de staging', () => {
+  const staging = appEnv('docker-compose.staging.yml');
+
+  it('arranca con las obligatorias y pasa el control de staging', () => {
+    const env: Record<string, string> = {};
+    // `${X:?mensaje}` = obligatoria, sin valor por defecto.
+    for (const [key, value] of staging) {
+      const required = /^\$\{[A-Z0-9_]+:\?[^}]*\}$/.test(value);
+      env[key] = required
+        ? 'x'.repeat(40)
+        : withoutVariables(value.replace(/\$\{[A-Z0-9_]+:\?[^}]*\}/g, 'x'));
+    }
+    env.MASTER_ENCRYPTION_KEY = Buffer.alloc(32).toString('base64');
+    expect(stagingProblems(env as NodeJS.ProcessEnv)).toEqual([]);
+    expect(envSchema.safeParse(env).error?.issues ?? []).toEqual([]);
+  });
+
+  it('usa las mismas direcciones que la web que compila la CI', () => {
+    const workflow = readFileSync(join(root, '.github/workflows/images-build.yml'), 'utf8');
+    for (const key of ['API_BASE_URL', 'WEB_BASE_URL', 'MINIO_PUBLIC_URL']) {
+      expect(workflow).toContain(`'${staging.get(key)}'`);
+    }
+  });
+
+  it('no comparte volúmenes, redes ni nombres de servicio con producción', () => {
+    const names = (file: string) => {
+      const text = readFileSync(join(root, file), 'utf8');
+      const services = text.slice(text.indexOf('\nservices:'), text.indexOf('\nnetworks:'));
+      return new Set(
+        [
+          ...text.matchAll(/^ {4}name: (\S+)$/gm),
+          ...services.matchAll(/^ {2}([a-z][a-z-]+):$/gm),
+        ].map((m) => m[1]!),
+      );
+    };
+    const production = names('docker-compose.portainer.yml');
+    expect([...names('docker-compose.staging.yml')].filter((n) => production.has(n))).toEqual([]);
   });
 });

@@ -37,6 +37,7 @@ import { ApiError } from '@/lib/auth/api';
 import { useHasPermission } from '@/lib/auth/hooks';
 import { useFacilities } from '@/lib/facilities/hooks';
 import { formatDateTime } from '@/lib/format';
+import { useUsers } from '@/lib/users/hooks';
 
 const KINDS: Record<AccessHolderKindValue, string> = {
   supplier: 'Proveedor',
@@ -197,6 +198,9 @@ function TemporaryDialog({
   const facilities = useFacilities();
   const [holderName, setHolderName] = useState('');
   const [holderKind, setHolderKind] = useState<AccessHolderKindValue>('supplier');
+  const [userId, setUserId] = useState('');
+  const users = useUsers();
+  const team = (users.data ?? []).filter((u) => u.isActive);
   const [facilityIds, setFacilityIds] = useState<string[]>([]);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -207,6 +211,7 @@ function TemporaryDialog({
       const dto = await create.mutateAsync({
         holderName: holderName.trim(),
         holderKind,
+        ...(holderKind === 'staff' && userId ? { userId } : {}),
         method: 'pin',
         allowedFacilityIds: facilityIds,
         allowedUnitIds: [],
@@ -262,6 +267,33 @@ function TemporaryDialog({
               </SelectContent>
             </Select>
           </div>
+          {holderKind === 'staff' && team.length > 0 && (
+            <div className="space-y-1.5">
+              <Label>Usuario del equipo (opcional)</Label>
+              <Select
+                value={userId}
+                onValueChange={(v) => {
+                  setUserId(v);
+                  const user = team.find((u) => u.id === v);
+                  if (user) setHolderName(user.fullName);
+                }}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Elige para retirarlo al desactivarlo" />
+                </SelectTrigger>
+                <SelectContent>
+                  {team.map((u) => (
+                    <SelectItem key={u.id} value={u.id}>
+                      {u.fullName}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                Si desactivas a ese usuario, este acceso se retira solo.
+              </p>
+            </div>
+          )}
           <div className="space-y-1.5">
             <Label>Locales</Label>
             <div className="space-y-1.5 rounded-md border p-2">

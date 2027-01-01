@@ -60,6 +60,8 @@ storageos/
 │   ├── shared/        # Schemas Zod + tipos compartidos (auth, users, invitations, 2fa, ...)
 │   └── ui/            # Componentes UI compartidos (placeholder, shadcn vive en apps/web/src/components/ui/)
 ├── docker-compose.yml    # Servicios dev: postgres, redis, minio, mailpit (los buckets los crea el api al arrancar)
+├── docker-compose.portainer.yml  # Producción (Portainer)
+├── docker-compose.staging.yml    # Staging (Portainer, docs/STAGING.md)
 ├── docker-compose.prod.yml  # Placeholder (Fase 8)
 ├── docs/              # ARCHITECTURE, DATA_MODEL, ROADMAP, API, DEPLOYMENT
 ├── CLAUDE.md          # Este archivo
@@ -95,7 +97,7 @@ Los apps separados `portal/` (inquilino final) y `admin/` (super admin) están p
 - Tests: Jest para unit, Supertest para e2e backend, Playwright para e2e frontend.
 - **Configuración del panel del tenant**: toda página nueva de ajustes se añade a `apps/web/src/app/(app)/settings/settings-nav.ts` en su grupo (con descripción y permiso), no como pestaña suelta. Los ajustes propios de un módulo pueden vivir en su página, pero se enlazan en `MODULE_SETTINGS` para que aparezcan en el inicio de Configuración.
 - Commits: **Conventional Commits** (`feat:`, `fix:`, `chore:`, `refactor:`...).
-- Branches: `main` está protegida (branch protection) — solo avanza vía **Pull Request** con el gate `Smoke E2E (Playwright)` en verde. El flujo por cambio es rama `feat/...`|`fix/...`|`chore/...` → push de la rama → PR → merge cuando el gate pase (cheat-sheet en `README.md` → "Flujo de contribución"). El merge a `main` publica las imágenes nuevas; después hay que redesplegar el stack a mano desde Portainer (ver siguiente punto).
+- Branches (2026-12-31, `docs/STAGING.md`): rama `feat/...`|`fix/...`|`chore/...` desde **`develop`** → PR a `develop` → se fusiona con la CI en verde y publica las imágenes de **staging** (`develop`). El dueño despliega staging desde Portainer y prueba; **solo cuando lo dice** se abre la PR de `develop` a **`main`** (merge commit, nunca squash), que publica las de **producción** (`latest`). A `main` no se llega desde otra rama salvo `hotfix/...`. Un proveedor externo nuevo necesita su simulador en `common/staging/staging.ts`.
 - **Despliegue (2026-11-12):** las imágenes de api, worker y web las compila GitHub Actions (`.github/workflows/images.yml`) en cada push a `main` y las sube a `ghcr.io/dignitasjota/storageos-<servicio>` (`latest` y `sha-<commit>`); la web hornea las URL públicas desde las **variables del repositorio** (`NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SITE_URL`, `MINIO_PUBLIC_URL`). `docker-compose.portainer.yml` usa `image:` con `pull_policy: always` (variable `IMAGE_TAG` para volver a una versión) y el servidor **no compila nada** (compilar 5 imágenes a la vez en el CX22 de 4 GB lo dejó sin memoria y tumbó la web el 12-11). **Desde el 2026-11-29 (#1041) no hay redespliegue automático**: se quitó `deploy.yml` (sin el secreto del webhook terminaba en verde sin desplegar nada), así que tras cada merge hay que pulsar «Update the stack» (con «Re-pull image») en Portainer. **Regla**: un servicio nuevo del stack que use código propio necesita su imagen en `images.yml`; una variable `NEXT_PUBLIC_*` nueva, su variable de repositorio y su `build_args`. Detalle en `docs/DEPLOYMENT.md §6B, §6C y §124`.
 
 ## Seguridad
@@ -123,6 +125,7 @@ Los apps separados `portal/` (inquilino final) y `admin/` (super admin) están p
 - `docs/ROADMAP.md` — fases del proyecto y MVP.
 - `docs/API.md` — convenciones de la API REST.
 - `docs/DEPLOYMENT.md` — cómo desplegar en el VPS.
+- `docs/STAGING.md` — staging, paso a producción y vuelta atrás.
 
 ## Cómo trabajar conmigo (el desarrollador)
 

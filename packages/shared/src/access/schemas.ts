@@ -274,6 +274,8 @@ export const CreateTemporaryAccessSchema = z
   .object({
     holderName: z.string().trim().min(2).max(120),
     holderKind: AccessHolderKindEnum,
+    /** De qué usuario del equipo es: se retira al desactivarlo. */
+    userId: z.string().uuid().optional(),
     method: z.enum(['pin', 'rfid']).default('pin'),
     pin: z
       .string()

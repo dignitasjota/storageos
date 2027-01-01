@@ -29,7 +29,10 @@ import {
   type AuthenticatedUser,
   CurrentUser,
 } from '../../common/decorators/current-user.decorator';
-import { RequireFeature } from '../../common/decorators/require-feature.decorator';
+import {
+  AllowWithoutFeature,
+  RequireFeature,
+} from '../../common/decorators/require-feature.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 
 import { RentIncreasesService } from './rent-increases.service';
@@ -46,6 +49,7 @@ export class RentIncreasesController {
   constructor(private readonly service: RentIncreasesService) {}
 
   @RequirePermission('contracts:read')
+  @AllowWithoutFeature()
   @Get()
   list(@CurrentUser() user: AuthenticatedUser): Promise<RentIncreaseDto[]> {
     return this.service.list(user.tenantId, user.facilityScope ?? null);
@@ -107,6 +111,7 @@ export class RentIncreasesController {
   }
 
   @RequirePermission('contracts:read')
+  @AllowWithoutFeature()
   @Get(':id')
   detail(
     @CurrentUser() user: AuthenticatedUser,
@@ -152,6 +157,7 @@ export class RentIncreasesController {
 
   /** Lo que ha dado: ingreso de verdad y bajas desde el aviso. */
   @RequirePermission('contracts:read')
+  @AllowWithoutFeature()
   @Get(':id/results')
   results(
     @CurrentUser() user: AuthenticatedUser,
@@ -162,6 +168,7 @@ export class RentIncreasesController {
 
   /** Quita un contrato de una subida sin aplicar (se le avisa si ya tenía el aviso). */
   @RequirePermission('contracts:manage')
+  @AllowWithoutFeature()
   @Post(':id/items/:itemId/remove')
   @HttpCode(HttpStatus.OK)
   removeItem(
@@ -196,6 +203,7 @@ export class RentIncreasesController {
   }
 
   @RequirePermission('contracts:manage')
+  @AllowWithoutFeature()
   @Post(':id/cancel')
   @HttpCode(HttpStatus.OK)
   cancel(

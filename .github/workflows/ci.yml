@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
-    branches: [main]
+    branches: [main, develop]
 
 # Cancela ejecuciones obsoletas cuando se pushea sobre la misma rama/PR.
 # El token de los trabajos solo lee el repositorio.
@@ -160,17 +160,24 @@ jobs:
           DATABASE_URL: ${{ env.DATABASE_ADMIN_URL }}
 
       # `migration-rules.test.ts` exige que las migraciones nuevas vayan después
-      # de la última de `main`.
-      - name: Traer main para comparar las migraciones
-        run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+      # de la última de la rama a la que va la PR.
+      - name: Traer la rama de destino para comparar las migraciones
+        env:
+          BASE: ${{ github.base_ref || 'main' }}
+        run: git fetch --no-tags --depth=1 origin "+refs/heads/${BASE}:refs/remotes/origin/${BASE}"
 
       - name: Run Vitest
         # Vitest necesita `DATABASE_URL` apuntando al rol admin (storageos);
         # `tests/setup.ts` deriva `DATABASE_URL_APP` reemplazando el rol.
         env:
           DATABASE_URL: ${{ env.DATABASE_ADMIN_URL }}
-          MIGRATIONS_BASE_REF: origin/main
+          MIGRATIONS_BASE_REF: origin/${{ github.base_ref || 'main' }}
         run: pnpm -F @storageos/database test
+
+      # Una migración nueva puede romper la anonimización de staging (docs/STAGING.md). Deja
+      # esta base anonimizada: por eso va después de las demás pruebas.
+      - name: Anonimización de staging
+        run: sh scripts/staging/test.sh "${DATABASE_ADMIN_URL%%\?*}"
 
       - name: Run Vitest (shared — lógica pura, sin BD)
         run: pnpm -F @storageos/shared test

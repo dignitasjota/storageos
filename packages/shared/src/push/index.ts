@@ -108,6 +108,7 @@ export const STAFF_PUSH_TYPES: Record<string, string> = {
   'access.door_tamper': 'Alarma antisabotaje en una controladora',
   'access.door_duress': 'Se ha tecleado un código de coacción',
   'access.improper_entry': 'Ha entrado alguien con un código que ya no valía',
+  'access.door_bruteforce': 'Muchos códigos rechazados en una puerta',
   'business_reminder.due': 'Se acerca un vencimiento del negocio',
   'unit.cession_expiring': 'Vence pronto la cesión de un trastero',
   'unit.cession_expired': 'Ha vencido la cesión de un trastero',

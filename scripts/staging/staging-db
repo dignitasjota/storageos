@@ -1,0 +1,166 @@
+#!/bin/sh
+# Datos de staging. Solo lo usan los servicios de docker-compose.staging.yml; se niega a
+# actuar sobre cualquier base que no lleve su marca. Ver docs/STAGING.md.
+#
+#   staging-db roles               contraseñas y permisos (lo hace cada despliegue)
+#   staging-db gate                ¿está anonimizada? Si no, el despliegue se detiene
+#   staging-db anonymize           anonimiza la base actual (con API y worker parados)
+#   staging-db refresh <fichero>   carga otra copia (.dump o .dump.gpg); el siguiente
+#                                  despliegue la migra, la anonimiza y la comprueba
+#   staging-db check               repite las comprobaciones
+set -eu
+here="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+log() { printf '[staging] %s\n' "$*"; }
+die() { log "ERROR: $*" >&2; exit 1; }
+
+[ "${APP_ENV:-}" = staging ] || die 'APP_ENV no es staging: esto no es el entorno de staging'
+: "${PGUSER:?}" "${PGDATABASE:?}" "${PGHOST:?}" "${POSTGRES_APP_USER:?}"
+case "$PGHOST" in
+  *staging*) ;;
+  *) die "PGHOST=$PGHOST no es el PostgreSQL de staging" ;;
+esac
+KEEP_SLUG="${STAGING_KEEP_SLUG:-guardalo}"
+db="$PGDATABASE"
+
+sql() { psql -X -q -v ON_ERROR_STOP=1 "$@"; }
+value() { psql -X -q -t -A -v ON_ERROR_STOP=1 -d "$db" -c "$1"; }
+
+# La marca va atada a este servidor: en otro no vale.
+mark() {
+  sql -d "$1" >/dev/null <<'SQL'
+SET client_min_messages = warning;
+CREATE SCHEMA IF NOT EXISTS staging;
+CREATE TABLE IF NOT EXISTS staging.environment (
+  only_one boolean PRIMARY KEY DEFAULT true CHECK (only_one),
+  system_identifier bigint NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  before jsonb,
+  -- La ha cargado `refresh`: el siguiente despliegue la anonimiza sin más permisos.
+  pending boolean NOT NULL DEFAULT false,
+  anonymized_at timestamptz
+);
+INSERT INTO staging.environment (system_identifier)
+  SELECT system_identifier FROM pg_control_system()
+  ON CONFLICT (only_one) DO UPDATE SET system_identifier = EXCLUDED.system_identifier,
+    -- Traída de otro servidor: hay que volver a anonimizar.
+    anonymized_at = CASE WHEN staging.environment.system_identifier = EXCLUDED.system_identifier
+      THEN staging.environment.anonymized_at END;
+SQL
+}
+
+grants() {
+  sql -d "$1" -v db="$1" -v app="$POSTGRES_APP_USER" >/dev/null <<'SQL'
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS btree_gist;
+GRANT CONNECT ON DATABASE :"db" TO :"app";
+GRANT USAGE ON SCHEMA public TO :"app";
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO :"app";
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO :"app";
+SQL
+}
+
+privileges() {
+  sql -d "$1" -v app="$POSTGRES_APP_USER" >/dev/null <<'SQL'
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO :"app";
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO :"app";
+SQL
+  # Lo que las migraciones le retiran (tablas de la plataforma).
+  sql -d "$1" -f "$here/../app-role-privileges.sql" >/dev/null
+}
+
+anonymize() { # <base> [recién restaurada]
+  log "anonimizando $1 (se conserva reconocible: $KEEP_SLUG)"
+  PGOPTIONS="-c staging.confirm=$1 -c staging.just_restored=${2:-no} -c client_min_messages=warning" \
+    sql -d "$1" -v keep_slug="$KEEP_SLUG" -f "$here/anonymize.sql"
+}
+
+case "${1:-}" in
+  roles)
+    # Entra por el socket del propio PostgreSQL (volumen compartido): así las contraseñas
+    # nuevas valen también para un volumen que se creó con otras.
+    PGHOST="${PGSOCKET:?}"; export PGHOST
+    : "${POSTGRES_PASSWORD:?}" "${POSTGRES_APP_PASSWORD:?}"
+    marked="$(value "SELECT to_regclass('staging.environment') IS NOT NULL")"
+    if [ "$marked" = f ] && [ "$(value "SELECT to_regclass('public.sessions') IS NOT NULL")" = t ]; then
+      recent="$(value "SELECT COALESCE(max(last_used_at) > now() - interval '10 minutes', false) FROM sessions")"
+      [ "$recent" = f ] || die 'esta base se ha usado hace menos de 10 minutos: parece la de producción. No se toca'
+    fi
+    sql -d "$db" -v app="$POSTGRES_APP_USER" -v pass="$POSTGRES_APP_PASSWORD" \
+      -v owner="$PGUSER" -v owner_pass="$POSTGRES_PASSWORD" >/dev/null <<'SQL'
+SELECT format('CREATE ROLE %I LOGIN', :'app') WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'app') \gexec
+ALTER ROLE :"app" WITH LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD :'pass';
+ALTER ROLE :"owner" WITH PASSWORD :'owner_pass';
+SQL
+    grants "$db"
+    mark "$db"
+    if [ "$(value "SELECT to_regclass('public._prisma_migrations') IS NOT NULL")" = t ]; then privileges "$db"; fi
+    log 'contraseñas y permisos al día'
+    ;;
+  gate)
+    done_at="$(value "SELECT COALESCE(anonymized_at::text, '') FROM staging.environment")"
+    pending="$(value 'SELECT pending FROM staging.environment')"
+    if [ -z "$done_at" ] && [ "$pending" = t ]; then
+      anonymize "$db" yes
+      done_at=ahora
+    elif [ -z "$done_at" ] && [ "${STAGING_ANONYMIZE:-}" = "$db" ]; then
+      anonymize "$db"
+      done_at=ahora
+    fi
+    [ -n "$done_at" ] || die "la base $db tiene datos SIN anonimizar y staging no arranca con ellos. Pon STAGING_ANONYMIZE=$db en las variables del stack y vuelve a desplegar"
+    log "datos anonimizados ($done_at)"
+    ;;
+  anonymize)
+    anonymize "$db"
+    log 'hecho. Pulsa «Update the stack» para crear los usuarios de prueba'
+    ;;
+  check)
+    PGOPTIONS='-c client_min_messages=warning' sql -d "$db" -f "$here/checks.sql"
+    ;;
+  refresh)
+    file="${2:-}"
+    [ -f "$file" ] || die 'uso: staging-db refresh <fichero .dump o .dump.gpg>'
+    busy="$(PGDATABASE=postgres psql -X -q -t -A -v db="$db" <<'SQL'
+SELECT count(*) FROM pg_stat_activity WHERE datname = :'db' AND backend_type = 'client backend';
+SQL
+)"
+    [ "$busy" = 0 ] || die 'para antes staging-api y staging-worker en Portainer'
+    new="${db}_new"; old="${db}_old"
+    # Aparte, y se borra ante cualquier fallo: la base actual no se toca hasta el final.
+    ok=''
+    trap '[ -n "$ok" ] || dropdb --if-exists --force --maintenance-db=postgres "$new" || true' EXIT
+    trap 'exit 130' INT TERM
+    dropdb --if-exists --force --maintenance-db=postgres "$new"
+    createdb --maintenance-db=postgres "$new"
+    sql -d "$new" -c 'SET client_min_messages = warning' -c 'CREATE EXTENSION IF NOT EXISTS pgcrypto' \
+      -c 'CREATE EXTENSION IF NOT EXISTS btree_gist' >/dev/null
+    log "cargando la copia en $new"
+    case "$file" in
+      *.gpg)
+        printf 'Contraseña de la copia (no se guarda ni se ve): ' >&2
+        stty -echo 2>/dev/null || true; read -r pass; stty echo 2>/dev/null || true; echo >&2
+        # Sin fichero intermedio descifrado.
+        gpg --batch --quiet --no-symkey-cache --pinentry-mode loopback --passphrase-fd 3 --decrypt "$file" 3<<PASS |
+$pass
+PASS
+          pg_restore --no-owner --no-privileges --exit-on-error -d "$new"
+        ;;
+      *) pg_restore --no-owner --no-privileges --exit-on-error -d "$new" "$file" ;;
+    esac
+    [ "$(psql -X -q -t -A -d "$new" -c 'SELECT count(*) > 0 FROM tenants')" = t ] || die 'la copia no tiene negocios'
+    # Sin permisos para la aplicación hasta el siguiente despliegue: aún son datos reales.
+    mark "$new"
+    sql -d "$new" -c 'UPDATE staging.environment SET pending = true, anonymized_at = NULL' >/dev/null
+    dropdb --if-exists --force --maintenance-db=postgres "$old"
+    sql -d postgres -v db="$db" -v new="$new" -v old="$old" >/dev/null <<'SQL'
+BEGIN;
+ALTER DATABASE :"db" RENAME TO :"old";
+ALTER DATABASE :"new" RENAME TO :"db";
+COMMIT;
+SQL
+    ok=1
+    log "cargada. La anterior queda en $old (la borra el siguiente refresco)"
+    log "AHORA: borra $file, vacía Redis (docs/STAGING.md) y pulsa «Update the stack», que la anonimiza"
+    ;;
+  *) sed -n '2,11p' "$0"; exit 2 ;;
+esac

@@ -106,7 +106,7 @@ describe('Portal: documentos del inquilino (KYC) (e2e)', () => {
     expect(bad.body.code).toBe('invalid_file_url');
   });
 
-  it('un tenant suspendido no puede operar desde el portal (401 account_unavailable)', async () => {
+  it('un tenant suspendido no puede operar desde el portal (403 account_unavailable)', async () => {
     const owner = await registerVerifiedUser(app, 'psusp');
     const email = `psusp-${Date.now()}@e2e.local`;
     await createCustomer(app, owner.accessToken, { email });
@@ -121,10 +121,19 @@ describe('Portal: documentos del inquilino (KYC) (e2e)', () => {
     const tenant = await admin.tenant.findUnique({ where: { slug: owner.slug } });
     await admin.tenant.update({ where: { id: tenant!.id }, data: { status: 'suspended' } });
 
-    // La sesión deja de valer en todo el portal (401: el portal vuelve a la
-    // pantalla de acceso con el motivo).
+    // Todo lo que no sea su acceso se rechaza sin cerrarle la sesión (403).
     const res = await request(app.getHttpServer()).get('/portal/me/payment-methods').set(pAuth);
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(403);
     expect(res.body.code).toBe('account_unavailable');
+    // Su acceso sigue: puertas y código.
+    await request(app.getHttpServer()).get('/portal/me/doors').set(pAuth).expect(200);
+    await request(app.getHttpServer()).get('/portal/me/access').set(pAuth).expect(200);
+    // Y puede entrar de nuevo, con la sesión marcada como limitada.
+    await deleteAllMessages(); // el primer enlace ya está usado
+    const again = await portalLogin(owner.slug, email);
+    await request(app.getHttpServer())
+      .get('/portal/me/doors')
+      .set({ Authorization: `Bearer ${again}` })
+      .expect(200);
   });
 });

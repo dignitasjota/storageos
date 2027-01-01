@@ -23,6 +23,7 @@ import {
   QUEUE_TELEGRAM,
   QUEUE_VERIFACTU,
   QUEUE_WEBHOOKS,
+  externalQueue,
 } from './queue-names';
 import { RedisMemoryCron } from './redis-memory.cron';
 import { WorkersHeartbeatCron } from './workers-heartbeat.cron';
@@ -118,9 +119,9 @@ BullModule.workerClass = TracedWorker;
       { name: QUEUE_DUNNING },
       { name: QUEUE_PAYMENTS },
       { name: QUEUE_VERIFACTU },
-      { name: QUEUE_EMAIL },
-      { name: QUEUE_COMMUNICATIONS },
-      { name: QUEUE_AUTOMATIONS },
+      externalQueue(QUEUE_EMAIL),
+      externalQueue(QUEUE_COMMUNICATIONS),
+      externalQueue(QUEUE_AUTOMATIONS),
       { name: QUEUE_REPORTS },
       { name: QUEUE_WEBHOOKS },
       { name: QUEUE_SEO },

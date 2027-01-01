@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 
-import { claimDailyCronRun } from '../../../common/cron-claim';
+import { claimDailyCronRun, mondayOfWeek } from '../../../common/cron-claim';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 
 import { SeoInspectionService } from './seo-inspection.service';
@@ -46,10 +46,10 @@ export class SeoTechnicalCron {
     }
   }
 
-  @Cron('30 4 * * 1', { name: 'seo.pagespeed-weekly', timeZone: 'Europe/Madrid' })
+  @Cron('30 4 * * 1-3', { name: 'seo.pagespeed-weekly', timeZone: 'Europe/Madrid' })
   async pagespeedWeekly(): Promise<void> {
     try {
-      if (!(await claimDailyCronRun(this.admin, 'seo.pagespeed-weekly'))) return;
+      if (!(await claimDailyCronRun(this.admin, 'seo.pagespeed-weekly', mondayOfWeek()))) return;
       const res = await this.pagespeed.enqueueWeeklyAll();
       if (res.queued > 0) {
         this.logger.log(

@@ -35,6 +35,8 @@ import { AdminGatewaysService } from './admin-gateways.service';
 import { AdminGuard } from './admin.guard';
 import { RequireSuperadmin } from './require-superadmin.decorator';
 
+import type { ReplacedCodes } from '../access/access-integrations.service';
+
 class CreateGatewayDto extends createZodDto(CreateGatewaySchema) {}
 class UpdateGatewayDto extends createZodDto(UpdateGatewaySchema) {}
 class CreateControllerDto extends createZodDto(CreateControllerSchema) {}
@@ -100,6 +102,17 @@ export class AdminGatewaysController {
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<AdminGatewayDto> {
     return this.gateways.disconnect(tenantId, id);
+  }
+
+  @RequireSuperadmin()
+  @AdminAudit('admin.gateway.lost', 'Gateway')
+  @Post(':id/lost')
+  @HttpCode(HttpStatus.OK)
+  lost(
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<ReplacedCodes> {
+    return this.gateways.lost(tenantId, id);
   }
 
   @RequireSuperadmin()

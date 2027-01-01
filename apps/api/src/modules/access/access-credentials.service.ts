@@ -1392,6 +1392,19 @@ export class AccessCredentialsService {
       Prisma.AccessCredentialUncheckedCreateInput,
       'secretHash' | 'secretPreview' | 'secretEncrypted' | 'rfidUid'
     >;
+    if (input.userId) {
+      const found = await this.prisma.withTenant(
+        (tx) =>
+          tx.user.count({ where: { id: input.userId!, tenantId: args.tenantId, isActive: true } }),
+        args.tenantId,
+      );
+      if (found === 0) {
+        throw new BadRequestException({
+          code: 'user_not_found',
+          message: 'Ese usuario no existe o está desactivado',
+        });
+      }
+    }
     let revealedSecret: string | null = null;
     if (input.method === 'pin') {
       const pin = await this.resolveUniquePin(args.tenantId, input.pin);
@@ -1411,6 +1424,7 @@ export class AccessCredentialsService {
           data: {
             tenantId: args.tenantId,
             customerId: null,
+            userId: input.userId ?? null,
             holderName: input.holderName,
             holderKind: input.holderKind,
             method: input.method as AccessMethod,

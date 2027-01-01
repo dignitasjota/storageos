@@ -20,6 +20,7 @@ import {
 import { aiCostUsd } from '../../common/ai-pricing';
 import { TtlCache } from '../../common/cache/ttl-cache';
 import { CryptoService } from '../../common/crypto/crypto.service';
+import { isStaging } from '../../common/staging/staging';
 import { type Env } from '../../config/env.schema';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
@@ -225,12 +226,15 @@ export class PlatformAiSettingsService implements OnModuleInit, OnModuleDestroy 
 
   /**
    * ¿Responde el simulador cuando no hay clave? Solo en las pruebas, o en
-   * desarrollo si se pide con `AI_PROVIDER=stub`. En producción, nunca.
+   * desarrollo y staging si se pide con `AI_PROVIDER=stub`. En producción, nunca.
    */
   get simulated(): boolean {
     const env = this.config.get('NODE_ENV', { infer: true });
     if (env === 'test') return true;
-    return env === 'development' && this.config.get('AI_PROVIDER', { infer: true }) === 'stub';
+    return (
+      (env === 'development' || isStaging()) &&
+      this.config.get('AI_PROVIDER', { infer: true }) === 'stub'
+    );
   }
 
   /** ¿Puede responder la IA de la plataforma? */

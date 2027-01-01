@@ -172,8 +172,8 @@ export function PortalLoginClient({
             <CardDescription>{t('subtitle')}</CardDescription>
           </CardHeader>
           <CardContent>
-            {brand?.portalUnavailable ? (
-              <div className="space-y-3 text-center text-sm">
+            {brand?.portalUnavailable && (
+              <div className="mb-4 space-y-3 text-center text-sm">
                 <p className="font-medium">{t('unavailableTitle')}</p>
                 <p className="text-muted-foreground">
                   {t('unavailableBody', { tenantName: brand.tenantName })}
@@ -198,7 +198,8 @@ export function PortalLoginClient({
                   </div>
                 )}
               </div>
-            ) : sent ? (
+            )}
+            {sent ? (
               <div className="space-y-3 text-center text-sm">
                 <p>{t('sentTo', { email })}</p>
                 <p className="text-muted-foreground">{t('sentExpiry')}</p>

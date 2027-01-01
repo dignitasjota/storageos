@@ -7,7 +7,7 @@ import { Queue } from 'bullmq';
 import { impersonationContext } from '../../common/async-context/impersonation-context';
 import { invoiceInActivePlan } from '../../common/payment-plan-guard';
 import { afterId, sweepPages } from '../../common/sweep';
-import { RELEASABLE_TENANT } from '../../common/tenant-suspension';
+import { OPERATING_TENANT, tenantHold } from '../../common/tenant-suspension';
 import { DOMAIN_EVENTS, type DomainEventPayload } from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { JOB_PAYMENTS_AUTO_CHARGE, QUEUE_PAYMENTS } from '../queues/queues.module';
@@ -19,6 +19,8 @@ export interface AutoChargeJobData {
   invoiceId: string;
   /** Emitida durante una sesión de soporte: el cobro se apunta también a ella. */
   impersonationId?: string;
+  /** La recuperó el repaso porque no llegó a encolarse. */
+  missed?: boolean;
 }
 
 /**
@@ -75,6 +77,43 @@ export class AutoChargeService {
   }
 
   /**
+   * Facturas emitidas hace poco que se quedaron sin encolar (el proceso se
+   * reinició o Redis no contestó). El `jobId` hace que cada una entre una vez.
+   */
+  async requeueMissed(now = new Date()): Promise<number> {
+    const invoices = await this.admin.invoice.findMany({
+      where: {
+        status: 'issued',
+        kind: 'invoice',
+        deletedAt: null,
+        chargeHeldAt: null,
+        issueOnPayment: false,
+        total: { gt: 0 },
+        issueDate: { gte: new Date(now.getTime() - 2 * 86_400_000) },
+        updatedAt: { lt: new Date(now.getTime() - 15 * 60_000) },
+        payments: { none: {} },
+        tenant: { autoChargeOnIssue: true, deletedAt: null },
+        customer: {
+          paymentMethods: {
+            some: { isDefault: true, deletedAt: null, type: { in: ['card', 'sepa_debit'] } },
+          },
+        },
+      },
+      select: { id: true, tenantId: true },
+      orderBy: { createdAt: 'asc' },
+      take: 500,
+    });
+    for (const inv of invoices) {
+      await this.queue.add(
+        JOB_PAYMENTS_AUTO_CHARGE,
+        { tenantId: inv.tenantId, invoiceId: inv.id, missed: true } satisfies AutoChargeJobData,
+        { jobId: `auto-charge-missed-${inv.id}` },
+      );
+    }
+    return invoices.length;
+  }
+
+  /**
    * El cobro llevaba demasiado en la cola: no se hace (nadie lo espera ya) y
    * queda en la actividad de la factura. Si sigue sin pagarse, entra en los
    * reintentos y recordatorios de siempre.
@@ -110,19 +149,24 @@ export class AutoChargeService {
     // Re-chequear el flag: pudo apagarse entre el encolado y el proceso.
     const tenant = await this.admin.tenant.findUnique({
       where: { id: tenantId },
-      select: { autoChargeOnIssue: true, status: true },
+      select: { autoChargeOnIssue: true },
     });
     if (!tenant?.autoChargeOnIssue) {
       return this.skip(invoiceId, 'flag_disabled');
     }
-    // Con el tenant suspendido no se cobra a sus inquilinos: queda en espera
+    // Recuperado por el repaso: si entretanto ya se intentó, no se repite.
+    if (data.missed && (await this.admin.payment.count({ where: { invoiceId, tenantId } }))) {
+      return this.skip(invoiceId, 'already_attempted');
+    }
+    // Con el negocio parado no se cobra a sus inquilinos: queda en espera
     // y `releaseHeld` lo intenta cuando vuelve a estar al día.
-    if (tenant.status === 'suspended') {
+    const hold = await tenantHold(this.admin, tenantId);
+    if (hold) {
       await this.admin.invoice.updateMany({
         where: { id: invoiceId, tenantId, chargeHeldAt: null },
         data: { chargeHeldAt: new Date() },
       });
-      return this.skip(invoiceId, 'tenant_suspended');
+      return this.skip(invoiceId, `tenant_${hold}`);
     }
     const invoice = await this.admin.invoice.findFirst({
       where: { id: invoiceId, tenantId, deletedAt: null },
@@ -207,7 +251,7 @@ export class AutoChargeService {
         maxMs: 30 * 60_000,
         page: (after, take) =>
           this.admin.invoice.findMany({
-            where: { ...afterId(after), chargeHeldAt: { not: null }, tenant: RELEASABLE_TENANT },
+            where: { ...afterId(after), chargeHeldAt: { not: null }, tenant: OPERATING_TENANT },
             select: { id: true, tenantId: true, chargeHeldAt: true },
             orderBy: { id: 'asc' },
             take,

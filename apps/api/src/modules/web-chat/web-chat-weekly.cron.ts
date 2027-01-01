@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 
-import { claimDailyCronRun } from '../../common/cron-claim';
+import { claimDailyCronRun, mondayOfWeek } from '../../common/cron-claim';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { NotificationsService } from '../notifications/notifications.service';
 
@@ -19,10 +19,10 @@ export class WebChatWeeklyCron {
     private readonly notifications: NotificationsService,
   ) {}
 
-  @Cron('15 9 * * 1', { name: 'web-chat.weekly-ratings', timeZone: 'Europe/Madrid' })
+  @Cron('15 9 * * 1-3', { name: 'web-chat.weekly-ratings', timeZone: 'Europe/Madrid' })
   async weekly(): Promise<void> {
     try {
-      if (!(await claimDailyCronRun(this.admin, 'web-chat.weekly-ratings'))) return;
+      if (!(await claimDailyCronRun(this.admin, 'web-chat.weekly-ratings', mondayOfWeek()))) return;
       await this.run();
     } catch (err) {
       this.logger.error(`Resumen semanal del chat falló: ${(err as Error).message}`);

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { isRecoveryMode, RECOVERY_MODE_MESSAGE } from '../../../common/recovery/recovery-mode';
+import { isStaging } from '../../../common/staging/staging';
 
 import { GatewayLockProvider } from './gateway-lock.provider';
 import { HttpLockProvider } from './http-lock.provider';
@@ -73,6 +74,8 @@ export class LockProviderRegistry {
   /** El del device; si no declara ninguno, el global, y en último caso el simulador. */
   resolve(provider?: string | null): LockProvider {
     if (isRecoveryMode()) return this.frozen;
+    // En staging, ninguna puerta es de verdad.
+    if (isStaging()) return this.byName.stub as LockProvider;
     if (provider) return this.byName[provider] ?? this.retired;
     return this.byName[this.defaultName] ?? (this.byName.stub as LockProvider);
   }

@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 
+import { AutoChargeService } from './auto-charge.service';
 import { StaleChargesService } from './stale-charges.service';
 
 /**
@@ -13,7 +14,10 @@ import { StaleChargesService } from './stale-charges.service';
 export class StaleChargesCron {
   private readonly logger = new Logger(StaleChargesCron.name);
 
-  constructor(private readonly stale: StaleChargesService) {}
+  constructor(
+    private readonly stale: StaleChargesService,
+    private readonly autoCharge: AutoChargeService,
+  ) {}
 
   @Cron('20 7 * * *', { name: 'payments.review-in-progress', timeZone: 'Europe/Madrid' })
   async reviewInProgress(): Promise<void> {
@@ -27,6 +31,7 @@ export class StaleChargesCron {
 
   @Cron('*/15 * * * *', { name: 'payments.stale-charges' })
   async run(): Promise<void> {
+    await this.autoCharge.requeueMissed();
     const r = await this.stale.run();
     if (r.resolved || r.failed || r.expiredRedsysOrders || r.appliedRedsysOrders) {
       this.logger.log(

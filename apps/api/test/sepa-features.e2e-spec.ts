@@ -308,6 +308,30 @@ describe('Remesas SEPA: mejoras (e2e)', () => {
     ).toBe(1);
   });
 
+  it('sin la función no se prepara nada y lo ya creado se puede cerrar', async () => {
+    const { customerId } = await customerWithMandate('downgrade');
+    await issued(customerId, 40);
+    await admin.sepaRemittance.updateMany({
+      where: { tenantId: owner.tenantId, status: 'generated' },
+      data: { status: 'cancelled' },
+    });
+    await admin.sepaSettings.update({
+      where: { tenantId: owner.tenantId },
+      data: { lastAutoPreparedMonth: null },
+    });
+    await setTenantPlan(owner.slug, 'starter');
+    const before = await admin.sepaRemittance.count({ where: { tenantId: owner.tenantId } });
+
+    await app.get(SepaAutomationService).autoPrepareAll();
+
+    expect(await admin.sepaRemittance.count({ where: { tenantId: owner.tenantId } })).toBe(before);
+    const list = await http().get('/sepa/remittances').set(auth()).expect(200);
+    const id = (list.body as { id: string }[])[0]!.id;
+    await http().get(`/sepa/remittances/${id}`).set(auth()).expect(200);
+    await http().post('/sepa/remittances/preview').set(auth()).send({}).expect(403);
+    await setTenantPlan(owner.slug, 'pro');
+  });
+
   it('aviso de los mandatos que caducan en 60 días, una vez por fecha', async () => {
     const { customerId, mandateId } = await customerWithMandate('expiry');
     // Último adeudo hace 36 meses menos 30 días: caduca dentro de 30 días.

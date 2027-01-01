@@ -36,6 +36,7 @@ describe('catálogo de tareas programadas', () => {
     ['15 8-12 * * *', 'Europe/Madrid', 'Cada día cada hora de 08:15 a 12:15 (hora de España)'],
     ['15 9 * * 1', 'Europe/Madrid', 'Los lunes a las 09:15 (hora de España)'],
     ['0 8 1 * *', null, 'El día 1 de cada mes a las 08:00 (UTC)'],
+    ['30 4 * * 1-3', 'Europe/Madrid', 'De lunes a miércoles a las 04:30 (hora de España)'],
     ['0 9 4-10 * *', null, 'Del día 4 al 10 de cada mes a las 09:00 (UTC)'],
     ['0 9 1 1 *', null, '0 9 1 1 *'],
   ])('%s', (expression, zone, text) => {

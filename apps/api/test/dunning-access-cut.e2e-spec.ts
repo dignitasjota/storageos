@@ -2,6 +2,7 @@ import { type INestApplication } from '@nestjs/common';
 import request from 'supertest';
 
 import { AccessCredentialsService } from '../src/modules/access/access-credentials.service';
+import { AccessIntegrationsService } from '../src/modules/access/access-integrations.service';
 import { PrismaAdminService } from '../src/modules/database/prisma-admin.service';
 import { DunningService } from '../src/modules/dunning/dunning.service';
 import { JOB_DUNNING_EXECUTE_ACTION } from '../src/modules/queues/queues.module';
@@ -187,6 +188,23 @@ describe('Corte de acceso por impago', () => {
       .expect(200);
     await waitFor(async () => (await credentialStatus(f)) === 'active');
     expect(await door(f)).toBe('allowed');
+  });
+
+  it('pagada mientras se cortaba: el acceso vuelve sin esperar al repaso', async () => {
+    const f = await fixture('cutrace');
+    const invoice = await overdueInvoice(f);
+    const access = app.get(AccessIntegrationsService);
+    const original = access.suspendForDunning.bind(access);
+    const spy = jest.spyOn(access, 'suspendForDunning').mockImplementationOnce(async (args) => {
+      const cut = await original(args);
+      await admin.invoice.update({ where: { id: invoice }, data: { status: 'paid' } });
+      return cut;
+    });
+
+    await execute(f, await action(f, invoice));
+
+    spy.mockRestore();
+    expect(await credentialStatus(f)).toBe('active');
   });
 
   it('con la política de no cortar ni corta ni lo dice', async () => {

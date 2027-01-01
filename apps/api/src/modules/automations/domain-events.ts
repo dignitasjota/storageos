@@ -86,6 +86,8 @@ export const DOMAIN_EVENTS = {
    * rectificativa o sustituida por otra. Quien tenía el acceso cortado solo por
    * ella lo recupera.
    */
+  /** Un usuario del equipo deja de estar activo (retira sus accesos). */
+  user_deactivated: 'domain.user_deactivated',
   invoice_voided: 'domain.invoice_voided',
   /**
    * Se activan a mano los recordatorios de un saldo anterior importado: el
