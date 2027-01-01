@@ -31,6 +31,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { ApiError } from '@/lib/auth/api';
+import { decodeText } from '@/lib/import-file';
 import {
   downloadImportTemplate,
   useImportCommit,
@@ -142,7 +143,7 @@ export function ImportWizard({
         setCsv(btoa(binary));
         setFormat('xlsx');
       } else {
-        setCsv(typeof reader.result === 'string' ? reader.result : '');
+        setCsv(decodeText(reader.result as ArrayBuffer));
         setFormat('csv');
       }
       setFileName(file.name);
@@ -151,8 +152,7 @@ export function ImportWizard({
       setAppliedMap(null);
       setMappingOpen(false);
     };
-    if (isXlsx) reader.readAsArrayBuffer(file);
-    else reader.readAsText(file);
+    reader.readAsArrayBuffer(file);
   }
 
   async function analyze(columnMap: ImportColumnMap | null = appliedMap) {
