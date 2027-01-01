@@ -25,6 +25,9 @@ type UnitRow = {
 
 const INCLUDE = { facility: { select: { name: true } } } satisfies Prisma.UnitInclude;
 
+/** Un borrador sin plazo de pago que lleva este tiempo parado retiene el trastero de más. */
+const STALE_DRAFT_DAYS = 14;
+
 function toIssue(
   u: UnitRow,
   expected: UnitStatusValue,
@@ -188,7 +191,41 @@ export class InventoryService {
       cessions: { none: { endedAt: null } },
     });
 
+    // (7) Reservado solo por borradores que nadie va a firmar: sin plazo, sin
+    // reserva detrás y parados más de dos semanas. No se caducan solos.
+    const staleBefore = new Date(Date.now() - STALE_DRAFT_DAYS * 86_400_000);
+    const reservedStaleDraft = await find({
+      status: 'reserved',
+      reservations: { none: { status: { in: ['pending', 'confirmed'] } } },
+      waitlistHolds: { none: { status: 'notified' } },
+      scheduledContracts: { none: LIVE_CONTRACT },
+      contracts: {
+        some: { status: 'draft', deletedAt: null },
+        none: {
+          deletedAt: null,
+          OR: [
+            { status: { in: ['active', 'ending'] } },
+            { status: 'draft', firstPaymentDeadline: { not: null } },
+            { status: 'draft', updatedAt: { gte: staleBefore } },
+          ],
+        },
+      },
+    });
+    // (8) Contrato en vigor sobre un trastero cedido: dos personas con él.
+    const cededWithContract = await find({
+      status: 'ceded',
+      contracts: { some: { ...LIVE_CONTRACT, ...STARTED_CONTRACT_WHERE } },
+    });
+
     const issues = [
+      ...cededWithContract.map((u) =>
+        toIssue(u, 'ceded', 'Cedido y con un contrato en vigor', { fixable: false }),
+      ),
+      ...reservedStaleDraft.map((u) =>
+        toIssue(u, 'reserved', 'Reservado por un borrador sin firmar desde hace semanas', {
+          fixable: false,
+        }),
+      ),
       ...cessionNotCeded.map((u) =>
         toIssue(u, 'ceded', 'Tiene una cesión en curso y no está cedido', { fixable: false }),
       ),
