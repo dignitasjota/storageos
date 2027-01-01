@@ -7,11 +7,13 @@ import { ContractsModule } from '../contracts/contracts.module';
 import { CustomersModule } from '../customers/customers.module';
 import { ExpensesModule } from '../expenses/expenses.module';
 import { FacilitiesModule } from '../facilities/facilities.module';
+import { LeadsModule } from '../leads/leads.module';
 import { SepaModule } from '../sepa/sepa.module';
 
 import { BlogPostsImportService } from './blog-posts-import.service';
 import { ContractsImportService } from './contracts-import.service';
 import { ExpensesImportService } from './expenses-import.service';
+import { ImportBatchesService } from './import-batches.service';
 import { ImportColumnMappingsService } from './import-column-mappings.service';
 import { ImportsController } from './imports.controller';
 import { ImportsService } from './imports.service';
@@ -30,11 +32,13 @@ import { UnitsImportService } from './units-import.service';
     SepaModule,
     ExpensesModule,
     BlogModule,
+    LeadsModule,
   ],
   controllers: [ImportsController],
   providers: [
     BlogPostsImportService,
     ImportColumnMappingsService,
+    ImportBatchesService,
     ImportsService,
     UnitsImportService,
     ContractsImportService,
