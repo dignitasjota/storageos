@@ -1,8 +1,12 @@
 import type { ReactNode } from 'react';
 
-import { FeatureGate } from '@/components/auth/feature-gate';
+import { LostFeatureGate } from '@/components/auth/lost-feature-gate';
 
-/** Gating por plan: oculta el módulo si el plan del tenant no lo incluye. */
+/** Sin la función en el plan solo se entra si queda algo que cerrar. */
 export default function FeatureLayout({ children }: { children: ReactNode }) {
-  return <FeatureGate feature="sepa">{children}</FeatureGate>;
+  return (
+    <LostFeatureGate feature="sepa" listPath="/sepa/remittances">
+      {children}
+    </LostFeatureGate>
+  );
 }

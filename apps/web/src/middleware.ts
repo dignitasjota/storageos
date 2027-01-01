@@ -15,6 +15,7 @@ import {
 } from '@storageos/shared';
 import { type NextRequest, NextResponse } from 'next/server';
 
+import { IS_STAGING, SESSION_COOKIE } from '@/lib/app-env';
 import { SERVER_API_URL, internalApiHeaders } from '@/lib/server-api';
 
 /**
@@ -39,7 +40,7 @@ const PROTECTED = ['/dashboard', '/settings'];
  * es la que ve el navegador (`/reservar…`), no la reescrita (`/book/…`).
  */
 function withNoindex(pathname: string, res: NextResponse): NextResponse {
-  if (isNoindexPath(pathname)) {
+  if (IS_STAGING || isNoindexPath(pathname)) {
     res.headers.set('X-Robots-Tag', 'noindex, nofollow');
   }
   return res;
@@ -375,7 +376,7 @@ function platformProtection(req: NextRequest): NextResponse {
   const isProtected = PROTECTED.some((p) => pathname === p || pathname.startsWith(`${p}/`));
   if (!isProtected) return passThrough(req);
 
-  const refresh = req.cookies.get('refresh_token');
+  const refresh = req.cookies.get(SESSION_COOKIE);
   if (refresh && refresh.value) return passThrough(req);
   // Sesión de soporte abierta desde el panel admin: el token vive en la pestaña
   // (sessionStorage), no en cookie. Esta marca solo evita mandar al login; sin

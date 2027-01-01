@@ -22,6 +22,10 @@ const envSchemaBase = z.object({
    * distinto impide arrancar. Ver `docs/RUNBOOK.md`.
    */
   RECOVERY_MODE: z.string().optional(),
+  /** `staging` = datos anonimizados y proveedores simulados (`docs/STAGING.md`). Vacía = normal. */
+  APP_ENV: z.string().optional(),
+  /** Solo en staging: destinos de fuera que se abren a propósito. */
+  STAGING_ALLOWED_HOSTS: z.string().optional(),
   /** Horas sin copia de seguridad antes de avisar (26 por defecto; 0 = sin aviso). */
   BACKUP_MAX_AGE_HOURS: z.string().optional(),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),

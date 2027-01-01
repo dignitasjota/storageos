@@ -1,8 +1,12 @@
 import type { ReactNode } from 'react';
 
-import { FeatureGate } from '@/components/auth/feature-gate';
+import { LostFeatureGate } from '@/components/auth/lost-feature-gate';
 
-/** Impagos (expedientes y candado): funcionalidad de pago. */
-export default function CollectionsLayout({ children }: { children: ReactNode }) {
-  return <FeatureGate feature="collections">{children}</FeatureGate>;
+/** Sin la función en el plan solo se entra si queda algo que cerrar. */
+export default function FeatureLayout({ children }: { children: ReactNode }) {
+  return (
+    <LostFeatureGate feature="collections" listPath="/collections">
+      {children}
+    </LostFeatureGate>
+  );
 }

@@ -9,6 +9,7 @@ import { CryptoService } from '../../common/crypto/crypto.service';
 import { insensitiveEquals, sameText } from '../../common/insensitive-match';
 import { STARTED_CONTRACT_WHERE } from '../../common/pre-opening';
 import { isSafeOutboundUrl } from '../../common/security/safe-outbound-url';
+import { isStaging } from '../../common/staging/staging';
 import { DOMAIN_EVENTS, type CustomerNotifyPayload } from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
@@ -214,6 +215,7 @@ export class AccessVerifyService {
    */
   private isUnconnected(device: { provider: string | null }): boolean {
     return (
+      !isStaging() &&
       !device.provider &&
       this.config.get('LOCK_PROVIDER', { infer: true }) === 'stub' &&
       this.config.get('NODE_ENV', { infer: true }) === 'production'

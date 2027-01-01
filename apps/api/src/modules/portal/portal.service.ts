@@ -534,7 +534,7 @@ export class PortalService {
     const tenant = await this.admin.tenant.findUnique({
       where: { slug: input.tenantSlug },
     });
-    if (!tenant || !tenantUsable(tenant)) return; // 204 silencioso para no filtrar.
+    if (!tenant || tenant.deletedAt) return; // 204 silencioso para no filtrar.
     const customer = await this.findCustomerByEmail(tenant.id, input.email);
     if (!customer) {
       // Sin el email en el log (no filtrar quién es cliente); basta para
@@ -656,7 +656,7 @@ export class PortalService {
     const tenant = await this.admin.tenant.findFirst({
       where: { id: entry.tenantId, deletedAt: null },
     });
-    if (!customer || !tenant || tenant.status === 'suspended' || tenant.status === 'cancelled') {
+    if (!customer || !tenant) {
       throw new UnauthorizedException({
         code: 'portal_token_invalid',
         message: 'Enlace no válido para esta cuenta',
@@ -714,11 +714,8 @@ export class PortalService {
     };
     const { locking } = await this.accountThrottle.attempt(account);
     const tenant = await this.admin.tenant.findUnique({ where: { slug: input.tenantSlug } });
-    const tenantUsable =
-      !!tenant &&
-      !tenant.deletedAt &&
-      tenant.status !== 'suspended' &&
-      tenant.status !== 'cancelled';
+    // Suspendido o de baja también se entra: con la sesión limitada a su acceso.
+    const tenantUsable = !!tenant && !tenant.deletedAt;
 
     // Debe resolver a EXACTAMENTE un cliente con contraseña (el email no es único
     // por tenant): si hay 0 o varios candidatos con acceso por contraseña, falla.
@@ -951,7 +948,6 @@ export class PortalService {
     installedApp: boolean,
     authTime: number,
   ): Promise<PortalSessionDto> {
-    await this.requireCustomer(tenantId, customerId);
     const customer = await this.admin
       .forTenant(tenantId)
       .customer.findUniqueOrThrow({ where: { id: customerId } });
@@ -970,7 +966,7 @@ export class PortalService {
   ): Promise<void> {
     if (await this.blocks.isBlocked({ email: input.email, ...meta })) return;
     const tenant = await this.admin.tenant.findUnique({ where: { slug: input.tenantSlug } });
-    if (!tenant || !tenantUsable(tenant)) return;
+    if (!tenant || tenant.deletedAt) return;
     const customer = await this.findCustomerByEmail(tenant.id, input.email);
     if (!customer) {
       // Sin el email en el log (no filtrar quién es cliente); basta para
@@ -1042,7 +1038,7 @@ export class PortalService {
     const tenant = await this.admin.tenant.findFirst({
       where: { id: entry.tenantId, deletedAt: null },
     });
-    if (!customer || !tenant || tenant.status === 'suspended' || tenant.status === 'cancelled') {
+    if (!customer || !tenant) {
       throw new UnauthorizedException({
         code: 'portal_token_invalid',
         message: 'Enlace no válido para esta cuenta',
@@ -1463,6 +1459,8 @@ export class PortalService {
       slug: string;
       portalBrandColor: string | null;
       portalLogoUrl: string | null;
+      status: string;
+      deletedAt: Date | null;
     },
     installedApp = false,
     authTime?: number,
@@ -1502,6 +1500,7 @@ export class PortalService {
       tenantSlug: tenant.slug,
       brandColor: tenant.portalBrandColor,
       logoUrl: tenant.portalLogoUrl,
+      ...(tenantUsable(tenant) ? {} : { limited: true }),
       accessToken,
       expiresIn: ttl,
       locale: normalizePortalLocale(customer.locale),
@@ -1510,6 +1509,8 @@ export class PortalService {
 
   async verifyPortalToken(
     token: string,
+    /** `whileHeld`: también vale con el negocio suspendido o de baja (su acceso). */
+    opts: { whileHeld?: boolean } = {},
   ): Promise<{ customerId: string; tenantId: string; authTime: number }> {
     let payload: {
       customerId: string;
@@ -1566,10 +1567,16 @@ export class PortalService {
         message: 'Tu sesión ha caducado. Vuelve a entrar.',
       });
     }
-    // La sesión vive 48 h: si el negocio se suspende o se da de baja entretanto,
-    // deja de valer en todo el portal (no solo en pagos y contrataciones).
-    if (!tenantUsable(customer.tenant)) {
+    if (customer.tenant.deletedAt) {
       throw new UnauthorizedException({
+        code: 'account_unavailable',
+        message: 'Esta cuenta no está disponible temporalmente. Contacta con tu gestor.',
+      });
+    }
+    // Negocio suspendido o de baja: el inquilino sigue pudiendo abrir y ver su código
+    // (es su acceso, no la deuda del negocio); lo demás no. 403, para no cerrarle la sesión.
+    if (!opts.whileHeld && !tenantUsable(customer.tenant)) {
+      throw new ForbiddenException({
         code: 'account_unavailable',
         message: 'Esta cuenta no está disponible temporalmente. Contacta con tu gestor.',
       });

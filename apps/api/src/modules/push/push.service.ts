@@ -18,6 +18,7 @@ import {
   shouldReceiveNotice,
   STAFF_NOTICE_USER_SELECT,
 } from '../../common/staff-notice-recipient';
+import { tenantHold } from '../../common/tenant-suspension';
 import {
   DOMAIN_EVENTS,
   type CustomerNotifyPayload,
@@ -425,6 +426,7 @@ export class PushService {
   @OnEvent(DOMAIN_EVENTS.invoice_overdue, { async: true, promisify: true })
   async onInvoiceOverdue(p: DomainEventPayload): Promise<void> {
     if (!p.customerId) return;
+    if (await tenantHold(this.admin, p.tenantId)) return;
     const num = nested(p.scope, 'invoice', 'number');
     await this.sendToCustomer(p.tenantId, p.customerId, {
       title: num ? `Factura ${num} vencida` : 'Tienes una factura vencida',

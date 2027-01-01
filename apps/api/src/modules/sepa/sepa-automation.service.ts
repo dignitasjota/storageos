@@ -7,9 +7,12 @@ import {
 } from '@storageos/shared';
 
 import { claimDailyCronRun } from '../../common/cron-claim';
+import { cronProblem } from '../../common/cron-run-context';
 import { formatDateLong, formatEur, todayInTimezone } from '../../common/format';
 import { UNAPPLIED_DEBIT_ITEM } from '../../common/sepa-remittance-guard';
 import { afterId, sweep } from '../../common/sweep';
+import { tenantHasFeature } from '../../common/tenant-features';
+import { OPERATING_TENANT } from '../../common/tenant-suspension';
 import { claimAlert } from '../admin/alert-state';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -70,7 +73,7 @@ export class SepaAutomationService {
       () => this.notifyExpiringMandates(),
     ]) {
       await job().catch((err: unknown) =>
-        this.logger.warn(`[sepa] automatización: ${(err as Error).message}`),
+        cronProblem(this.logger, `[sepa] automatización: ${(err as Error).message}`),
       );
     }
   }
@@ -82,23 +85,16 @@ export class SepaAutomationService {
    */
   async autoPrepareAll(now = new Date()): Promise<{ prepared: number }> {
     const rows = await this.admin.sepaSettings.findMany({
-      where: { enabled: true, autoPrepare: true },
+      where: { enabled: true, autoPrepare: true, tenant: OPERATING_TENANT },
       select: {
         tenantId: true,
         autoPrepareDay: true,
         lastAutoPreparedMonth: true,
-        tenant: { select: { timezone: true, status: true, deletedAt: true } },
+        tenant: { select: { timezone: true } },
       },
     });
     let prepared = 0;
     for (const s of rows) {
-      if (
-        s.tenant.deletedAt ||
-        s.tenant.status === 'suspended' ||
-        s.tenant.status === 'cancelled'
-      ) {
-        continue;
-      }
       const tz = s.tenant.timezone ?? 'Europe/Madrid';
       const today = day(todayInTimezone(tz, now));
       const month = today.slice(0, 7);
@@ -106,6 +102,8 @@ export class SepaAutomationService {
       if (Number(today.slice(8, 10)) < s.autoPrepareDay || s.lastAutoPreparedMonth === month) {
         continue;
       }
+      // Sin la función no podría gestionarla y los inquilinos ya estarían avisados.
+      if (!(await tenantHasFeature(this.admin, s.tenantId, 'sepa'))) continue;
       const claimed = await this.admin.sepaSettings.updateMany({
         where: {
           tenantId: s.tenantId,
@@ -142,7 +140,10 @@ export class SepaAutomationService {
           .catch(() => undefined);
       } catch (err) {
         const message = (err as { response?: { message?: string } }).response?.message;
-        this.logger.warn(`[sepa] remesa automática (${s.tenantId}): ${(err as Error).message}`);
+        cronProblem(
+          this.logger,
+          `[sepa] remesa automática (${s.tenantId}): ${(err as Error).message}`,
+        );
         await this.notifications
           .create(s.tenantId, {
             type: 'sepa.remittance_auto_failed',
@@ -260,8 +261,8 @@ export class SepaAutomationService {
     const items = await this.admin.sepaRemittanceItem.findMany({
       where: {
         ...UNAPPLIED_DEBIT_ITEM,
-        // Un negocio suspendido o dado de baja no puede resolverlos.
-        tenant: { deletedAt: null, status: { notIn: ['suspended', 'cancelled'] } },
+        // Un negocio parado (suspendido, de baja o en solo lectura) no puede resolverlos.
+        tenant: OPERATING_TENANT,
       },
       select: {
         tenantId: true,
@@ -301,7 +302,10 @@ export class SepaAutomationService {
               : '/sepa-remittances',
         })
         .catch((err: unknown) =>
-          this.logger.warn(`[sepa] adeudos sin aplicar (${tenantId}): ${(err as Error).message}`),
+          cronProblem(
+            this.logger,
+            `[sepa] adeudos sin aplicar (${tenantId}): ${(err as Error).message}`,
+          ),
         );
     }
     return { notified };

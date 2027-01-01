@@ -2,9 +2,9 @@ name: E2E Playwright
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
-    branches: [main]
+    branches: [main, develop]
 
 # El token de los trabajos solo lee el repositorio.
 permissions:

@@ -3,6 +3,7 @@ import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { invoiceInActivePlan } from '../../common/payment-plan-guard';
 import { NO_PAYMENT_IN_FLIGHT } from '../../common/sepa-remittance-guard';
 import { afterId, sweep } from '../../common/sweep';
+import { OPERATING_TENANT } from '../../common/tenant-suspension';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { PaymentsService } from './payments.service';
@@ -28,12 +29,11 @@ export class PaymentRetryService {
   async runRetries(): Promise<{ attempted: number; recovered: number }> {
     const tenants = await this.admin.tenant.findMany({
       where: {
-        deletedAt: null,
         autoChargeRetryEnabled: true,
         // El reintento presupone que el cobro automático está activo.
         autoChargeOnIssue: true,
-        // Suspendido: sus cobros esperan a que pague (ver `chargeHeldAt`).
-        status: { not: 'suspended' },
+        // Negocio parado: sus cobros esperan (ver `chargeHeldAt`).
+        AND: OPERATING_TENANT,
       },
       select: { id: true, autoChargeRetryMax: true, autoChargeRetryIntervalDays: true },
     });

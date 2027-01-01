@@ -9,6 +9,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
 import { permissionsForRole, twoFactorRequiredFor } from '@storageos/shared';
 
@@ -17,6 +18,7 @@ import { escapeHtml } from '../../common/tenant-email-layout';
 import { tenantTwoFactorPolicy, TWO_FACTOR_POLICY_SELECT } from '../../common/two-factor-policy';
 import { AuditService } from '../auth/audit.service';
 import { SessionsService } from '../auth/sessions.service';
+import { DOMAIN_EVENTS } from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 import { EmailService } from '../email/email.service';
@@ -59,6 +61,7 @@ export class UsersService {
     private readonly email: EmailService,
     private readonly config: ConfigService<Env, true>,
     private readonly limits: PlanLimitsService,
+    private readonly events: EventEmitter2,
   ) {}
 
   // ========================= cambio de email ================================
@@ -432,6 +435,7 @@ export class UsersService {
       userId: target.id,
       reason: 'logout_all',
     });
+    this.events.emit(DOMAIN_EVENTS.user_deactivated, { tenantId: args.tenantId });
     await this.audit.write({
       tenantId: args.tenantId,
       userId: args.actorUserId,

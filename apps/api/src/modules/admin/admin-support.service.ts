@@ -22,6 +22,7 @@ import { assertTaxIdFree, lockTaxId, warnSharedTaxId } from '../../common/tax-id
 import { AuditService } from '../auth/audit.service';
 import { AuthService, type EmailDelivery, TENANT_OWNER_VERIFIED } from '../auth/auth.service';
 import { SessionsService } from '../auth/sessions.service';
+import { DOMAIN_EVENTS } from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { EmailService } from '../email/email.service';
 import { PlanLimitsService } from '../plan-limits/plan-limits.service';
@@ -375,6 +376,7 @@ export class AdminSupportService {
     await this.admin.user.update({ where: { id: userId }, data: { isActive: active } });
     if (!active) {
       await this.sessions.revokeAllForUser({ tenantId, userId, reason: 'logout_all' });
+      this.events.emit(DOMAIN_EVENTS.user_deactivated, { tenantId });
     }
     await this.trace(
       tenantId,

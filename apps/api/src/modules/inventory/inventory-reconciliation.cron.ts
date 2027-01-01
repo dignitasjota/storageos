@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 
+import { cronProblem } from '../../common/cron-run-context';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { NotificationsService } from '../notifications/notifications.service';
 
@@ -30,19 +31,24 @@ export class InventoryReconciliationCron {
     });
     let tenantsWithIssues = 0;
     for (const t of tenants) {
-      const issues = await this.inventory.findIssues(t.tenantId);
-      if (issues.length === 0) continue;
-      tenantsWithIssues++;
-      await this.notifications
-        .create(t.tenantId, {
-          type: 'inventory.issues',
-          title: `${issues.length} trastero(s) con estado inconsistente`,
-          body: 'Revisa el inventario: hay trasteros cuyo estado no cuadra con sus contratos.',
-          link: '/units',
-        })
-        .catch(() => {
-          /* best-effort */
-        });
+      try {
+        const issues = await this.inventory.findIssues(t.tenantId);
+        if (issues.length === 0) continue;
+        tenantsWithIssues++;
+        await this.notifications
+          .create(t.tenantId, {
+            type: 'inventory.issues',
+            title: `${issues.length} trastero(s) con estado inconsistente`,
+            body: 'Revisa el inventario: hay trasteros cuyo estado no cuadra con sus contratos.',
+            link: '/units',
+          })
+          .catch(() => {
+            /* best-effort */
+          });
+      } catch (err) {
+        // Un negocio que falla no deja sin revisar a los siguientes.
+        cronProblem(this.logger, `[inventory] ${t.tenantId}: ${(err as Error).message}`);
+      }
     }
     if (tenantsWithIssues > 0) {
       this.logger.log(`[inventory] ${tenantsWithIssues} tenant(s) con descuadres`);

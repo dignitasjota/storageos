@@ -48,7 +48,10 @@ import {
   type AuthenticatedUser,
   CurrentUser,
 } from '../../common/decorators/current-user.decorator';
-import { RequireFeature } from '../../common/decorators/require-feature.decorator';
+import {
+  AllowWithoutFeature,
+  RequireFeature,
+} from '../../common/decorators/require-feature.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 
 import { CollectionsDocumentsService } from './collections-documents.service';
@@ -134,6 +137,7 @@ export class CollectionsController {
   }
 
   @RequirePermission('collections:read')
+  @AllowWithoutFeature()
   @Get()
   list(
     @CurrentUser() user: AuthenticatedUser,
@@ -151,6 +155,7 @@ export class CollectionsController {
 
   /** Vista rápida de expedientes abiertos (Resumen del panel). Antes de `:id`. */
   @RequirePermission('collections:read')
+  @AllowWithoutFeature()
   @Get('summary')
   summary(
     @CurrentUser() user: AuthenticatedUser,
@@ -165,6 +170,7 @@ export class CollectionsController {
 
   /** Expediente abierto de un contrato (para el badge de overlock). Antes de `:id`. */
   @RequirePermission('collections:read')
+  @AllowWithoutFeature()
   @Get('by-contract/:contractId')
   byContract(
     @CurrentUser() user: AuthenticatedUser,
@@ -176,6 +182,7 @@ export class CollectionsController {
   }
 
   @RequirePermission('collections:read')
+  @AllowWithoutFeature()
   @Get(':id')
   detail(
     @CurrentUser() user: AuthenticatedUser,
@@ -318,6 +325,7 @@ export class CollectionsController {
   }
 
   @RequirePermission('collections:manage')
+  @AllowWithoutFeature()
   @Post(':id/cancel')
   @HttpCode(HttpStatus.OK)
   cancel(
@@ -356,6 +364,7 @@ export class CollectionsController {
 
   /** Se quita el candado (pagó, plan de pagos, retiró los bienes…). */
   @RequirePermission('collections:manage')
+  @AllowWithoutFeature()
   @Post(':id/remove-overlock')
   @HttpCode(HttpStatus.NO_CONTENT)
   async removeOverlock(

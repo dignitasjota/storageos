@@ -1,0 +1,354 @@
+name: storageos-staging
+
+# =============================================================================
+# docker-compose.staging.yml — Stack de STAGING para Portainer. Guía: docs/STAGING.md.
+#
+#   Stacks → Add stack → Repository · rama `develop` · este fichero.
+#   Variables: docs/staging.env.template. Actualizar: «Update the stack» con
+#   «Re-pull image». Nada se despliega solo.
+#
+# Comparte servidor con producción y no comparte nada más: contenedores, redes,
+# volúmenes, claves, cookies e imágenes son otros. Ni el API ni el worker tienen salida
+# a internet, y además la aplicación (`APP_ENV=staging`) se niega a arrancar con claves
+# de proveedores o con direcciones que no digan «staging».
+#
+# Los servicios se llaman `staging-*` a propósito: Nginx Proxy Manager está en las redes
+# de los dos entornos y dos servicios llamados `api` se confundirían.
+# =============================================================================
+
+x-app-env: &app-env
+  NODE_ENV: production
+  APP_ENV: staging
+  DATABASE_URL: postgresql://${POSTGRES_APP_USER:-storageos_app}:${POSTGRES_APP_PASSWORD:?falta POSTGRES_APP_PASSWORD}@staging-postgres:5432/${POSTGRES_DB:-storageos}?schema=public&connection_limit=5
+  DATABASE_ADMIN_URL: postgresql://${POSTGRES_USER:-storageos}:${POSTGRES_PASSWORD:?falta POSTGRES_PASSWORD}@staging-postgres:5432/${POSTGRES_DB:-storageos}?schema=public&connection_limit=5
+  REDIS_HOST: staging-redis
+  REDIS_PORT: '6379'
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?falta REDIS_PASSWORD}
+  MINIO_ENDPOINT: staging-minio
+  MINIO_PORT: '9000'
+  MINIO_USE_SSL: 'false'
+  MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-storageos-staging}
+  MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?falta MINIO_ROOT_PASSWORD}
+  UPLOAD_METHOD: post
+  # Las mismas que lleva la web compilada en `images-build.yml`.
+  MINIO_PUBLIC_URL: https://files-staging.trasteros.pro
+  WEB_BASE_URL: https://staging.trasteros.pro
+  API_BASE_URL: https://api-staging.trasteros.pro
+  ALLOWED_ORIGINS: https://staging.trasteros.pro
+  # El API y la web son dos nombres del mismo dominio. Las cookies se llaman distinto.
+  COOKIE_DOMAIN: trasteros.pro
+  COOKIE_SECURE: 'true'
+  COOKIE_SAMESITE: lax
+  TRUST_PROXY_HOPS: '1'
+  INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
+  JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?falta JWT_ACCESS_SECRET}
+  JWT_2FA_PENDING_SECRET: ${JWT_2FA_PENDING_SECRET:?falta JWT_2FA_PENDING_SECRET}
+  PORTAL_JWT_SECRET: ${PORTAL_JWT_SECRET:?falta PORTAL_JWT_SECRET}
+  SUPER_ADMIN_JWT_SECRET: ${SUPER_ADMIN_JWT_SECRET:?falta SUPER_ADMIN_JWT_SECRET}
+  MASTER_ENCRYPTION_KEY: ${MASTER_ENCRYPTION_KEY:?falta MASTER_ENCRYPTION_KEY}
+  # Todos los correos acaban en Mailpit.
+  EMAIL_PROVIDER: smtp
+  EMAIL_FROM_NAME: TrasterOS STAGING
+  EMAIL_FROM_ADDRESS: no-reply@example.invalid
+  SMTP_HOST: staging-mailpit
+  SMTP_PORT: '1025'
+  # IA de verdad, opcional y con clave propia de staging: las tres a la vez.
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  AI_PROVIDER: ${AI_PROVIDER:-stub}
+  STAGING_ALLOWED_HOSTS: ${STAGING_ALLOWED_HOSTS:-}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  LOG_PRETTY: 'false'
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: '3'
+
+# Si falta procesador, producción va delante (1024 por defecto).
+x-base: &base
+  logging: *logging
+  cpu_shares: 256
+  security_opt:
+    - no-new-privileges:true
+x-unprivileged: &unprivileged
+  <<: *base
+  cap_drop:
+    - ALL
+
+# Herramientas de datos: la imagen de copias, con `scripts/staging` dentro.
+x-tools: &tools
+  <<: *unprivileged
+  image: ghcr.io/dignitasjota/storageos-backup:${IMAGE_TAG:-develop}
+  pull_policy: always
+  environment: &tools-env
+    APP_ENV: staging
+    PGHOST: staging-postgres
+    PGSOCKET: /var/run/postgresql
+    PGUSER: ${POSTGRES_USER:-storageos}
+    PGPASSWORD: ${POSTGRES_PASSWORD:?falta POSTGRES_PASSWORD}
+    PGDATABASE: ${POSTGRES_DB:-storageos}
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?falta POSTGRES_PASSWORD}
+    POSTGRES_APP_USER: ${POSTGRES_APP_USER:-storageos_app}
+    POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?falta POSTGRES_APP_PASSWORD}
+    # Único negocio que conserva su nombre.
+    STAGING_KEEP_SLUG: ${STAGING_KEEP_SLUG:-guardalo}
+
+services:
+  staging-postgres:
+    <<: *base
+    image: postgres:16-alpine
+    restart: unless-stopped
+    mem_limit: ${POSTGRES_MEM_LIMIT:-512m}
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-storageos}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?falta POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-storageos}
+      PGTZ: Europe/Madrid
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - postgres-socket:/var/run/postgresql
+    networks: [datos]
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-storageos} -d ${POSTGRES_DB:-storageos}']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  staging-redis:
+    <<: *base
+    image: redis:7.4.12-alpine
+    restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: ${REDIS_MEM_LIMIT:-256m}
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?falta REDIS_PASSWORD}
+    command:
+      [
+        'redis-server',
+        '--appendonly',
+        'yes',
+        '--requirepass',
+        '${REDIS_PASSWORD:?falta REDIS_PASSWORD}',
+        '--maxmemory',
+        '128mb',
+        '--maxmemory-policy',
+        'noeviction',
+      ]
+    volumes:
+      - redis-data:/data
+    networks: [datos]
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  staging-minio:
+    <<: *base
+    image: ghcr.io/dignitasjota/minio:RELEASE.2025-04-22T22-12-26Z
+    restart: unless-stopped
+    mem_limit: ${MINIO_MEM_LIMIT:-384m}
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-storageos-staging}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?falta MINIO_ROOT_PASSWORD}
+      MINIO_BROWSER: 'off'
+    volumes:
+      - minio-data:/data
+    networks: [proxy]
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'wget -q --spider http://127.0.0.1:9000/minio/health/live || curl -fs http://127.0.0.1:9000/minio/health/live',
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # Recoge todos los correos. Con contraseña: hay enlaces para entrar en las cuentas.
+  staging-mailpit:
+    <<: *unprivileged
+    image: axllent/mailpit:v1.31.3
+    restart: unless-stopped
+    mem_limit: ${MAILPIT_MEM_LIMIT:-96m}
+    environment:
+      MP_UI_AUTH: ${MAILPIT_UI_AUTH:?falta MAILPIT_UI_AUTH (usuario:contraseña)}
+      MP_MAX_MESSAGES: '2000'
+      MP_SMTP_DISABLE_RDNS: 'true'
+    networks: [proxy, datos]
+
+  # --- En cada despliegue, por este orden: permisos → migraciones → ¿anonimizada? →
+  #     datos iniciales → usuarios de prueba. Si uno falla, no arranca la aplicación.
+  staging-roles:
+    <<: *tools
+    entrypoint: ['staging-db', 'roles']
+    restart: 'no'
+    volumes:
+      - postgres-socket:/var/run/postgresql
+    depends_on:
+      staging-postgres:
+        condition: service_healthy
+    networks: [datos]
+
+  staging-migrate:
+    <<: *unprivileged
+    image: ghcr.io/dignitasjota/storageos-api:${IMAGE_TAG:-develop}
+    pull_policy: always
+    restart: 'no'
+    working_dir: /app/node_modules/@storageos/database
+    entrypoint: ['node', '/app/node_modules/prisma/build/index.js', 'migrate', 'deploy']
+    command: []
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-storageos}:${POSTGRES_PASSWORD:?falta POSTGRES_PASSWORD}@staging-postgres:5432/${POSTGRES_DB:-storageos}?schema=public
+    depends_on:
+      staging-roles:
+        condition: service_completed_successfully
+    networks: [datos]
+
+  staging-gate:
+    <<: *tools
+    entrypoint: ['staging-db', 'gate']
+    restart: 'no'
+    environment:
+      <<: *tools-env
+      # Con el nombre de la base, anonimiza los datos si aún no lo están.
+      STAGING_ANONYMIZE: ${STAGING_ANONYMIZE:-}
+    depends_on:
+      staging-migrate:
+        condition: service_completed_successfully
+    networks: [datos]
+
+  staging-seed:
+    <<: *unprivileged
+    image: ghcr.io/dignitasjota/storageos-api:${IMAGE_TAG:-develop}
+    pull_policy: always
+    restart: 'no'
+    entrypoint: ['/bin/sh', '-c']
+    command: ['node dist/scripts/bootstrap.js && node dist/scripts/staging-seed.js']
+    environment:
+      <<: *app-env
+      STAGING_ADMIN_EMAIL: ${STAGING_ADMIN_EMAIL:-admin@example.invalid}
+      STAGING_ADMIN_PASSWORD: ${STAGING_ADMIN_PASSWORD:?falta STAGING_ADMIN_PASSWORD}
+      STAGING_USER_PASSWORD: ${STAGING_USER_PASSWORD:?falta STAGING_USER_PASSWORD}
+    depends_on:
+      staging-gate:
+        condition: service_completed_successfully
+    networks: [datos]
+
+  staging-api:
+    # Margen para terminar la tarea en curso antes de parar.
+    stop_grace_period: 90s
+    <<: *unprivileged
+    image: ghcr.io/dignitasjota/storageos-api:${IMAGE_TAG:-develop}
+    pull_policy: always
+    restart: unless-stopped
+    mem_limit: ${API_MEM_LIMIT:-768m}
+    environment:
+      <<: *app-env
+      ENABLE_WORKERS_IN_API: 'false'
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3001/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    depends_on: &app-needs
+      staging-redis:
+        condition: service_healthy
+      staging-minio:
+        condition: service_healthy
+      staging-seed:
+        condition: service_completed_successfully
+    networks: [datos, proxy, ia]
+
+  staging-worker:
+    # Margen para terminar la tarea en curso antes de parar.
+    stop_grace_period: 90s
+    <<: *unprivileged
+    image: ghcr.io/dignitasjota/storageos-worker:${IMAGE_TAG:-develop}
+    pull_policy: always
+    restart: unless-stopped
+    mem_limit: ${WORKER_MEM_LIMIT:-768m}
+    environment:
+      <<: *app-env
+    healthcheck:
+      test: ['CMD', 'node', 'dist/worker/src/healthcheck.js']
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+    depends_on: *app-needs
+    networks: [datos, proxy, ia]
+
+  staging-web:
+    <<: *unprivileged
+    image: ghcr.io/dignitasjota/storageos-web:${IMAGE_TAG:-develop}
+    pull_policy: always
+    restart: unless-stopped
+    mem_limit: ${WEB_MEM_LIMIT:-512m}
+    environment:
+      NODE_ENV: production
+      PORT: '3000'
+      HOSTNAME: 0.0.0.0
+      INTERNAL_API_URL: http://staging-api:3001
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
+    depends_on:
+      - staging-api
+    # `salida`: redimensiona las fotos pidiéndolas por https://files-staging… No tiene
+    # claves ni acceso a la base de datos.
+    networks: [proxy, salida]
+
+  # Para refrescar los datos: consola de este contenedor en Portainer → `staging-db`.
+  staging-tools:
+    <<: *tools
+    container_name: storageos-staging-tools
+    entrypoint: ['sleep', 'infinity']
+    init: true
+    restart: unless-stopped
+    mem_limit: ${TOOLS_MEM_LIMIT:-256m}
+    volumes:
+      - import-data:/import
+    depends_on:
+      staging-roles:
+        condition: service_completed_successfully
+    networks: [datos]
+
+networks:
+  datos:
+    name: storageos-staging-datos
+    internal: true
+  # Conectar aquí Nginx Proxy Manager (docs/STAGING.md). Sin salida a internet.
+  proxy:
+    name: storageos-staging-proxy
+    internal: true
+  # Solo si se prueba la IA de verdad: STAGING_IA_OFFLINE=false abre la salida, y el
+  # cortafuegos de la aplicación deja pasar únicamente a api.anthropic.com.
+  ia:
+    name: storageos-staging-ia
+    internal: ${STAGING_IA_OFFLINE:-true}
+  salida:
+    name: storageos-staging-salida
+
+volumes:
+  # Ya existe (copia restaurada): que un error de nombre no arranque con una vacía.
+  postgres-data:
+    name: storageos-staging-postgres-data
+    external: true
+  postgres-socket:
+    name: storageos-staging-postgres-socket
+  redis-data:
+    name: storageos-staging-redis-data
+  minio-data:
+    name: storageos-staging-minio-data
+  import-data:
+    name: storageos-staging-import

@@ -3,6 +3,7 @@ import { Cron } from '@nestjs/schedule';
 
 import { AccessCredentialsService } from './access-credentials.service';
 import { AccessDevicesService } from './access-devices.service';
+import { AccessIntegrationsService } from './access-integrations.service';
 import { GatewayMaintenanceService } from './gateway/gateway-maintenance.service';
 import { GatewayWatchService } from './gateway/gateway-watch.service';
 
@@ -19,6 +20,7 @@ export class AccessSweepCron {
     private readonly devices: AccessDevicesService,
     private readonly gateways: GatewayWatchService,
     private readonly maintenance: GatewayMaintenanceService,
+    private readonly integrations: AccessIntegrationsService,
   ) {}
 
   @Cron('*/15 * * * *', { name: 'access.sweep' })
@@ -27,6 +29,7 @@ export class AccessSweepCron {
     if (expired + revoked > 0) {
       this.logger.log(`[access] ${expired} caducadas, ${revoked} revocadas de ex-inquilinos`);
     }
+    await this.integrations.reconcile();
   }
 
   @Cron('*/10 * * * *', { name: 'access.device-health' })

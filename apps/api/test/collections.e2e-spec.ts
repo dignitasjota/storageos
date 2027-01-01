@@ -140,10 +140,10 @@ describe('Collections / expedientes de impago (e2e)', () => {
   it('gating: un tenant sin la feature no accede a collections', async () => {
     const owner = await registerVerifiedUser(app, 'coll-free');
     await setTenantPlan(owner.slug, 'free');
-    await request(app.getHttpServer())
-      .get('/collections')
-      .set({ Authorization: `Bearer ${owner.accessToken}` })
-      .expect(403);
+    const auth = { Authorization: `Bearer ${owner.accessToken}` };
+    // Consultar lo que hubiera se puede; abrir uno nuevo, no.
+    await request(app.getHttpServer()).get('/collections').set(auth).expect(200);
+    await request(app.getHttpServer()).post('/collections').set(auth).send({}).expect(403);
   });
 
   it('ciclo completo según la condición 12, con sus compuertas', async () => {

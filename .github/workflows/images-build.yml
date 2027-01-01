@@ -9,6 +9,15 @@ on:
         description: Subir las imágenes a GHCR
         type: boolean
         required: true
+      channel:
+        description: production (main) o staging (develop)
+        type: string
+        required: true
+
+env:
+  # Etiqueta inmutable: una por commit y entorno. La web lleva dentro las direcciones de
+  # su entorno, así que la de staging nunca vale para producción ni al revés.
+  TAG: ${{ inputs.channel == 'staging' && 'develop' || 'sha' }}-${{ github.sha }}
 
 jobs:
   build:
@@ -30,9 +39,10 @@ jobs:
           - service: web
             build_args: |
               APP_VERSION=${{ github.sha }}
-              NEXT_PUBLIC_API_URL=${{ vars.NEXT_PUBLIC_API_URL }}
-              NEXT_PUBLIC_SITE_URL=${{ vars.NEXT_PUBLIC_SITE_URL }}
-              MINIO_PUBLIC_URL=${{ vars.MINIO_PUBLIC_URL }}
+              NEXT_PUBLIC_APP_ENV=${{ inputs.channel == 'staging' && 'staging' || '' }}
+              NEXT_PUBLIC_API_URL=${{ inputs.channel == 'staging' && 'https://api-staging.trasteros.pro' || vars.NEXT_PUBLIC_API_URL }}
+              NEXT_PUBLIC_SITE_URL=${{ inputs.channel == 'staging' && 'https://staging.trasteros.pro' || vars.NEXT_PUBLIC_SITE_URL }}
+              MINIO_PUBLIC_URL=${{ inputs.channel == 'staging' && 'https://files-staging.trasteros.pro' || vars.MINIO_PUBLIC_URL }}
           # Concentrador WireGuard del mantenimiento de los gateways (sin código del monorepo).
           - service: wg-hub
             file: deploy/wg-hub/Dockerfile
@@ -45,7 +55,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Comprobar las variables de la web
-        if: matrix.service == 'web' && inputs.push
+        if: matrix.service == 'web' && inputs.push && inputs.channel == 'production'
         env:
           API_URL: ${{ vars.NEXT_PUBLIC_API_URL }}
           SITE_URL: ${{ vars.NEXT_PUBLIC_SITE_URL }}
@@ -65,17 +75,35 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Una etiqueta ya publicada no se vuelve a escribir (p. ej. al relanzar el flujo).
+      # Staging no usa el concentrador WireGuard.
+      - name: ¿Hay que compilarla?
+        id: pending
+        env:
+          SERVICE: ${{ matrix.service }}
+          CHANNEL: ${{ inputs.channel }}
+          PUSH: ${{ inputs.push }}
+        run: |
+          build=true
+          if [ "$CHANNEL" = staging ] && [ "$SERVICE" = wg-hub ]; then build=false; fi
+          if [ "$PUSH" = true ] && docker buildx imagetools inspect "ghcr.io/dignitasjota/storageos-${SERVICE}:${TAG}" >/dev/null 2>&1; then
+            echo "Ya está publicada: ${SERVICE}:${TAG}"
+            build=false
+          fi
+          echo "build=${build}" >> "$GITHUB_OUTPUT"
+
       - name: Compilar${{ inputs.push && ' y subir' || '' }}
+        if: steps.pending.outputs.build == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ${{ matrix.file || format('apps/{0}/Dockerfile', matrix.service) }}
           platforms: linux/amd64
           push: ${{ inputs.push }}
-          # Aquí solo la etiqueta del commit: `latest` la mueve `images.yml` cuando
-          # están todas.
+          # Aquí solo la etiqueta del commit: `latest` y `develop` las mueve
+          # `images.yml` cuando están todas.
           tags: |
-            ghcr.io/dignitasjota/storageos-${{ matrix.service }}:sha-${{ github.sha }}
+            ghcr.io/dignitasjota/storageos-${{ matrix.service }}:${{ env.TAG }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}

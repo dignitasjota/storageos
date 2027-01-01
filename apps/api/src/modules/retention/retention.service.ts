@@ -10,6 +10,7 @@ import { afterId, sweep } from '../../common/sweep';
 import { AuditService } from '../auth/audit.service';
 import { DOMAIN_EVENTS } from '../automations/domain-events';
 import { CommunicationsService } from '../communications/communications.service';
+import { assertContractUnchanged } from '../contracts/contract-unchanged';
 import { restoreSkippedRentIncreases } from '../contracts/restore-rent-increases';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
@@ -236,6 +237,7 @@ export class RetentionService {
           contract: {
             select: {
               id: true,
+              unitId: true,
               status: true,
               priceMonthly: true,
               discountAmount: true,
@@ -273,6 +275,7 @@ export class RetentionService {
           Number(offer.contract.priceMonthly),
         ),
       );
+      await assertContractUnchanged(tx, args.tenantId, offer.contract);
       // Revierte la baja (si seguía en curso) y aplica el descuento recurrente
       // durante `months` meses: `discountExpiresAt` marca cuándo revertirlo (lo
       // hace el cron); NULL sería descuento perpetuo (v1). Los descuentos de

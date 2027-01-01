@@ -24,6 +24,10 @@ import {
 } from '@storageos/shared';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
+import {
+  AccessIntegrationsService,
+  type ReplacedCodes,
+} from '../access/access-integrations.service';
 import { generateEnrolCode, hashEnrolCode } from '../access/gateway/gateway-code';
 import { GatewayCodesService } from '../access/gateway/gateway-codes.service';
 import { GatewayMaintenanceService } from '../access/gateway/gateway-maintenance.service';
@@ -59,6 +63,7 @@ export class AdminGatewaysService {
     private readonly signal: GatewaySignalService,
     private readonly codes: GatewayCodesService,
     private readonly maintenance: GatewayMaintenanceService,
+    private readonly access: AccessIntegrationsService,
   ) {}
 
   async list(tenantId: string): Promise<AdminGatewayDto[]> {
@@ -145,6 +150,13 @@ export class AdminGatewaysService {
     // Si estaba esperando órdenes, que deje de esperar: al despertar ya no le vale la clave.
     this.signal.wake(tenantId);
     return this.changed(tenantId, id);
+  }
+
+  /** Lo mismo y, además, los PIN que el equipo guardaba dejan de valer. */
+  async lost(tenantId: string, id: string): Promise<ReplacedCodes> {
+    const gateway = await this.findOrThrow(tenantId, id);
+    await this.disconnect(tenantId, id);
+    return this.access.replaceFacilityCodes(tenantId, gateway.facilityId);
   }
 
   async addController(

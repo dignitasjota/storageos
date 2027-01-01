@@ -5,6 +5,7 @@ import { WORKERS_ENABLED_IN_API } from '../../config/workers-enabled';
 import { AreaPagesModule } from '../area-pages/area-pages.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { QUEUE_EMAIL } from '../queues/queue-names';
+import { externalQueue } from '../queues/queue-names';
 
 import { SearchConsoleClient } from './search-console.client';
 import { SearchConsoleController } from './search-console.controller';
@@ -13,7 +14,11 @@ import { SearchConsoleService } from './search-console.service';
 import { SeoReportService } from './seo-report.service';
 
 @Module({
-  imports: [AreaPagesModule, NotificationsModule, BullModule.registerQueue({ name: QUEUE_EMAIL })],
+  imports: [
+    AreaPagesModule,
+    NotificationsModule,
+    BullModule.registerQueue(externalQueue(QUEUE_EMAIL)),
+  ],
   controllers: [SearchConsoleController],
   providers: [
     SearchConsoleClient,
