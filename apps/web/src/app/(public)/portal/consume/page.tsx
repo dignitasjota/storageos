@@ -121,6 +121,7 @@ import { confirmCardPayment } from '@/lib/payments/stripe-confirm';
 import { clearOfflineAccess, saveOfflineAccess } from '@/lib/portal/offline-access';
 import { rememberPaying, takePaying } from '@/lib/portal/paying';
 import { PORTAL_UNAUTHORIZED_EVENT } from '@/lib/portal/portal-fetch';
+import { removePortalPushOnLogout } from '@/lib/portal/push-logout';
 import { iconVersion } from '@/lib/portal/tenant-app';
 import { urlBase64ToUint8Array } from '@/lib/push/vapid';
 import { isInstalledApp } from '@/lib/pwa/installed';
@@ -410,7 +411,7 @@ function PortalConsumeContent() {
   useEffect(() => {
     if (!session || !cameFromBank.current) return;
     cameFromBank.current = false;
-    const ids = takePaying();
+    const { ids, partial } = takePaying();
     if (ids.length === 0) return;
     let tries = 0;
     let stopped = false;
@@ -423,7 +424,9 @@ function PortalConsumeContent() {
         // Un adelanto no sale en la lista hasta que se cobra.
         const done = ids.every((id) => {
           const found = list.find((i) => i.id === id);
-          return !!found && found.amountPending === 0;
+          if (!found) return false;
+          const before = partial[id];
+          return before === undefined ? found.amountPending === 0 : found.amountPending < before;
         });
         if (done) {
           setChecking('done');
@@ -433,8 +436,10 @@ function PortalConsumeContent() {
       } catch {
         /* se reintenta */
       }
-      if (tries >= 10) setChecking('late');
-      else setTimeout(() => void check(), 3000);
+      if (tries >= 10) {
+        setChecking('late');
+        void reloadInvoices();
+      } else setTimeout(() => void check(), 3000);
     }
     void check();
     return () => {
@@ -491,6 +496,7 @@ function PortalConsumeContent() {
   // Cambiar la fecha de una baja ya pedida (mismo diálogo).
   const [moveOutChange, setMoveOutChange] = useState(false);
   const [cancelingMoveOutId, setCancelingMoveOutId] = useState<string | null>(null);
+  const [confirmingMoveOutId, setConfirmingMoveOutId] = useState<string | null>(null);
   const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
   const [addingAccess, setAddingAccess] = useState(false);
   const [extraAccessOpen, setExtraAccessOpen] = useState(false);
@@ -504,6 +510,8 @@ function PortalConsumeContent() {
   const [loading, setLoading] = useState(true);
   // Facturas o contratos que no se han podido cargar: no se da nada por vacío.
   const [loadFailed, setLoadFailed] = useState(false);
+  // Alguna sección no ha cargado: se dice, en vez de enseñarla vacía.
+  const [partialFailed, setPartialFailed] = useState(false);
   const [setupIntent, setSetupIntent] = useState<SetupIntentResponseDto | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [addPending, setAddPending] = useState(false);
@@ -644,6 +652,7 @@ function PortalConsumeContent() {
         const safe = <U,>(p: Promise<U>, fallback: U): Promise<U> =>
           p.catch((err: unknown) => {
             if (err instanceof ApiError && err.statusCode === 401) throw err;
+            if (!cancelled) setPartialFailed(true);
             return fallback;
           });
         const essential = <U,>(p: Promise<U>, fallback: U): Promise<U> =>
@@ -1020,7 +1029,8 @@ function PortalConsumeContent() {
   }
 
   /** Cierra la sesión: borra la sesión persistida y vuelve al acceso del portal. */
-  function logout() {
+  async function logout() {
+    if (session) await removePortalPushOnLogout(session.accessToken);
     // La sesión se cierra también en el servidor (una copia del token no sirve).
     if (session) {
       void apiFetch('/portal/me/logout', {
@@ -1120,6 +1130,12 @@ function PortalConsumeContent() {
 
   async function cancelMoveOut(id: string) {
     if (!session) return;
+    // Anular una baja vuelve a facturar: se pide un segundo toque.
+    if (confirmingMoveOutId !== id) {
+      setConfirmingMoveOutId(id);
+      return;
+    }
+    setConfirmingMoveOutId(null);
     setCancelingMoveOutId(id);
     try {
       const updated = await portalFetch<PortalContractDto>(
@@ -1515,6 +1531,14 @@ function PortalConsumeContent() {
           ))}
         </nav>
 
+        {partialFailed && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+            <p>{t('partialError')}</p>
+            <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
+              {t('partialRetry')}
+            </Button>
+          </div>
+        )}
         <Tabs
           value={tab}
           onValueChange={(v) => {
@@ -1536,7 +1560,11 @@ function PortalConsumeContent() {
               documentsPending={documentsPending}
               onNavigate={handleNav}
             />
-            <CollectionsCard session={session} onNavigate={handleNav} />
+            <CollectionsCard
+              onLoadError={() => setPartialFailed(true)}
+              session={session}
+              onNavigate={handleNav}
+            />
             <OffersCard session={session} onNavigate={handleNav} />
           </TabsContent>
 
@@ -1552,6 +1580,7 @@ function PortalConsumeContent() {
               onNavigate={handleNav}
             />
             <RetentionOfferCard
+              onLoadError={() => setPartialFailed(true)}
               session={session}
               onChanged={() => {
                 void apiFetch<PortalContractDto[]>('/portal/me/contracts', {
@@ -1640,7 +1669,9 @@ function PortalConsumeContent() {
                                   ) : (
                                     <RefreshCw className="mr-1 h-4 w-4" />
                                   )}
-                                  {tContracts('cancelMoveOut')}
+                                  {confirmingMoveOutId === c.id
+                                    ? tContracts('cancelMoveOutConfirm')
+                                    : tContracts('cancelMoveOut')}
                                 </Button>
                               </>
                             )}
@@ -1857,6 +1888,7 @@ function PortalConsumeContent() {
             </Card>
 
             <AdvancePaymentCard
+              onLoadError={() => setPartialFailed(true)}
               session={session}
               methods={[
                 ...(canChargeAutomatically && (paymentMethods ?? []).some((pm) => pm.isDefault)
@@ -1931,7 +1963,7 @@ function PortalConsumeContent() {
 
             <AnnualInvoicesCard session={session} invoices={invoices} />
 
-            <LegacyInvoicesCard session={session} />
+            <LegacyInvoicesCard onLoadError={() => setPartialFailed(true)} session={session} />
 
             {session && <ShopCard session={session} onPurchased={reloadInvoices} />}
 

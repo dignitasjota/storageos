@@ -700,6 +700,10 @@ export class CouponsService {
         message: couponRejectMessage('not_found'),
       });
     }
+    // Un uso por cliente: dos reservas suyas a la vez se ponen en cola.
+    if (coupon.oncePerCustomer && ctx.customerId) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${coupon.id}::text), hashtext(${ctx.customerId}::text))`;
+    }
     const usedByCustomer =
       coupon.oncePerCustomer && ctx.customerId
         ? (await tx.couponRedemption.count({

@@ -23,7 +23,13 @@ const FIRST = 6;
  * facturas» (la deuda la lleva el saldo anterior, para no enseñarla dos veces).
  * Si no tiene ninguna, no se enseña.
  */
-export function LegacyInvoicesCard({ session }: { session: PortalSessionDto }) {
+export function LegacyInvoicesCard({
+  session,
+  onLoadError,
+}: {
+  session: PortalSessionDto;
+  onLoadError?: () => void;
+}) {
   const t = useTranslations('portal.consume.legacyInvoices');
   const { locale } = usePortalLocale();
   const [items, setItems] = useState<PortalLegacyInvoiceDto[] | null>(null);
@@ -39,12 +45,14 @@ export function LegacyInvoicesCard({ session }: { session: PortalSessionDto }) {
         if (alive) setItems(rows);
       })
       .catch(() => {
-        // Es solo de consulta: si falla, no se enseña.
+        // Es solo de consulta: si falla, no se enseña y la página lo avisa.
+        if (alive) onLoadError?.();
         if (alive) setItems([]);
       });
     return () => {
       alive = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.accessToken]);
 
   if (!items || items.length === 0) return null;

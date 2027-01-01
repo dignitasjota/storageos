@@ -125,7 +125,7 @@ export async function performRefresh(): Promise<string | null> {
         return null;
       }
       if (!res.ok) {
-        useAuthStore.getState().clear();
+        useAuthStore.getState().expire();
         return null;
       }
       const data = (await res.json()) as { accessToken: string };

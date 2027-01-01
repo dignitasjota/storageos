@@ -135,6 +135,7 @@ export default function DevicesPage() {
   });
   const ping = usePingDevice();
   const openDevice = useOpenDevice();
+  const askOpen = useConfirm();
   const closeDevice = useCloseDevice();
 
   const filteredDevices = (devices.data ?? []).filter((d) => {
@@ -159,6 +160,12 @@ export default function DevicesPage() {
   }
 
   async function handleOpen(device: AccessDeviceDto) {
+    const ok = await askOpen({
+      title: `¿Abrir ${device.name} ahora?`,
+      description: 'La puerta se abrirá a distancia.',
+      confirmLabel: 'Abrir',
+    });
+    if (!ok) return;
     try {
       const res = await openDevice.mutateAsync(device.id);
       if (res.dispatched) toast.success(`Comando de apertura enviado a ${device.name}.`);

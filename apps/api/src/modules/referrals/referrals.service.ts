@@ -255,31 +255,38 @@ export class ReferralsService {
       // recomienda (lo aplica la facturación recurrente).
       const rewardValue = Number(tenant.referralRewardValue);
       const configured = rewardValue > 0 && tenant.referralRewardType !== 'free_months';
-      // Tope de recompensas por inquilino en un año.
+      // Tope de recompensas por inquilino en un año. El recuento y la concesión
+      // van juntos: dos recomendados que pagan a la vez no lo superan.
       const cap = tenant.referralMaxRewardsPerYear;
-      const capped =
-        configured && cap != null
-          ? (await this.admin.referral.count({
-              where: {
-                tenantId: payload.tenantId,
-                referrerCustomerId: referral.referrerCustomerId,
-                status: 'converted',
-                rewardValue: { not: null },
-                convertedAt: { gte: new Date(Date.now() - 365 * 86_400_000) },
-              },
-            })) >= cap
-          : false;
+      const { converted, capped } = await this.prisma.withTenant(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('referral-cap'), hashtext(${referral.referrerCustomerId}::text))`;
+        const capped =
+          configured && cap != null
+            ? (await tx.referral.count({
+                where: {
+                  tenantId: payload.tenantId,
+                  referrerCustomerId: referral.referrerCustomerId,
+                  status: 'converted',
+                  rewardValue: { not: null },
+                  convertedAt: { gte: new Date(Date.now() - 365 * 86_400_000) },
+                },
+              })) >= cap
+            : false;
+        // Reserva atómica: dos pagos a la vez no la conceden dos veces.
+        const converted = await tx.referral.updateMany({
+          where: { id: referral.id, status: { in: ['pending', 'cancelled'] } },
+          data: {
+            status: 'converted',
+            convertedAt: new Date(),
+            ...(configured && !capped
+              ? { rewardType: tenant.referralRewardType, rewardValue }
+              : {}),
+            ...(capped ? { rewardSkippedReason: 'yearly_cap' } : {}),
+          },
+        });
+        return { converted, capped };
+      }, payload.tenantId);
       const hasReward = configured && !capped;
-      // Reserva atómica: dos pagos a la vez no la conceden dos veces.
-      const converted = await this.admin.referral.updateMany({
-        where: { id: referral.id, status: { in: ['pending', 'cancelled'] } },
-        data: {
-          status: 'converted',
-          convertedAt: new Date(),
-          ...(hasReward ? { rewardType: tenant.referralRewardType, rewardValue } : {}),
-          ...(capped ? { rewardSkippedReason: 'yearly_cap' } : {}),
-        },
-      });
       if (converted.count === 0) return;
       this.logger.log(
         `[referrals] convertido referral ${referral.id}${hasReward ? ' + recompensa' : ''}`,

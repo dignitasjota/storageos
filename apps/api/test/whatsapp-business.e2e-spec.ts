@@ -339,4 +339,24 @@ describe('WhatsApp Business (e2e)', () => {
       }),
     ).toBe(0);
   });
+
+  it('«BAJA» anota que no quiere más mensajes', async () => {
+    const owner = await prismaAdmin.tenantWhatsappSettings.findFirstOrThrow({
+      where: { phoneNumberId },
+      select: { tenantId: true },
+    });
+    const customer = await prismaAdmin.customer.create({
+      data: { tenantId: owner.tenantId, firstName: 'Berta', phone: '+34 622 000 111' },
+    });
+    const send = (id: string, body: string) =>
+      inbound({ from: '34622000111', id: `${id}-${Date.now()}`, body }).expect(200);
+    const optedOut = async () =>
+      (await prismaAdmin.customer.findUniqueOrThrow({ where: { id: customer.id } }))
+        .whatsappOptOutAt;
+
+    await send('wamid.q', 'Quiero darme de baja del trastero');
+    expect(await optedOut()).toBeNull();
+    await send('wamid.s', ' Baja. ');
+    expect(await optedOut()).not.toBeNull();
+  });
 });
