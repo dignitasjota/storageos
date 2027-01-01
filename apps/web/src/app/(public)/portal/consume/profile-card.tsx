@@ -32,6 +32,7 @@ import {
 import { ApiError } from '@/lib/auth/api';
 import { clearOfflineAccess } from '@/lib/portal/offline-access';
 import { portalApiFetch } from '@/lib/portal/portal-fetch';
+import { removePortalPushOnLogout } from '@/lib/portal/push-logout';
 import { isInstalledApp } from '@/lib/pwa/installed';
 
 const DOC_TYPES = ['DNI', 'NIE', 'NIF', 'CIF', 'Pasaporte', 'Otro'];
@@ -128,6 +129,7 @@ export function ProfileCard({
   async function closeAll() {
     setClosingAll(true);
     try {
+      await removePortalPushOnLogout(session.accessToken);
       await portalApiFetch('/portal/me/sessions/close-all', {
         method: 'POST',
         headers: { Authorization: `Bearer ${session.accessToken}` },

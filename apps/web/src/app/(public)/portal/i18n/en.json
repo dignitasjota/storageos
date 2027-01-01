@@ -174,7 +174,8 @@
         "moveOutDateChanged": "Move-out date changed.",
         "upcomingPrice": "Your fee changes to €{price} (VAT incl.) on {date}.",
         "upcomingPriceLeave": "If you do not agree, you can cancel before that date without notice or penalty.",
-        "noActive": "You have no storage unit rented right now."
+        "noActive": "You have no storage unit rented right now.",
+        "cancelMoveOutConfirm": "Tap again: billing will continue"
       },
       "unitChange": {
         "title": "Change your unit",
