@@ -505,7 +505,8 @@
       "preOpeningTitleDate": "Este local abre el {date} (fecha aproximada)",
       "preOpeningText": "Reserva ya tu trastero: pagas la primera mensualidad, que cubre tu primer mes desde la apertura, y la fianza. Tu alquiler y tu código de acceso empiezan el día que abramos; te avisaremos por correo. Tienes 14 días para desistir con devolución íntegra.",
       "summaryPreOpeningRent": "Primera mensualidad (cubre el primer mes desde la apertura)",
-      "summaryPreOpeningNote": "No pagas nada más hasta la apertura. Después: {price}/mes (IVA incluido)."
+      "summaryPreOpeningNote": "No pagas nada más hasta la apertura. Después: {price}/mes (IVA incluido).",
+      "resumeBooking": "Continuar con la reserva que acabas de hacer"
     },
     "sign": {
       "invalidTitle": "Enlace no válido",
