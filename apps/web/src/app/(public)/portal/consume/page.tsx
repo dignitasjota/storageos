@@ -145,7 +145,7 @@ function loadStoredPortalSession(): PortalSessionDto | null {
     const s = JSON.parse(raw) as StoredPortalSession;
     // Margen de 10 s para no usar un token a punto de expirar en el server.
     if (!s.accessToken || s.expiresAtMs <= Date.now() + 10_000) {
-      localStorage.removeItem(PORTAL_SESSION_KEY);
+      clearStoredPortalSession();
       return null;
     }
     return s;
