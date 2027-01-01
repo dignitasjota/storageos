@@ -51,7 +51,10 @@ function dayFromToday(n: number): string {
 export function CollectionsCard({
   session,
   onNavigate,
+  onLoadError,
 }: {
+  /** La página avisa de que falta algo (la tarjeta se oculta). */
+  onLoadError?: () => void;
   session: PortalSessionDto;
   onNavigate: (tab: string) => void;
 }) {
@@ -67,7 +70,10 @@ export function CollectionsCard({
       requiresAuth: false,
     })
       .then(setCases)
-      .catch(() => setCases([]));
+      .catch(() => {
+        setCases([]);
+        onLoadError?.();
+      });
   }
 
   useEffect(() => {

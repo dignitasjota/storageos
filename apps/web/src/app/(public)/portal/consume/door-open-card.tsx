@@ -14,6 +14,8 @@ import { portalApiFetch } from '@/lib/portal/portal-fetch';
 export function DoorOpenCard({ session }: { session: PortalSessionDto }) {
   const t = useTranslations('portal.consume.doorOpen');
   const [doors, setDoors] = useState<PortalDoorDto[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [opening, setOpening] = useState<string | null>(null);
   const authHeaders = { Authorization: `Bearer ${session.accessToken}` };
 
@@ -27,13 +29,13 @@ export function DoorOpenCard({ session }: { session: PortalSessionDto }) {
         if (!cancelled) setDoors(list);
       })
       .catch(() => {
-        if (!cancelled) setDoors([]);
+        if (!cancelled) setFailed(true);
       });
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session.accessToken]);
+  }, [session.accessToken, attempt]);
 
   async function open(door: PortalDoorDto) {
     setOpening(door.id);
@@ -53,6 +55,27 @@ export function DoorOpenCard({ session }: { session: PortalSessionDto }) {
     } finally {
       setOpening(null);
     }
+  }
+
+  // Un fallo no es «sin puertas»: es lo que más urge en el portal.
+  if (failed) {
+    return (
+      <Card>
+        <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4 text-sm">
+          <p>{t('loadError')}</p>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setFailed(false);
+              setAttempt((n) => n + 1);
+            }}
+          >
+            {t('retry')}
+          </Button>
+        </CardContent>
+      </Card>
+    );
   }
 
   // Sin puertas configuradas (o sin apertura remota) → no mostramos la card.
