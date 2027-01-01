@@ -403,6 +403,47 @@ export class AccessIntegrationsService {
     }
   }
 
+  /** Retira los accesos de los usuarios del equipo desactivados. */
+  async revokeForInactiveUsers(tenantId?: string): Promise<number> {
+    const owned = await this.admin.accessCredential.findMany({
+      where: {
+        ...(tenantId ? { tenantId } : {}),
+        userId: { not: null },
+        status: { in: ['pending', 'active', 'suspended'] },
+      },
+      select: { id: true, tenantId: true, userId: true },
+    });
+    if (owned.length === 0) return 0;
+    const inactive = new Set(
+      (
+        await this.admin.user.findMany({
+          where: { id: { in: owned.map((c) => c.userId!) }, isActive: false },
+          select: { id: true },
+        })
+      ).map((u) => u.id),
+    );
+    let revoked = 0;
+    for (const c of owned.filter((o) => inactive.has(o.userId!))) {
+      try {
+        await this.credentials.revoke({
+          tenantId: c.tenantId,
+          userId: null,
+          id: c.id,
+          meta: {},
+        });
+        revoked += 1;
+      } catch (err) {
+        cronProblem(this.logger, `acceso de un usuario desactivado ${c.id}: ${String(err)}`);
+      }
+    }
+    return revoked;
+  }
+
+  @OnEvent(DOMAIN_EVENTS.user_deactivated, { async: true, promisify: true })
+  async onUserDeactivated(payload: { tenantId: string }): Promise<void> {
+    await this.revokeForInactiveUsers(payload.tenantId);
+  }
+
   /**
    * Repaso por estado de lo que cuelga de un evento en memoria: si el proceso se
    * reinició o el oyente falló, nada más lo vuelve a intentar.
@@ -411,6 +452,7 @@ export class AccessIntegrationsService {
     const since = (ms: number) => new Date(now.getTime() - ms);
     const settled = since(RECONCILE_AFTER_MS);
     const result = { restored: 0, issued: 0, moved: 0 };
+    await this.revokeForInactiveUsers();
 
     // 1. Sin acceso por un impago que ya está pagado.
     const cut = await this.admin.accessCredential.findMany({
