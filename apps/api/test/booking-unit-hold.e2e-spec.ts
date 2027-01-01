@@ -154,4 +154,35 @@ describe('Booking: hold de la unidad (e2e)', () => {
     const unit = await adminClient.unit.findUnique({ where: { id: unitIds[0] } });
     expect(unit!.status).toBe('available');
   });
+
+  it('un mismo email no acumula reservas sin pagar', async () => {
+    const owner = await registerVerifiedUser(app, 'hold-cap');
+    await ensureDefaultSeries(app, owner.accessToken);
+    await createFacilityWithUnits(app, owner.accessToken, { unitsCount: 4 });
+    const avail = await request(app.getHttpServer()).get(
+      `/public/move-in/book/${owner.slug}/availability`,
+    );
+    const facility = avail.body.facilities[0];
+    const email = `hold-cap-${Date.now()}@e2e.local`;
+    const book = () =>
+      request(app.getHttpServer())
+        .post(`/public/move-in/book/${owner.slug}`)
+        .send({
+          facilityId: facility.id,
+          unitTypeId: facility.unitTypes[0].id,
+          startDate: '2026-05-01',
+          customer: {
+            phone: '600000000',
+            documentNumber: '12345678Z',
+            firstName: 'Eva',
+            lastName: 'Sanz',
+            email,
+          },
+        });
+    expect((await book()).status).toBe(201);
+    expect((await book()).status).toBe(201);
+    const third = await book();
+    expect(third.status).toBe(409);
+    expect(third.body.code).toBe('booking_pending');
+  });
 });
