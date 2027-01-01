@@ -264,6 +264,7 @@ export function SignPageBody({
                 invoice={paymentHead(pending)}
                 locale={locale}
                 serverConversion={view.serverConversion === true}
+                tenantSlug={view.tenantSlug}
                 onRefresh={() => void loadPending(portalToken)}
               />
             ) : pendingFailed && portalToken ? (
@@ -523,6 +524,7 @@ function BookingPayment({
   locale,
   serverConversion,
   onRefresh,
+  tenantSlug,
 }: {
   portalToken: string;
   invoice: PortalInvoiceDto;
@@ -531,6 +533,7 @@ function BookingPayment({
   serverConversion: boolean;
   /** Vuelve a leer lo que queda por pagar. */
   onRefresh: () => void;
+  tenantSlug: string;
 }) {
   const t = useTranslations('publicWeb.sign');
   const [paid, setPaid] = useState(false);
@@ -614,6 +617,7 @@ function BookingPayment({
           undefined,
           locale,
         ),
+        { tenantSlug, path: window.location.pathname },
       );
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : t('redsysUnavailable'));

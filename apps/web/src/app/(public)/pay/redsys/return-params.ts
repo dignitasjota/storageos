@@ -77,9 +77,10 @@ export const REDSYS_RETURN_TEXTS = {
     okWithPortal: ' Puedes verla en tu área de clientes.',
     okClose: ' Puedes cerrar esta ventana.',
     okBack: 'Volver a mis facturas',
+    backToBooking: 'Volver a mi reserva',
     koTitle: 'Pago no completado',
     koBody:
-      'El pago no se ha podido procesar o se ha cancelado. No se ha realizado ningún cargo. Vuelve a intentarlo desde tu área de clientes o contacta con',
+      'El pago no se ha podido procesar o se ha cancelado. No se ha realizado ningún cargo. Vuelve a intentarlo o contacta con',
     koFallbackName: 'el local',
     koBack: 'Volver a intentarlo',
   },
@@ -90,9 +91,10 @@ export const REDSYS_RETURN_TEXTS = {
     okWithPortal: ' You can see it in your customer area.',
     okClose: ' You can close this window.',
     okBack: 'Back to my invoices',
+    backToBooking: 'Back to my booking',
     koTitle: 'Payment not completed',
     koBody:
-      'The payment could not be processed or was cancelled. You have not been charged. Try again from your customer area or contact',
+      'The payment could not be processed or was cancelled. You have not been charged. Try again or contact',
     koFallbackName: 'the facility',
     koBack: 'Try again',
   },
