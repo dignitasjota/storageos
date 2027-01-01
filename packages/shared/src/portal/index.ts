@@ -81,6 +81,8 @@ export interface PortalContractDto {
   insuranceEndsOn: string | null;
   /** Si quita ahora el seguro, seguirá cubierto hasta este día. */
   insuranceRemovalDate: string | null;
+  /** true si la baja en curso la pidió el inquilino y aún puede anularla o moverla. */
+  moveOutEditable: boolean;
   /** true si el trastero tiene el candado puesto por impago (expediente overlock). */
   overlocked: boolean;
   /** Reserva anticipada en un local por abrir (null si no lo es). */

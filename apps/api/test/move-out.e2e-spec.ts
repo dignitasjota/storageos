@@ -161,6 +161,41 @@ describe('Move-out self-service (e2e)', () => {
     expect(staffView.body.status).toBe('active');
   });
 
+  it('la baja que registra el equipo no la puede anular ni mover el inquilino', async () => {
+    const owner = await registerVerifiedUser(app, 'moveoutstaff');
+    const auth = { Authorization: `Bearer ${owner.accessToken}` };
+    const email = `moveout-staff-${Date.now()}@e2e.local`;
+    const { unitIds } = await createFacilityWithUnits(app, owner.accessToken, { unitsCount: 1 });
+    const customerId = await createCustomer(app, owner.accessToken, { email });
+    const create = await request(app.getHttpServer()).post('/contracts').set(auth).send({
+      customerId,
+      unitId: unitIds[0],
+      startDate: '2026-01-01',
+      priceMonthly: 80,
+      depositAmount: 0,
+    });
+    const contractId = create.body.id as string;
+    await request(app.getHttpServer()).post(`/contracts/${contractId}/sign`).set(auth).expect(200);
+    await request(app.getHttpServer())
+      .post(`/contracts/${contractId}/request-end`)
+      .set(auth)
+      .send({ endDate: dateInDays(30) })
+      .expect(200);
+    const pAuth = { Authorization: `Bearer ${await portalLogin(owner.slug, email)}` };
+
+    const list = await request(app.getHttpServer()).get('/portal/me/contracts').set(pAuth);
+    expect(list.body[0]).toMatchObject({ status: 'ending', moveOutEditable: false });
+    const cancel = await request(app.getHttpServer())
+      .post(`/portal/me/contracts/${contractId}/cancel-move-out`)
+      .set(pAuth);
+    expect(cancel.body.code).toBe('move_out_not_editable');
+    const move = await request(app.getHttpServer())
+      .post(`/portal/me/contracts/${contractId}/move-out-date`)
+      .set(pAuth)
+      .send({ endDate: dateInDays(60) });
+    expect(move.body.code).toBe('move_out_not_editable');
+  });
+
   it('un inquilino no puede solicitar la baja del contrato de otro (404)', async () => {
     const owner = await registerVerifiedUser(app, 'moveout2');
     const auth = { Authorization: `Bearer ${owner.accessToken}` };
