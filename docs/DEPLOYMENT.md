@@ -6102,3 +6102,7 @@ Migración `20270729100000_cron_run_finished` (dos columnas en `cron_runs`; se a
 ## §337. Repasos de lo que cuelga de un evento (2026-12-31)
 
 Sin migración. Si un reinicio o un fallo se come un evento, ahora se recupera solo: el acceso de quien ya pagó (o su primer código), la puerta del trastero nuevo tras un traslado y el cobro automático de una factura recién emitida. Solo lo reciente. Api y worker juntos.
+
+## §341. Remesas SEPA sin la función (2027-01-01)
+
+Sin migración. Sin SEPA en el plan no se prepara la remesa automática; las ya creadas se pueden consultar, descargar, registrar y cancelar. Api, worker y web juntos.

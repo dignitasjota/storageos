@@ -11,6 +11,7 @@ import { cronProblem } from '../../common/cron-run-context';
 import { formatDateLong, formatEur, todayInTimezone } from '../../common/format';
 import { UNAPPLIED_DEBIT_ITEM } from '../../common/sepa-remittance-guard';
 import { afterId, sweep } from '../../common/sweep';
+import { tenantHasFeature } from '../../common/tenant-features';
 import { OPERATING_TENANT } from '../../common/tenant-suspension';
 import { claimAlert } from '../admin/alert-state';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -101,6 +102,8 @@ export class SepaAutomationService {
       if (Number(today.slice(8, 10)) < s.autoPrepareDay || s.lastAutoPreparedMonth === month) {
         continue;
       }
+      // Sin la función no podría gestionarla y los inquilinos ya estarían avisados.
+      if (!(await tenantHasFeature(this.admin, s.tenantId, 'sepa'))) continue;
       const claimed = await this.admin.sepaSettings.updateMany({
         where: {
           tenantId: s.tenantId,

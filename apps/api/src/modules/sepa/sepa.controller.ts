@@ -35,7 +35,10 @@ import {
   type AuthenticatedUser,
   CurrentUser,
 } from '../../common/decorators/current-user.decorator';
-import { RequireFeature } from '../../common/decorators/require-feature.decorator';
+import {
+  AllowWithoutFeature,
+  RequireFeature,
+} from '../../common/decorators/require-feature.decorator';
 import {
   RequireAnyPermission,
   RequirePermission,
@@ -65,6 +68,7 @@ export class SepaController {
   // -------- config del acreedor --------
 
   @RequireAnyPermission('settings:read', 'billing:configure')
+  @AllowWithoutFeature()
   @Get('settings')
   getSettings(@CurrentUser() user: AuthenticatedUser): Promise<SepaSettingsDto> {
     return this.sepa.getSettings(user.tenantId);
@@ -87,6 +91,7 @@ export class SepaController {
   // -------- mandatos --------
 
   @RequirePermission('payments:read')
+  @AllowWithoutFeature()
   @Get('mandates')
   listMandates(
     @CurrentUser() user: AuthenticatedUser,
@@ -117,6 +122,7 @@ export class SepaController {
 
   /** PDF del mandato firmado en la app, con la constancia de la firma. */
   @RequirePermission('payments:read')
+  @AllowWithoutFeature()
   @Get('mandates/:id/document')
   async mandateDocument(
     @CurrentUser() user: AuthenticatedUser,
@@ -134,6 +140,7 @@ export class SepaController {
   }
 
   @RequirePermission('payments:charge')
+  @AllowWithoutFeature()
   @Delete('mandates/:id')
   @HttpCode(HttpStatus.NO_CONTENT)
   async cancelMandate(
@@ -160,6 +167,7 @@ export class SepaController {
 
   @UseGuards(CompanyWideGuard)
   @RequirePermission('payments:read')
+  @AllowWithoutFeature()
   @Get('remittances')
   listRemittances(@CurrentUser() user: AuthenticatedUser): Promise<SepaRemittanceDto[]> {
     return this.sepa.listRemittances(user.tenantId);
@@ -178,6 +186,7 @@ export class SepaController {
   /** La respuesta del banco a una remesa (pain.002): rechazos y devoluciones. */
   @UseGuards(CompanyWideGuard)
   @RequirePermission('invoices:manage')
+  @AllowWithoutFeature()
   @Post('remittances/bank-response')
   @HttpCode(HttpStatus.OK)
   bankResponse(
@@ -190,6 +199,7 @@ export class SepaController {
   /** La ficha de una remesa. */
   @UseGuards(CompanyWideGuard)
   @RequirePermission('payments:read')
+  @AllowWithoutFeature()
   @Get('remittances/:id')
   getRemittance(
     @CurrentUser() user: AuthenticatedUser,
@@ -200,6 +210,7 @@ export class SepaController {
 
   @UseGuards(CompanyWideGuard)
   @RequirePermission('payments:read')
+  @AllowWithoutFeature()
   @Get('remittances/:id/prenotices')
   prenotices(
     @CurrentUser() user: AuthenticatedUser,
@@ -210,6 +221,7 @@ export class SepaController {
 
   @UseGuards(CompanyWideGuard)
   @RequirePermission('invoices:manage')
+  @AllowWithoutFeature()
   @Get('remittances/:id/xml')
   getXml(
     @CurrentUser() user: AuthenticatedUser,
@@ -220,6 +232,7 @@ export class SepaController {
 
   @UseGuards(CompanyWideGuard)
   @RequirePermission('invoices:manage')
+  @AllowWithoutFeature()
   @Post('remittances/:id/confirm')
   @HttpCode(HttpStatus.OK)
   confirm(
@@ -241,6 +254,7 @@ export class SepaController {
   /** Cancela una remesa sin confirmar: sus facturas vuelven a poder cobrarse. */
   @UseGuards(CompanyWideGuard)
   @RequirePermission('invoices:manage')
+  @AllowWithoutFeature()
   @Post('remittances/:id/cancel')
   @HttpCode(HttpStatus.OK)
   cancel(
@@ -253,6 +267,7 @@ export class SepaController {
   /** Un adeudo cobrado que el banco devolvió (sin fichero N43). */
   @UseGuards(CompanyWideGuard)
   @RequirePermission('invoices:manage')
+  @AllowWithoutFeature()
   @Post('remittances/:id/items/:itemId/return')
   @HttpCode(HttpStatus.OK)
   markItemReturned(
@@ -273,6 +288,7 @@ export class SepaController {
   /** Aplica a su factura un adeudo que el banco cobró y quedó sin aplicar. */
   @UseGuards(CompanyWideGuard)
   @RequirePermission('invoices:manage')
+  @AllowWithoutFeature()
   @Post('remittances/:id/items/:itemId/apply')
   @HttpCode(HttpStatus.OK)
   applyItem(
@@ -291,6 +307,7 @@ export class SepaController {
   /** Un adeudo cobrado sin aplicar cuyo dinero ya se devolvió (o se registró a mano). */
   @UseGuards(CompanyWideGuard)
   @RequirePermission('invoices:manage')
+  @AllowWithoutFeature()
   @Post('remittances/:id/items/:itemId/resolve')
   @HttpCode(HttpStatus.OK)
   resolveItem(
