@@ -62,6 +62,7 @@ import {
   insuranceSnapshot,
   switchInsurancePeriod,
 } from './insurance-periods';
+import { ownsMoveOut } from './own-move-out';
 import { billedUntil, insuranceRemovalDate } from './portal-insurance';
 import {
   creditForLine,
@@ -2196,6 +2197,7 @@ export class ContractsService {
       insuranceEndsOn: Date | null;
     },
     extra: {
+      moveOutEditable: boolean;
       overlocked: boolean;
       /** Próximo cambio de cuota ya decidido (programado o de una tanda). */
       upcoming: { price: number; date: Date } | null;
@@ -2242,6 +2244,7 @@ export class ContractsService {
       depositCollected: extra.depositCollected,
       insuranceEndsOn: row.insuranceEndsOn?.toISOString().slice(0, 10) ?? null,
       insuranceRemovalDate: extra.insuranceRemovalDate?.toISOString().slice(0, 10) ?? null,
+      moveOutEditable: extra.moveOutEditable,
       overlocked,
       preOpening: preOpeningDto(row),
       upcomingPrice: upcoming
@@ -2305,6 +2308,9 @@ export class ContractsService {
             upcoming: next ? { price: next.price, date: next.date } : null,
             depositCollected: Number(r.depositAmount) > 0 && (await depositWasCollected(tx, r.id)),
             insuranceRemovalDate: r.insurancePlanId ? removal : null,
+            moveOutEditable:
+              r.status === 'ending' &&
+              (await ownsMoveOut(tx, r, todayInTimezone(r.unit.facility.timezone))),
           }),
         );
       }
@@ -2672,6 +2678,7 @@ export class ContractsService {
         message: 'Solo puedes cambiar la fecha de una baja que esté en curso',
       });
     }
+    await this.assertOwnMoveOut(args.tenantId, existing);
     const requested = await this.customerMoveOutDate(
       args.tenantId,
       existing,
@@ -2753,6 +2760,7 @@ export class ContractsService {
         message: 'Solo puedes cancelar una baja que esté en curso',
       });
     }
+    await this.assertOwnMoveOut(args.tenantId, existing);
 
     const updated = await this.prisma.withTenant(async (tx) => {
       await assertContractUnchanged(tx, args.tenantId, existing);
@@ -2813,6 +2821,22 @@ export class ContractsService {
     this.eventBus.emit(DOMAIN_EVENTS.contract_move_out_cancelled, cancelled);
 
     return this.portalContract(args.tenantId, args.customerId, args.contractId);
+  }
+
+  /** El inquilino solo toca las bajas que pidió él, antes de la fecha de salida. */
+  private async assertOwnMoveOut(
+    tenantId: string,
+    contract: { id: string; unitId: string; endDate: Date | null },
+  ): Promise<void> {
+    const today = await this.todayAtUnit(tenantId, contract.unitId);
+    const own = await this.prisma.withTenant((tx) => ownsMoveOut(tx, contract, today), tenantId);
+    if (!own) {
+      throw new BadRequestException({
+        code: 'move_out_not_editable',
+        message:
+          'Esta baja no se puede cambiar desde aquí: la registró el equipo o ya ha llegado la fecha. Escríbeles.',
+      });
+    }
   }
 
   async end(args: {

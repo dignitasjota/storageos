@@ -6127,6 +6127,14 @@ Sin migración. Sin control de accesos en el plan no se emite el PIN al firmar o
 
 Sin migración. Firmar, finalizar, cancelar, pedir o anular una baja y aceptar una oferta comprueban, con el contrato bloqueado, que nadie lo ha cambiado; la segunda operación recibe «El contrato acaba de cambiar» y no hace nada. Api y worker juntos.
 
-## §347. Campañas de WhatsApp sin repetidos (2027-01-01)
+## §344. Quién puede anular una baja (2027-01-01)
+
+Sin migración. Desde el área de clientes solo se anula o se cambia de fecha la baja que pidió el propio inquilino, y antes de la fecha de salida. Las que registra el equipo, no. Api y web juntos.
+
+## §345. Seguro por extra y candado del trastero (2027-01-01)
+
+Sin migración. El extra «Seguros» ya permite asignar un seguro a un contrato. El aviso de la lista de espera y el cambio manual de estado toman el candado del trastero: un cambio simultáneo recibe «El trastero acaba de cambiar de estado». Api y worker juntos.
+
+## §346. Campañas de WhatsApp sin repetidos (2027-01-01)
 
 Sin migración. Cada destinatario se apunta antes de enviarle, así que dos envíos a la vez o un reinicio no repiten el mensaje; uno cortado a medias queda como fallido. Api y worker juntos.

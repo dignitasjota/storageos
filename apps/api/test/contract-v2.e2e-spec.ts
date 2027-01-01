@@ -232,13 +232,13 @@ describe('Contrato v2 (e2e)', () => {
     expect(free.body.endDate).toBe(exact);
 
     // Un contrato firmado antes del contrato v2 (sin regla guardada) tampoco cambia.
-    await admin.contract.update({ where: { id: ids[1] }, data: { moveOutEndOfMonth: null } });
+    await admin.contract.update({ where: { id: later }, data: { moveOutEndOfMonth: null } });
     const legacy = await http()
-      .post(`/portal/me/contracts/${ids[1]}/move-out-date`)
+      .post(`/portal/me/contracts/${later}/move-out-date`)
       .set(portal)
-      .send({ endDate: exact })
+      .send({ endDate: inDays(45) })
       .expect(200);
-    expect(legacy.body.endDate).toBe(exact);
+    expect(legacy.body.endDate).toBe(inDays(45));
   });
 
   it('primer pago de 3 meses con cupón: al irse antes se abona lo no usado a precio normal', async () => {

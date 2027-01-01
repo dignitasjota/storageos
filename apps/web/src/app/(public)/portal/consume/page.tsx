@@ -1617,29 +1617,33 @@ function PortalConsumeContent() {
                         {c.preOpening && !c.preOpening.startedAt ? null : c.status === 'ending' ? (
                           <div className="flex items-center gap-2">
                             <Badge variant="secondary">{tContracts('moveOutRequested')}</Badge>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => {
-                                setMoveOutChange(true);
-                                setMoveOutId(c.id);
-                              }}
-                            >
-                              {tContracts('changeMoveOutDate')}
-                            </Button>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              disabled={cancelingMoveOutId === c.id}
-                              onClick={() => void cancelMoveOut(c.id)}
-                            >
-                              {cancelingMoveOutId === c.id ? (
-                                <Loader2 className="mr-1 h-4 w-4 animate-spin" />
-                              ) : (
-                                <RefreshCw className="mr-1 h-4 w-4" />
-                              )}
-                              {tContracts('cancelMoveOut')}
-                            </Button>
+                            {c.moveOutEditable && (
+                              <>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => {
+                                    setMoveOutChange(true);
+                                    setMoveOutId(c.id);
+                                  }}
+                                >
+                                  {tContracts('changeMoveOutDate')}
+                                </Button>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={cancelingMoveOutId === c.id}
+                                  onClick={() => void cancelMoveOut(c.id)}
+                                >
+                                  {cancelingMoveOutId === c.id ? (
+                                    <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+                                  ) : (
+                                    <RefreshCw className="mr-1 h-4 w-4" />
+                                  )}
+                                  {tContracts('cancelMoveOut')}
+                                </Button>
+                              </>
+                            )}
                           </div>
                         ) : (
                           <Button

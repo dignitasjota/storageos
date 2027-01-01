@@ -18,7 +18,7 @@ import {
   facilitiesByName,
   flattenZodErrors,
   normalizeDate,
-  parseDecimal,
+  readAmount,
   parseRaw,
   buildTemplateCsv,
   buildTemplateXlsx,
@@ -314,6 +314,10 @@ export class ContractsImportService {
         }
       }
 
+      const priceMonthly = readAmount(get('priceMonthly'), 'precio', errors);
+      const depositAmount = readAmount(get('depositAmount'), 'fianza', errors);
+      const discountAmount = readAmount(get('discountAmount'), 'descuento', errors);
+
       if (errors.length || !customerId || !unitId) {
         return { status: 'error', errors };
       }
@@ -323,17 +327,15 @@ export class ContractsImportService {
         unitId,
         startDate: normalizeDate(get('startDate')),
         ...(get('endDate') ? { endDate: normalizeDate(get('endDate')) } : {}),
-        priceMonthly: parseDecimal(get('priceMonthly')) ?? undefined,
+        priceMonthly,
         ...(get('billingCycle')
           ? {
               billingCycle:
                 BILLING_CYCLE_ALIASES[get('billingCycle').toLowerCase()] ?? get('billingCycle'),
             }
           : {}),
-        ...(get('depositAmount') ? { depositAmount: parseDecimal(get('depositAmount')) ?? 0 } : {}),
-        ...(get('discountAmount')
-          ? { discountAmount: parseDecimal(get('discountAmount')) ?? 0 }
-          : {}),
+        ...(depositAmount !== undefined ? { depositAmount } : {}),
+        ...(discountAmount !== undefined ? { discountAmount } : {}),
         ...(get('notes') ? { notes: get('notes') } : {}),
       };
       const parsed = CreateContractSchema.safeParse(candidate);
