@@ -61,6 +61,7 @@ export default async function RedsysOkPage({ searchParams }: Props) {
               <PortalReturnLink
                 paid
                 tenantSlug={brand.tenantSlug}
+                bookingLabel={t.backToBooking}
                 className="mt-5 inline-flex h-10 w-full items-center justify-center rounded-md px-4 text-sm font-medium text-white"
                 style={{ backgroundColor: brand.brandColor ?? '#2563EB' }}
               >

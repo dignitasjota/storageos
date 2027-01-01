@@ -43,8 +43,25 @@ export function useTestRedsysSettings() {
   });
 }
 
+export const REDSYS_RETURN_KEY = 'storageos.redsys.return';
+
+/** Solo en el navegador: el enlace de la reserva no va en la dirección de vuelta. */
+function rememberReturn(returnTo?: { tenantSlug: string; path: string }): void {
+  try {
+    if (returnTo) sessionStorage.setItem(REDSYS_RETURN_KEY, JSON.stringify(returnTo));
+    else sessionStorage.removeItem(REDSYS_RETURN_KEY);
+  } catch {
+    /* sin almacenamiento: se vuelve al área de clientes */
+  }
+}
+
 /** Redirige el navegador a la pasarela Redsys auto-enviando el formulario firmado. */
-export function submitRedsysForm(redirect: RedsysRedirectDto): void {
+export function submitRedsysForm(
+  redirect: RedsysRedirectDto,
+  /** Página a la que volver desde el banco en esta misma pestaña (la reserva). */
+  returnTo?: { tenantSlug: string; path: string },
+): void {
+  rememberReturn(returnTo);
   rememberPurchase(redirect.purchase);
   const form = document.createElement('form');
   form.method = 'POST';
