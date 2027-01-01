@@ -4,6 +4,7 @@ import { PAYMENT_RECORD_METHOD_LABELS, type PaymentDto } from '@storageos/shared
 import { type ColumnDef } from '@tanstack/react-table';
 import Link from 'next/link';
 
+import { SectionError } from '@/components/dashboard/section-state';
 import { DataTable } from '@/components/data-table';
 import { Badge } from '@/components/ui/badge';
 import { useHeaderFacilityId } from '@/lib/facilities/store';
@@ -106,20 +107,24 @@ export default function PaymentsPage() {
           Cobros y reembolsos. La sincronización con Stripe llega vía webhook.
         </p>
       </div>
-      <DataTable
-        rowHref={(p) => (p.invoiceId ? `/invoices/${p.invoiceId}` : null)}
-        columns={columns}
-        data={payments.rows}
-        isLoading={payments.isLoading}
-        guide="cobrar"
-        emptyText="Aún no hay cobros. Aparecen aquí cuando se cobra una factura (tarjeta, adeudo, efectivo o transferencia)."
-        serverSearch={{
-          value: searchText,
-          onChange: setSearchText,
-          placeholder: 'Buscar por factura o inquilino…',
-        }}
-        loadMore={payments.loadMore}
-      />
+      {payments.isError && payments.rows.length === 0 ? (
+        <SectionError onRetry={() => void payments.refetch()} />
+      ) : (
+        <DataTable
+          rowHref={(p) => (p.invoiceId ? `/invoices/${p.invoiceId}` : null)}
+          columns={columns}
+          data={payments.rows}
+          isLoading={payments.isLoading}
+          guide="cobrar"
+          emptyText="Aún no hay cobros. Aparecen aquí cuando se cobra una factura (tarjeta, adeudo, efectivo o transferencia)."
+          serverSearch={{
+            value: searchText,
+            onChange: setSearchText,
+            placeholder: 'Buscar por factura o inquilino…',
+          }}
+          loadMore={payments.loadMore}
+        />
+      )}
     </div>
   );
 }

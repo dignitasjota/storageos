@@ -59,7 +59,9 @@ export async function waitForRunningCrons(maxMs = CRON_DRAIN_MS): Promise<boolea
   return finished;
 }
 
-const CRON_DRAIN_MS = 60_000;
+// En las pruebas, menos que el tiempo máximo de un `afterAll`: una tarea que
+// coincide con el cierre no debe hacer fallar la suite.
+const CRON_DRAIN_MS = process.env.NODE_ENV === 'test' ? 5_000 : 60_000;
 
 /**
  * Un fallo que la tarea atrapa y deja pasar (un elemento, un negocio): se escribe

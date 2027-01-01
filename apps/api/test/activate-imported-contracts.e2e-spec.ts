@@ -72,6 +72,23 @@ describe('Activar contratos importados (e2e)', () => {
     const c3 = await create(unitIds[2]!, other.body.id as string);
     await request(app.getHttpServer()).post(`/contracts/${c3}/sign`).set(auth).send({}).expect(200);
 
+    // Con una reserva viva de otra persona, ese borrador no se activa.
+    const reservation = await admin.reservation.create({
+      data: {
+        tenantId: owner.tenantId,
+        unitId: unitIds[1]!,
+        status: 'pending',
+        validFrom: new Date(),
+        validUntil: new Date(Date.now() + 86_400_000),
+      },
+    });
+    const held = await request(app.getHttpServer())
+      .post('/contracts/activate-imported')
+      .set(auth)
+      .send({ contractIds: [c2], billingStartsOn: '2026-05-01', depositCollected: true });
+    expect(held.body.activated).toBe(0);
+    await admin.reservation.delete({ where: { id: reservation.id } });
+
     const res = await request(app.getHttpServer())
       .post('/contracts/activate-imported')
       .set(auth)

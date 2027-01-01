@@ -12,6 +12,7 @@ import { useMemo, useState } from 'react';
 
 import { LegacyInvoicesSection } from './legacy-invoices-section';
 
+import { SectionError } from '@/components/dashboard/section-state';
 import { InvoiceStatusBadge } from '@/components/invoice-status-badge';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -139,6 +140,18 @@ export function CustomerPaymentHistoryTab({ customerId }: { customerId: string }
       <div className="flex items-center justify-center py-12">
         <Loader2 className="size-6 animate-spin text-muted-foreground" />
       </div>
+    );
+  }
+
+  // Con un fallo no se enseñan totales: «0 € pendientes» sería mentira.
+  if (invoicesQ.isError || paymentsQ.isError) {
+    return (
+      <SectionError
+        onRetry={() => {
+          void invoicesQ.refetch();
+          void paymentsQ.refetch();
+        }}
+      />
     );
   }
 
