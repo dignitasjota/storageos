@@ -542,6 +542,8 @@
       "payWithRedsys": "Pay by card",
       "saveCard": "Save my card so future payments are charged automatically",
       "paymentEmailNote": "You'll also receive an email with the link to your portal to pay it later.",
+      "pendingLoadError": "We couldn't load what is left to pay.",
+      "retry": "Try again",
       "paymentStartError": "Couldn't start the payment.",
       "redsysUnavailable": "Card payment isn't available right now.",
       "paymentFailed": "The payment couldn't be completed. Please try again.",
