@@ -815,6 +815,7 @@ export class ReviewsService {
                   companyName: true,
                   customerType: true,
                   email: true,
+                  marketingOptOutAt: true,
                 },
               },
             },
@@ -848,6 +849,12 @@ export class ReviewsService {
       throw new BadRequestException({
         code: 'customer_without_email',
         message: 'El inquilino no tiene email',
+      });
+    }
+    if (review.customer.marketingOptOutAt) {
+      throw new BadRequestException({
+        code: 'customer_opted_out',
+        message: 'El inquilino se ha dado de baja de las comunicaciones comerciales',
       });
     }
     const claim = await this.prisma.withTenant(
@@ -1125,6 +1132,8 @@ El equipo de ${tenant.name}`,
           customer: {
             deletedAt: null,
             email: { not: null },
+            // Quien se dio de baja de las ofertas no recibe la encuesta anual.
+            marketingOptOutAt: null,
             reviews: { none: { requestedAt: { gte: yearAgo } } },
           },
         },
