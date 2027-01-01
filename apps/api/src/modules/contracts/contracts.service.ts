@@ -53,6 +53,7 @@ import { FilesService } from '../files/files.service';
 import { PromotionsService } from '../promotions/promotions.service';
 
 import { composeContractTerms, termsHash } from './contract-terms';
+import { assertContractUnchanged } from './contract-unchanged';
 import {
   closeInsurancePeriods,
   reopenInsurancePeriod,
@@ -1547,6 +1548,7 @@ export class ContractsService {
 
     const updated = await this.prisma
       .withTenant(async (tx) => {
+        await assertContractUnchanged(tx, args.tenantId, existing);
         // Anti-doble-ocupación: serializa por trastero con un advisory lock (se
         // libera al commit), igual que el booking público. Dos firmas concurrentes
         // sobre la misma unidad se ordenan; la 2ª ve la unidad ya `occupied` → 409.
@@ -1865,6 +1867,7 @@ export class ContractsService {
           });
         }
         await this.prisma.withTenant(async (tx) => {
+          await assertContractUnchanged(tx, args.tenantId, existing);
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${args.tenantId}::text), hashtext(${existing.unitId}::text))`;
           const unit = await tx.unit.findUnique({ where: { id: existing.unitId } });
           if (!unit || (unit.status !== 'available' && unit.status !== 'reserved')) {
@@ -2001,6 +2004,7 @@ export class ContractsService {
       });
     }
     const updated = await this.prisma.withTenant(async (tx) => {
+      await assertContractUnchanged(tx, args.tenantId, existing);
       const row = await tx.contract.update({
         where: { id: args.contractId },
         data: {
@@ -2558,6 +2562,7 @@ export class ContractsService {
     const noticeOn = await this.todayAtUnit(args.tenantId, existing.unitId);
 
     const updated = await this.prisma.withTenant(async (tx) => {
+      await assertContractUnchanged(tx, args.tenantId, existing);
       const row = await tx.contract.update({
         where: { id: args.contractId },
         data: {
@@ -2750,6 +2755,7 @@ export class ContractsService {
     }
 
     const updated = await this.prisma.withTenant(async (tx) => {
+      await assertContractUnchanged(tx, args.tenantId, existing);
       const row = await tx.contract.update({
         where: { id: args.contractId },
         data: {
@@ -2830,6 +2836,7 @@ export class ContractsService {
     const today = await this.todayAtUnit(args.tenantId, existing.unitId);
     const effectiveEnd = !existing.endDate || existing.endDate > today ? today : existing.endDate;
     const updated = await this.prisma.withTenant(async (tx) => {
+      await assertContractUnchanged(tx, args.tenantId, existing);
       const row = await tx.contract.update({
         where: { id: args.contractId },
         data: {
@@ -3955,6 +3962,7 @@ export class ContractsService {
     const cancelDay = await this.todayAtUnit(args.tenantId, existing.unitId);
     let released = false;
     const updated = await this.prisma.withTenant(async (tx) => {
+      await assertContractUnchanged(tx, args.tenantId, existing);
       const row = await tx.contract.update({
         where: { id: args.contractId },
         data: { status: 'cancelled', cancelledAt: new Date(), ...NO_SCHEDULED_CHANGES },
