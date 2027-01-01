@@ -864,6 +864,8 @@ export class ContractsService {
     facilityScope?: string[] | null;
     /** El cupón es el del recomendado (lo pone la reserva online). */
     referralFriendCoupon?: boolean;
+    /** Plazo para firmar y pagar: el borrador nace ya con él (reservas online). */
+    hold?: { deadline: Date; hours?: number };
   }): Promise<ContractDto> {
     const { tenantId, input } = args;
     // Gating por plan: el seguro requiere la feature `insurance`.
@@ -1096,6 +1098,12 @@ export class ContractsService {
           unitId: input.unitId,
           contractNumber,
           status: 'draft',
+          ...(args.hold
+            ? {
+                firstPaymentDeadline: args.hold.deadline,
+                ...(args.hold.hours ? { paymentHoldHours: args.hold.hours } : {}),
+              }
+            : {}),
           startDate: preOpening?.startDate ?? new Date(input.startDate),
           ...(input.endDate ? { endDate: new Date(input.endDate) } : {}),
           billingCycle: input.billingCycle,
@@ -1585,10 +1593,13 @@ export class ContractsService {
         // mismo inquilino queda convertida en este contrato.
         const liveReservations = await tx.reservation.findMany({
           where: { unitId: existing.unitId, status: { in: ['pending', 'confirmed'] } },
-          select: { id: true, customerId: true },
+          select: { id: true, customerId: true, validUntil: true },
         });
         // Una reserva sin inquilino también retiene el trastero.
-        const foreign = liveReservations.find((r) => r.customerId !== existing.customerId);
+        // Una reserva ya vencida no cuenta aunque el repaso aún no la haya caducado.
+        const foreign = liveReservations.find(
+          (r) => r.customerId !== existing.customerId && r.validUntil > new Date(),
+        );
         if (foreign) {
           throw new ConflictException({
             code: 'unit_reserved_for_other',
@@ -3033,6 +3044,30 @@ export class ContractsService {
           appliedPrices += 1;
         } catch (err) {
           cronProblem(this.logger, `[scheduled-price] contrato ${c.id}: ${String(err)}`);
+          // Se reintenta cada noche: se avisa como mucho una vez por semana.
+          const link = `/contracts/${c.id}`;
+          const recent = await this.admin.notification.findFirst({
+            where: {
+              tenantId: c.tenantId,
+              type: 'contract.scheduled_price_failed',
+              link,
+              createdAt: { gte: new Date(now.getTime() - 7 * 86_400_000) },
+            },
+            select: { id: true },
+          });
+          if (!recent) {
+            await this.admin.notification
+              .create({
+                data: {
+                  tenantId: c.tenantId,
+                  type: 'contract.scheduled_price_failed',
+                  title: 'Un cambio de cuota programado no se ha podido aplicar',
+                  body: 'Revísalo en la ficha del contrato: puedes anularlo o cambiar la cuota a mano.',
+                  link,
+                },
+              })
+              .catch(() => undefined);
+          }
         }
       },
     );
@@ -4589,6 +4624,15 @@ export class ContractsService {
         message: 'En una reserva antes de la apertura el precio no cambia',
       });
     }
+    if (
+      args.newPrice != null &&
+      isGreaterThan(Number(existing.discountAmount ?? 0), args.newPrice)
+    ) {
+      throw new BadRequestException({
+        code: 'discount_too_high',
+        message: 'El descuento del contrato es mayor que la cuota nueva: cámbialo antes',
+      });
+    }
     // El que llega a su fecha encuentra su destino reservado por él mismo.
     const fromSchedule = existing.scheduledUnitId === args.newUnitId;
     const moveDate = args.effectiveDate ? new Date(`${args.effectiveDate}T00:00:00Z`) : null;
@@ -4603,9 +4647,12 @@ export class ContractsService {
     }
     const updated = await this.prisma
       .withTenant(async (tx) => {
-        // Anti-doble-ocupación: serializa por el trastero de DESTINO (dos traslados
-        // o un traslado + una firma sobre la misma unidad no se pisan).
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${args.tenantId}::text), hashtext(${args.newUnitId}::text))`;
+        // Candado de origen y destino, siempre en el mismo orden (dos traslados
+        // cruzados no se bloquean entre sí), y el contrato se vuelve a mirar.
+        for (const unitId of [oldUnitId, args.newUnitId].sort()) {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${args.tenantId}::text), hashtext(${unitId}::text))`;
+        }
+        await assertContractUnchanged(tx, args.tenantId, existing);
         const newUnit = await tx.unit.findFirst({
           where: { id: args.newUnitId, facility: { deletedAt: null } },
         });
@@ -4655,12 +4702,13 @@ export class ContractsService {
           });
         }
         if (oldUnit.status === 'occupied' || oldUnit.status === 'reserved') {
-          await this.syncUnitStatus(
+          // Con un impago abierto los bienes siguen dentro: no vuelve a la venta.
+          await this.releaseOrHoldUnit(
             tx,
             ctx,
             oldUnitId,
+            args.contractId,
             oldUnit.status,
-            'available',
             'Traslado: origen liberado',
           );
         }

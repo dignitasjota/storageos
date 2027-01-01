@@ -178,6 +178,18 @@ export class BookingService {
       throw new NotFoundException({ code: 'tenant_not_found', message: 'No encontrado' });
     }
     await this.assertBookable(tenant);
+    // Lo que la reserva no va a dar tampoco se anuncia.
+    const facilityIds = await this.admin.facility.findMany({
+      where: { tenantId: tenant.id, deletedAt: null, isActive: true },
+      select: { id: true },
+    });
+    const blocked = (
+      await Promise.all(
+        facilityIds.map((f) =>
+          unitsWithPendingAccessRevocation(this.admin, { tenantId: tenant.id, facilityId: f.id }),
+        ),
+      )
+    ).flat();
     const [facilities, unitTypes, grouped] = await Promise.all([
       this.admin.facility.findMany({
         where: { tenantId: tenant.id, deletedAt: null, isActive: true },
@@ -190,7 +202,12 @@ export class BookingService {
       }),
       this.admin.unit.groupBy({
         by: ['facilityId', 'unitTypeId', 'areaM2'],
-        where: { tenantId: tenant.id, status: 'available' },
+        where: {
+          tenantId: tenant.id,
+          status: 'available',
+          ...noLiveReservationWhere(),
+          ...(blocked.length > 0 ? { id: { notIn: blocked } } : {}),
+        },
         _count: { _all: true },
         _min: { basePriceMonthly: true },
       }),
@@ -680,6 +697,8 @@ export class BookingService {
         userId: null,
         meta,
         referralFriendCoupon,
+        // Si no firma y paga en plazo, el cron lo cancela y libera el trastero.
+        hold: { deadline: new Date(Date.now() + BOOKING_HOLD_HOURS * 60 * 60 * 1000) },
         input: {
           customerId,
           unitId,
@@ -853,15 +872,6 @@ export class BookingService {
     } catch (err) {
       this.logger.warn(`[booking] tracking de lead best-effort falló: ${(err as Error).message}`);
     }
-
-    // Plazo del hold: si el inquilino no firma+paga en 72 h, el BookingExpiryCron
-    // cancela el contrato (→ libera la unidad reservada). Sin este deadline, un
-    // booking abandonado dejaría la unidad `reserved` para siempre.
-    const holdDeadline = new Date(Date.now() + BOOKING_HOLD_HOURS * 60 * 60 * 1000);
-    await this.admin.forTenant(tenantId).contract.update({
-      where: { id: contract.id },
-      data: { firstPaymentDeadline: holdDeadline },
-    });
 
     // Quien chateó con el asistente de la web y luego reserva: la conversación
     // queda enlazada (el resumen del chat cuenta «reservaron tras chatear»).
