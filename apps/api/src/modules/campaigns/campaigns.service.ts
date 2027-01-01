@@ -109,6 +109,9 @@ export function assertWholeBusiness(scope: FacilityScope, what: string): void {
 
 type CampaignRow = Prisma.CampaignGetPayload<object>;
 
+/** Cada cuánto da señal de vida un envío en marcha. */
+const HEARTBEAT_MS = 5_000;
+
 @Injectable()
 export class CampaignsService {
   private readonly logger = new Logger(CampaignsService.name);
@@ -940,9 +943,14 @@ export class CampaignsService {
       texts.channel === 'email'
         ? await this.trackedLinks(tenantId, id, `${texts.bodyText}\n${texts.bodyTextEn ?? ''}`)
         : [];
-    let processed = 0;
+    let touchedAt = Date.now();
     for (const r of recipients) {
-      processed += 1;
+      // Señal de vida por tiempo: con Meta lenta, cada 100 destinatarios llegaba
+      // tarde y el repaso lanzaba un segundo envío.
+      if (Date.now() - touchedAt > HEARTBEAT_MS) {
+        touchedAt = Date.now();
+        await this.touch(tenantId, id, { sentCount: already.size });
+      }
       const key = texts.channel === 'whatsapp' ? (whatsappId(r.address) ?? r.address) : r.address;
       if (already.has(key.toLowerCase())) continue;
       try {
@@ -977,10 +985,11 @@ export class CampaignsService {
           `[campaigns] destinatario ${r.address} falló: ${err instanceof Error ? err.message : err}`,
         );
       }
-      if (processed % 100 === 0) await this.touch(tenantId, id, { sentCount: already.size });
     }
 
-    const sent = await this.admin.communication.count({ where: { tenantId, source } });
+    const sent = await this.admin.communication.count({
+      where: { tenantId, source, status: { not: 'failed' } },
+    });
     await this.prisma.withTenant(
       (tx) =>
         tx.campaign.updateMany({
@@ -1008,6 +1017,13 @@ export class CampaignsService {
   ): Promise<void> {
     const template = texts.whatsappTemplate!;
     const params = template.params.map((p) => renderText(p, r.scope, allowed));
+    const reserved = await this.reserveRecipient(tenantId, source, waId, {
+      subject: `WhatsApp: ${template.name}`,
+      bodyText: `Plantilla «${template.name}»${params.length ? `: ${params.join(' · ')}` : ''}`,
+      customerId: r.customerId ?? null,
+      leadId: r.leadId ?? null,
+    });
+    if (!reserved) return;
     const res = await this.whatsapp.send({
       tenantId,
       phone: r.address,
@@ -1018,23 +1034,45 @@ export class CampaignsService {
       params,
     });
     const now = new Date();
-    await this.admin.communication.create({
+    await this.admin.forTenant(tenantId).communication.update({
+      where: { id: reserved },
       data: {
-        tenantId,
-        channel: 'whatsapp',
         status: res.ok ? 'sent' : 'failed',
-        recipient: waId,
-        subject: `WhatsApp: ${template.name}`,
-        bodyText: `Plantilla «${template.name}»${params.length ? `: ${params.join(' · ')}` : ''}`,
-        customerId: r.customerId ?? null,
-        leadId: r.leadId ?? null,
-        source,
-        isMarketing: true,
-        provider: 'whatsapp_business',
         providerMessageId: res.ok ? res.messageId : null,
         ...(res.ok ? { sentAt: now } : { failedAt: now, errorMessage: res.error }),
       },
     });
+  }
+
+  /**
+   * Apunta el mensaje antes de mandarlo: de dos envíos a la vez, o tras un
+   * reinicio, solo uno escribe a cada persona. Devuelve null si ya está.
+   */
+  private reserveRecipient(
+    tenantId: string,
+    source: string,
+    recipient: string,
+    data: { subject: string; bodyText: string; customerId: string | null; leadId: string | null },
+  ): Promise<string | null> {
+    return this.prisma.withTenant(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${source}::text), hashtext(${recipient}::text))`;
+      const exists = await tx.communication.count({ where: { tenantId, source, recipient } });
+      if (exists > 0) return null;
+      const row = await tx.communication.create({
+        data: {
+          tenantId,
+          source,
+          recipient,
+          ...data,
+          channel: 'whatsapp',
+          status: 'processing',
+          isMarketing: true,
+          provider: 'whatsapp_business',
+        },
+        select: { id: true },
+      });
+      return row.id;
+    }, tenantId);
   }
 
   /**
