@@ -3,7 +3,7 @@ import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { OnEvent } from '@nestjs/event-emitter';
 
-import { IdlePdfBrowser } from '../../common/puppeteer';
+import { sharedPdfBrowser } from '../../common/puppeteer';
 import { DOMAIN_EVENTS, type DomainEventPayload } from '../automations/domain-events';
 import { PrismaService } from '../database/prisma.service';
 import { FilesService } from '../files/files.service';
@@ -29,7 +29,7 @@ import type { RequestMeta } from '../auth/auth.service';
 @Injectable()
 export class ContractPdfService implements OnModuleDestroy {
   private readonly logger = new Logger(ContractPdfService.name);
-  private readonly pdfBrowser = new IdlePdfBrowser();
+  private readonly pdfBrowser = sharedPdfBrowser;
   private readonly s3: S3Client;
   private readonly bucket: string;
 

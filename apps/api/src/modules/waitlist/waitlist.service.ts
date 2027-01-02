@@ -187,6 +187,23 @@ export class WaitlistService {
     if (!facility || !unitType || inFacility === 0) {
       throw new NotFoundException({ code: 'not_found', message: 'Local o tipo no encontrado' });
     }
+    // La cola es para lo agotado: si hay libre, se reserva (apuntarse con stock
+    // guardaba un trastero sin haber reservado nada).
+    const free = await this.admin.unit.count({
+      where: {
+        tenantId,
+        facilityId: input.facilityId,
+        unitTypeId: input.unitTypeId,
+        status: 'available',
+        ...noLiveReservationWhere(),
+      },
+    });
+    if (free > 0) {
+      throw new ConflictException({
+        code: 'units_available',
+        message: 'Hay trasteros libres de este tamaño: puedes reservarlo directamente.',
+      });
+    }
 
     const created = await this.prisma.withTenant(async (tx) => {
       // Dedup: quien ya está en la cola de ese (local, tipo) no entra dos veces.

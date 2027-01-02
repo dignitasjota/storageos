@@ -64,7 +64,13 @@ self.addEventListener('fetch', (event) => {
           .then((res) => {
             if (res.ok) {
               const clone = res.clone();
-              caches.open(CACHE).then((cache) => cache.put(req, clone));
+              caches.open(CACHE).then(async (cache) => {
+                await cache.put(req, clone);
+                // Los ficheros de despliegues viejos no se acumulan sin fin.
+                const keys = await cache.keys();
+                const old = keys.filter((k) => k.url.includes('/_next/static/'));
+                for (const k of old.slice(0, Math.max(0, old.length - 250))) await cache.delete(k);
+              });
             }
             return res;
           })

@@ -370,6 +370,7 @@ index | payment_plans | payment_plans_customer_idx | CREATE INDEX payment_plans_
 index | payment_plans | payment_plans_invoice_ids_idx | CREATE INDEX payment_plans_invoice_ids_idx ON public.payment_plans USING gin (invoice_ids)
 index | payment_plans | payment_plans_tenant_status_idx | CREATE INDEX payment_plans_tenant_status_idx ON public.payment_plans USING btree (tenant_id, status)
 index | payments | payments_one_live_gateway_charge | CREATE UNIQUE INDEX payments_one_live_gateway_charge ON public.payments USING btree (invoice_id) WHERE ((invoice_id IS NOT NULL) AND (gateway = ANY (ARRAY['stripe'::payment_gateway_provider, 'gocardless'::payment_gateway_provider])) AND (status = ANY (ARRAY['pending'::payment_status, 'processing'::payment_status])))
+index | payments | payments_open_created_idx | CREATE INDEX payments_open_created_idx ON public.payments USING btree (created_at) WHERE (status = ANY (ARRAY['pending'::payment_status, 'processing'::payment_status]))
 index | payments | payments_stripe_account_idx | CREATE INDEX payments_stripe_account_idx ON public.payments USING btree (stripe_account_id) WHERE (stripe_account_id IS NOT NULL)
 index | payments | payments_tenant_id_returned_at_idx | CREATE INDEX payments_tenant_id_returned_at_idx ON public.payments USING btree (tenant_id, returned_at) WHERE (returned_at IS NOT NULL)
 index | platform_alert_settings | platform_alert_settings_singleton | CREATE UNIQUE INDEX platform_alert_settings_singleton ON public.platform_alert_settings USING btree ((true))
@@ -596,6 +597,7 @@ policy | gocardless_settings | tenant_isolation | PERMISSIVE ALL TO storageos_ap
 policy | gocardless_tenant_events | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
 policy | google_ads_settings | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
 policy | holded_settings | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
+policy | import_batches | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
 policy | import_column_mappings | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
 policy | incident_comments | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
 policy | incidents | tenant_isolation | PERMISSIVE ALL TO storageos_app USING (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid) CHECK (tenant_id = (current_setting('app.current_tenant'::text, true))::uuid)
@@ -856,6 +858,7 @@ rls | gocardless_settings |  | enabled
 rls | gocardless_tenant_events |  | enabled
 rls | google_ads_settings |  | enabled
 rls | holded_settings |  | enabled
+rls | import_batches |  | enabled
 rls | import_column_mappings |  | enabled
 rls | incident_comments |  | enabled
 rls | incidents |  | enabled

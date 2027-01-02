@@ -6150,3 +6150,34 @@ Sin migración. Api, worker y web juntos. Una cuenta dada de baja vuelve con «R
 ## §349. Contratos y reservas: plazos, traslados y reservas vencidas (2027-01-01)
 
 Sin migración. Api y worker juntos. La reserva online nace con su plazo de pago; un traslado no deja una cuota menor que el descuento y, con un impago abierto, bloquea el trastero de origen; un cambio de cuota programado que falla avisa al equipo; una reserva vencida no impide firmar; la web no anuncia trasteros con reserva pendiente.
+
+## §350. Fase 4: web, área de clientes y bajas por WhatsApp (2027-01-01)
+
+Sin migración. Api, worker y web juntos.
+
+- Un «BAJA» o «STOP» por WhatsApp anota la baja de las ofertas y el asistente no contesta.
+- El panel vuelve al inicio de sesión si la sesión se pierde y avisa en una pantalla sin permiso.
+- Las pantallas con importes y el área de clientes dicen cuándo algo no ha cargado.
+- Al cerrar sesión en el área de clientes, el dispositivo deja de recibir los avisos.
+- Premio por recomendar: solo activar contratos importados libres; no se borra un inquilino con fianza, cesión o impago abiertos.
+
+## §351. Fase 4: reservas, referidos, importaciones y bajas (2027-01-01)
+
+Migración `20270731100000_import_batches` (aditiva). Api, worker y web juntos.
+
+- Reserva web: como mucho dos sin pagar por email, seis por conexión y día desde el formulario, y las reservas sin pagar no pueden retener más de la mitad de un tamaño (mínimo tres). La lista de espera pública solo admite tamaños agotados.
+- Si se devuelve todo al recomendado, el premio sin descontar se anula; si ya se descontó, se avisa al equipo.
+- El repaso de inventario avisa de reservas por borradores olvidados y de cedidos con contrato.
+- Importar: avisa de un fichero repetido, se puede deshacer y los inquilinos importados no disparan las automatizaciones de alta.
+- La web de un negocio dado de baja no se sirve; en su ficha ya no se editan país ni divisa.
+- Un correo reintentado lleva la misma clave en Resend; WhatsApp añade el 34 a los números sin prefijo.
+
+## §352. Fase 6: rendimiento (2027-01-02)
+
+Migraciones `202708011…` (14 índices, `CONCURRENTLY`, sin bloquear escrituras). Api, worker y web juntos.
+
+- **PostgreSQL** arranca con parámetros para 2 CPU y 8 GB compartidos (`POSTGRES_SHARED_BUFFERS`, `…_EFFECTIVE_CACHE_SIZE`, `…_WORK_MEM`, `…_MAX_CONNECTIONS`): al actualizar el stack, el contenedor de Postgres se recrea (unos segundos sin base de datos).
+- **Conexiones**: `DATABASE_POOL_SIZE` (10) por cliente. Sin conexión libre se responde 503.
+- **Colas**: `BILLING_CONCURRENCY` (2), `DUNNING_CONCURRENCY` (3), `PAYMENTS_CONCURRENCY` (3).
+- Si un índice fallara a medias queda como inválido: borrarlo (`DROP INDEX CONCURRENTLY`), `prisma migrate resolve --rolled-back <migración>` y redesplegar.
+- El límite de memoria del contenedor de PostgreSQL sube a 2 GB (`POSTGRES_MEM_LIMIT`). Si esa variable está puesta en Portainer, manda sobre este valor.

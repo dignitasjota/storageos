@@ -19,7 +19,7 @@ import {
 import { formatDateLong, todayInTimezone } from '../../common/format';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { toCents } from '../../common/money';
-import { IdlePdfBrowser } from '../../common/puppeteer';
+import { sharedPdfBrowser } from '../../common/puppeteer';
 import { UNAPPLIED_DEBIT_ITEM } from '../../common/sepa-remittance-guard';
 import { PrismaService } from '../database/prisma.service';
 import { FilesService } from '../files/files.service';
@@ -97,7 +97,7 @@ const dayLong = (d: Date) =>
 @Injectable()
 export class CollectionsDocumentsService implements OnModuleDestroy {
   private readonly logger = new Logger(CollectionsDocumentsService.name);
-  private readonly pdfBrowser = new IdlePdfBrowser();
+  private readonly pdfBrowser = sharedPdfBrowser;
 
   constructor(
     private readonly prisma: PrismaService,

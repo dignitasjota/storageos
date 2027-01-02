@@ -17,6 +17,7 @@ import {
   type ImportPreviewDto,
   ImportPreviewSchema,
   type ImportTemplateDto,
+  type ImportUndoResultDto,
   ImportTemplateQuerySchema,
   type LegacyBalanceImportCommitDto,
   type LegacyBalanceImportDto,
@@ -40,6 +41,7 @@ import { InvoicesService } from '../billing/invoices.service';
 import { BlogPostsImportService } from './blog-posts-import.service';
 import { ContractsImportService } from './contracts-import.service';
 import { ExpensesImportService } from './expenses-import.service';
+import { ImportBatchesService } from './import-batches.service';
 import { ImportColumnMappingsService } from './import-column-mappings.service';
 import { resolveImportCsv } from './import-engine';
 import { ImportsService } from './imports.service';
@@ -91,6 +93,7 @@ export class ImportsController {
     private readonly legacyBalancesImport: LegacyBalancesImportService,
     private readonly invoices: InvoicesService,
     private readonly blogImport: BlogPostsImportService,
+    private readonly batches: ImportBatchesService,
   ) {}
 
   // ------------------------ Relaciones de columnas --------------------------
@@ -132,7 +135,12 @@ export class ImportsController {
     @Body() body: ImportPreviewBody,
   ): Promise<ImportPreviewDto> {
     const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
-    return this.imports.previewCustomers(user.tenantId, csv, body.columnMap ?? null);
+    return this.batches.warnRepeated(
+      user.tenantId,
+      'customers',
+      csv,
+      await this.imports.previewCustomers(user.tenantId, csv, body.columnMap ?? null),
+    );
   }
 
   @RequirePermission('imports:manage')
@@ -143,14 +151,19 @@ export class ImportsController {
     @Req() req: Request,
   ): Promise<ImportCommitDto> {
     const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
-    return this.imports.commitCustomers({
-      tenantId: user.tenantId,
-      userId: user.sub,
-      meta: extractMeta(req),
+    return this.batches.record(
+      user,
+      'customers',
       csv,
-      onDuplicate: body.onDuplicate,
-      columnMap: body.columnMap ?? null,
-    });
+      await this.imports.commitCustomers({
+        tenantId: user.tenantId,
+        userId: user.sub,
+        meta: extractMeta(req),
+        csv,
+        onDuplicate: body.onDuplicate,
+        columnMap: body.columnMap ?? null,
+      }),
+    );
   }
 
   // ------------------------------ Trasteros --------------------------------
@@ -171,7 +184,12 @@ export class ImportsController {
     @Body() body: ImportPreviewBody,
   ): Promise<ImportPreviewDto> {
     const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
-    return this.unitsImport.preview(user.tenantId, csv, body.columnMap ?? null);
+    return this.batches.warnRepeated(
+      user.tenantId,
+      'units',
+      csv,
+      await this.unitsImport.preview(user.tenantId, csv, body.columnMap ?? null),
+    );
   }
 
   @RequirePermission('imports:manage')
@@ -182,14 +200,19 @@ export class ImportsController {
     @Req() req: Request,
   ): Promise<ImportCommitDto> {
     const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
-    return this.unitsImport.commit({
-      tenantId: user.tenantId,
-      userId: user.sub,
-      meta: extractMeta(req),
+    return this.batches.record(
+      user,
+      'units',
       csv,
-      onDuplicate: body.onDuplicate,
-      columnMap: body.columnMap ?? null,
-    });
+      await this.unitsImport.commit({
+        tenantId: user.tenantId,
+        userId: user.sub,
+        meta: extractMeta(req),
+        csv,
+        onDuplicate: body.onDuplicate,
+        columnMap: body.columnMap ?? null,
+      }),
+    );
   }
 
   // ------------------------------ Contratos --------------------------------
@@ -210,7 +233,12 @@ export class ImportsController {
     @Body() body: ImportPreviewBody,
   ): Promise<ImportPreviewDto> {
     const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
-    return this.contractsImport.preview(user.tenantId, csv, body.columnMap ?? null);
+    return this.batches.warnRepeated(
+      user.tenantId,
+      'contracts',
+      csv,
+      await this.contractsImport.preview(user.tenantId, csv, body.columnMap ?? null),
+    );
   }
 
   @RequirePermission('imports:manage')
@@ -221,14 +249,19 @@ export class ImportsController {
     @Req() req: Request,
   ): Promise<ImportCommitDto> {
     const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
-    return this.contractsImport.commit({
-      tenantId: user.tenantId,
-      userId: user.sub,
-      meta: extractMeta(req),
+    return this.batches.record(
+      user,
+      'contracts',
       csv,
-      onDuplicate: body.onDuplicate,
-      columnMap: body.columnMap ?? null,
-    });
+      await this.contractsImport.commit({
+        tenantId: user.tenantId,
+        userId: user.sub,
+        meta: extractMeta(req),
+        csv,
+        onDuplicate: body.onDuplicate,
+        columnMap: body.columnMap ?? null,
+      }),
+    );
   }
 
   // ---------------------------- Mandatos SEPA ------------------------------
@@ -288,7 +321,12 @@ export class ImportsController {
     @Body() body: ImportPreviewBody,
   ): Promise<ImportPreviewDto> {
     const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
-    return this.expensesImport.preview(user.tenantId, csv, body.columnMap ?? null);
+    return this.batches.warnRepeated(
+      user.tenantId,
+      'expenses',
+      csv,
+      await this.expensesImport.preview(user.tenantId, csv, body.columnMap ?? null),
+    );
   }
 
   @RequirePermission('imports:manage', 'expenses:manage')
@@ -298,13 +336,18 @@ export class ImportsController {
     @Body() body: ImportCommitBody,
   ): Promise<ImportCommitDto> {
     const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
-    return this.expensesImport.commit({
-      tenantId: user.tenantId,
-      userId: user.sub,
+    return this.batches.record(
+      user,
+      'expenses',
       csv,
-      onDuplicate: body.onDuplicate,
-      columnMap: body.columnMap ?? null,
-    });
+      await this.expensesImport.commit({
+        tenantId: user.tenantId,
+        userId: user.sub,
+        csv,
+        onDuplicate: body.onDuplicate,
+        columnMap: body.columnMap ?? null,
+      }),
+    );
   }
 
   // ---------------------------- Contactos ---------------------------------
@@ -325,7 +368,12 @@ export class ImportsController {
     @Body() body: ImportPreviewBody,
   ): Promise<ImportPreviewDto> {
     const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
-    return this.leadsImport.preview(user.tenantId, csv, body.columnMap ?? null);
+    return this.batches.warnRepeated(
+      user.tenantId,
+      'leads',
+      csv,
+      await this.leadsImport.preview(user.tenantId, csv, body.columnMap ?? null),
+    );
   }
 
   @RequirePermission('imports:manage', 'leads:write')
@@ -335,12 +383,17 @@ export class ImportsController {
     @Body() body: ImportCommitBody,
   ): Promise<ImportCommitDto> {
     const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
-    return this.leadsImport.commit({
-      tenantId: user.tenantId,
+    return this.batches.record(
+      user,
+      'leads',
       csv,
-      onDuplicate: body.onDuplicate,
-      columnMap: body.columnMap ?? null,
-    });
+      await this.leadsImport.commit({
+        tenantId: user.tenantId,
+        csv,
+        onDuplicate: body.onDuplicate,
+        columnMap: body.columnMap ?? null,
+      }),
+    );
   }
 
   // -------------------------- Entradas del blog -----------------------------
@@ -478,5 +531,18 @@ export class ImportsController {
       facilityScope: user.facilityScope ?? null,
       meta: extractMeta(req),
     });
+  }
+
+  // ------------------------------- Deshacer --------------------------------
+
+  @RequirePermission('imports:manage')
+  @Post('batches/:id/undo')
+  @HttpCode(200)
+  undoBatch(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
+  ): Promise<ImportUndoResultDto> {
+    return this.batches.undo(user, id, extractMeta(req));
   }
 }

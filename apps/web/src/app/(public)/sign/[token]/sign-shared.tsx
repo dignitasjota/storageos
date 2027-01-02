@@ -3,7 +3,7 @@
 import { tenantPaymentMethod } from '@storageos/shared';
 import { CheckCircle2, Loader2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { toast } from 'sonner';
 
 import type {
@@ -601,7 +601,18 @@ function BookingPayment({
       .catch(() => setRedsys(null));
   }, [portalToken]);
 
+  const redirecting = useRef(false);
+  useEffect(() => {
+    const onShow = () => {
+      redirecting.current = false;
+    };
+    window.addEventListener('pageshow', onShow);
+    return () => window.removeEventListener('pageshow', onShow);
+  }, []);
+
   async function payWithRedsys(payMethod?: RedsysPayMethod) {
+    if (redirecting.current) return;
+    redirecting.current = true;
     trackEvent('payment_redirect', {
       payment_method: tenantPaymentMethod(payMethod),
       payment_provider: 'redsys',
@@ -620,6 +631,7 @@ function BookingPayment({
         { tenantSlug, path: window.location.pathname },
       );
     } catch (err) {
+      redirecting.current = false;
       toast.error(err instanceof ApiError ? err.body.message : t('redsysUnavailable'));
     }
   }

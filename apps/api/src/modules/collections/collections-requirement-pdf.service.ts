@@ -14,7 +14,7 @@ import { formatDateLong, todayInTimezone } from '../../common/format';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { toCents } from '../../common/money';
 import { tenantPortalLoginUrl } from '../../common/portal-url';
-import { IdlePdfBrowser } from '../../common/puppeteer';
+import { sharedPdfBrowser } from '../../common/puppeteer';
 import { UNAPPLIED_DEBIT_ITEM } from '../../common/sepa-remittance-guard';
 import { PrismaService } from '../database/prisma.service';
 import { FilesService } from '../files/files.service';
@@ -43,7 +43,7 @@ import type { DelinquencyRequirementPdfDto } from '@storageos/shared';
  */
 @Injectable()
 export class CollectionsRequirementPdfService implements OnModuleDestroy {
-  private readonly pdfBrowser = new IdlePdfBrowser();
+  private readonly pdfBrowser = sharedPdfBrowser;
 
   constructor(
     private readonly prisma: PrismaService,

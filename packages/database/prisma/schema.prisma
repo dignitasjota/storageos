@@ -881,6 +881,7 @@ model Tenant {
   contractInsurancePeriods   ContractInsurancePeriod[]
   invoiceSavedViews          InvoiceSavedView[]
   importColumnMappings       ImportColumnMapping[]
+  importBatches              ImportBatch[]
   facilitySlugRedirects      FacilitySlugRedirect[]
   webSlugRedirects           WebSlugRedirect[]
   owners                         Owner[]
@@ -1494,6 +1495,7 @@ model AuditLog {
 
   @@index([tenantId, occurredAt(sort: Desc)])
   @@index([tenantId, entityType, entityId], map: "audit_logs_tenant_entity_idx")
+  @@index([occurredAt], type: Brin, map: "audit_logs_occurred_brin")
   @@map("audit_logs")
 }
 
@@ -1834,6 +1836,8 @@ model Unit {
   @@index([facilityId, status])
   @@index([floorId])
   @@index([stackGroupId])
+  @@index([tenantId, status], map: "units_tenant_status_idx")
+  @@index([unitTypeId], map: "units_unit_type_idx")
   @@map("units")
 }
 
@@ -1905,6 +1909,24 @@ model InvoiceSavedView {
 
 /// Relación de columnas que el negocio eligió al importar un fichero: se propone
 /// sola en el siguiente fichero del mismo importador con las mismas cabeceras.
+/// Una importación ya hecha: para avisar si se repite y poder deshacerla.
+model ImportBatch {
+  id              String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  importer        String
+  fileHash        String    @map("file_hash")
+  createdIds      String[]  @default([]) @map("created_ids")
+  createdCount    Int       @default(0) @map("created_count")
+  createdByUserId String?   @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  undoneAt        DateTime? @map("undone_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, importer, fileHash])
+  @@map("import_batches")
+}
+
 model ImportColumnMapping {
   id              String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   tenantId        String   @map("tenant_id") @db.Uuid
@@ -2147,6 +2169,7 @@ model Customer {
   @@index([tenantId, deletedAt])
   @@index([tenantId, documentNumber])
   @@index([tenantId, email])
+  @@index([tenantId, updatedAt(sort: Desc), id(sort: Desc)], map: "customers_tenant_updated_idx")
   @@map("customers")
   authorizedPersons CustomerAuthorizedPerson[]
 }
@@ -2434,6 +2457,7 @@ model Contract {
   @@index([unitId])
   bankCreditTransactions BankStatementTransaction[] @relation("BankTransactionCreditContract")
 
+  @@index([tenantId, updatedAt(sort: Desc), id(sort: Desc)], map: "contracts_tenant_updated_idx")
   @@map("contracts")
 }
 
@@ -3117,6 +3141,8 @@ model Invoice {
   @@index([rectifiesInvoiceId])
   @@index([tenantId, issueDate])
   @@index([tenantId, facilityId])
+  @@index([tenantId, contractId, periodStart], map: "invoices_tenant_contract_period_idx")
+  @@index([tenantId, createdAt(sort: Desc), id(sort: Desc)], map: "invoices_tenant_created_idx")
   @@map("invoices")
   referralRewards Referral[] @relation("ReferralRewardInvoice")
   reservationDeposits Reservation[] @relation("ReservationDepositInvoice")
@@ -3264,6 +3290,7 @@ model Payment {
   @@index([stripeAccountId])
   @@index([tenantId, status, paidAt])
   sepaRemittanceItems SepaRemittanceItem[] @relation("SepaRemittanceItemPayment")
+  @@index([tenantId, createdAt(sort: Desc), id(sort: Desc)], map: "payments_tenant_created_idx")
   @@map("payments")
 }
 
@@ -3920,6 +3947,7 @@ model SepaRemittanceItem {
 
   @@index([tenantId])
   @@index([invoiceId])
+  @@index([remittanceId], map: "sepa_remittance_items_remittance_idx")
   @@map("sepa_remittance_items")
 }
 
@@ -4796,6 +4824,8 @@ model Communication {
   @@index([tenantId, customerId])
   @@index([tenantId, leadId])
   @@index([providerMessageId])
+  @@index([createdAt], type: Brin, map: "communications_created_brin")
+  @@index([tenantId, createdAt(sort: Desc), id(sort: Desc)], map: "communications_tenant_created_idx")
   @@map("communications")
 }
 
@@ -5454,6 +5484,7 @@ model AccessCredential {
   @@index([tenantId, status])
   @@index([tenantId, customerId])
   @@index([rfidUid])
+  @@index([tenantId, method, secretPreview], map: "access_credentials_tenant_method_preview_idx")
   @@map("access_credentials")
 }
 
@@ -5814,6 +5845,7 @@ model AccessLog {
   @@index([tenantId, deviceId, occurredAt(sort: Desc)])
   @@index([tenantId, result])
   @@index([credentialId, occurredAt(sort: Desc)])
+  @@index([occurredAt], type: Brin, map: "access_logs_occurred_brin")
   @@map("access_logs")
 }
 

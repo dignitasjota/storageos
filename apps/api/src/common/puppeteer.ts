@@ -20,6 +20,8 @@ export async function loadPuppeteer(): Promise<PuppeteerModule['default']> {
 
 /** Cuánto se deja abierto el navegador de los PDF sin usarse antes de cerrarlo. */
 export const PDF_BROWSER_IDLE_MS = 60_000;
+/** Páginas a la vez: cada una cuesta decenas de MB; el resto espera su turno. */
+export const PDF_MAX_PAGES = 3;
 
 /**
  * Un Chrome para generar PDF que se abre al primer uso y se cierra solo tras
@@ -36,11 +38,13 @@ export class IdlePdfBrowser {
   private readonly logger = new Logger(IdlePdfBrowser.name);
   private browserPromise: Promise<Browser> | null = null;
   private active = 0;
+  private readonly waiting: (() => void)[] = [];
   private idleTimer: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly idleMs = PDF_BROWSER_IDLE_MS,
     private readonly launcher: () => Promise<Browser> = launchPdfBrowser,
+    private readonly maxPages = PDF_MAX_PAGES,
   ) {}
 
   /** Abre una página, ejecuta `fn` y la cierra; el navegador se reutiliza. */
@@ -58,7 +62,9 @@ export class IdlePdfBrowser {
    * programa el cierre del navegador. Llamar siempre a `release` (en un `finally`).
    */
   async openPage(): Promise<{ page: Page; release: () => Promise<void> }> {
-    this.active += 1;
+    if (this.active < this.maxPages) this.active += 1;
+    // El que termina le pasa su hueco (el contador no baja).
+    else await new Promise<void>((resolve) => this.waiting.push(resolve));
     this.cancelIdleClose();
     let page: Page;
     try {
@@ -81,6 +87,8 @@ export class IdlePdfBrowser {
   }
 
   private done(): void {
+    const next = this.waiting.shift();
+    if (next) return next();
     this.active = Math.max(0, this.active - 1);
     if (this.active === 0) this.scheduleIdleClose();
   }
@@ -155,3 +163,6 @@ async function launchPdfBrowser(): Promise<Browser> {
     handleSIGHUP: false,
   });
 }
+
+/** El navegador de todos los PDF del proceso: uno, con sus páginas contadas. */
+export const sharedPdfBrowser = new IdlePdfBrowser();

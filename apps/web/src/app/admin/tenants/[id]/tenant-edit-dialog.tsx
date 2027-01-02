@@ -67,8 +67,6 @@ export function TenantEditDialog({
     values: {
       name: tenant.name,
       billingEmail: tenant.billingEmail,
-      country: tenant.country,
-      currency: tenant.currency,
       timezone: tenant.timezone,
       taxId: tenant.taxId,
       billingLegalName: tenant.billingLegalName,
@@ -81,7 +79,7 @@ export function TenantEditDialog({
   async function onSubmit(values: AdminUpdateTenantInput) {
     // En España el NIF tiene que ser válido (sale en sus facturas).
     if (
-      (values.country ?? 'ES') === 'ES' &&
+      (tenant.country ?? 'ES') === 'ES' &&
       values.taxId?.trim() &&
       !isValidSpanishTaxId(values.taxId)
     ) {
@@ -148,33 +146,7 @@ export function TenantEditDialog({
                 </FormItem>
               )}
             />
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <FormField
-                control={form.control}
-                name="country"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>País</FormLabel>
-                    <FormControl>
-                      <Input {...field} value={field.value ?? ''} maxLength={2} placeholder="ES" />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="currency"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Divisa</FormLabel>
-                    <FormControl>
-                      <Input {...field} value={field.value ?? ''} maxLength={3} placeholder="EUR" />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
+            <div className="grid grid-cols-1 gap-3">
               <FormField
                 control={form.control}
                 name="taxId"

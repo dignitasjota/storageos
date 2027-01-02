@@ -1,6 +1,6 @@
 import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 
-import { IdlePdfBrowser } from '../../../common/puppeteer';
+import { sharedPdfBrowser } from '../../../common/puppeteer';
 import { EUR_FORMAT } from '../generators/report-helpers';
 
 import type { ReportResult } from '../generators/types';
@@ -12,7 +12,7 @@ import type { ReportResult } from '../generators/types';
  */
 @Injectable()
 export class PdfRenderer implements OnModuleDestroy {
-  private readonly pdfBrowser = new IdlePdfBrowser();
+  private readonly pdfBrowser = sharedPdfBrowser;
 
   render(result: ReportResult): Promise<Buffer> {
     return this.pdfBrowser.withPage(async (page) => {

@@ -1,7 +1,7 @@
 import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 
 import { formatDateLong } from '../../common/format';
-import { IdlePdfBrowser } from '../../common/puppeteer';
+import { sharedPdfBrowser } from '../../common/puppeteer';
 import { PrismaService } from '../database/prisma.service';
 
 import { renderCashClosureHtml } from './cash-closure-template';
@@ -25,7 +25,7 @@ function dateTime(iso: string, timeZone: string): string {
  */
 @Injectable()
 export class CashClosurePdfService implements OnModuleDestroy {
-  private readonly pdfBrowser = new IdlePdfBrowser();
+  private readonly pdfBrowser = sharedPdfBrowser;
 
   constructor(
     private readonly prisma: PrismaService,
