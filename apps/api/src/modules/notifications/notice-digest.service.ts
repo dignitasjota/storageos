@@ -32,6 +32,7 @@ export class NoticeDigestService {
       else await this.telegram.sendDigest(batch, now);
     } catch (err) {
       cronProblem(this.logger, `[avisos] resumen (${batch.channel}): ${(err as Error).message}`);
+      await this.holds.giveBack(batch, now);
     }
   }
 }

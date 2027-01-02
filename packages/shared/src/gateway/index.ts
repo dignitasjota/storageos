@@ -81,7 +81,7 @@ const controllerAddress = z
   .trim()
   .max(200)
   .regex(
-    /^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?\/?$/,
+    /^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?\/?$/,
     'Escribe la dirección completa, por ejemplo https://192.168.1.50',
   )
   .transform((v) => v.replace(/\/$/, ''));

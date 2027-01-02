@@ -19,6 +19,8 @@ export interface HeldNotice {
   link?: string | null | undefined;
   facilityId?: string | null | undefined;
   userId?: string | null | undefined;
+  /** Envíos ya fallidos de este aviso. */
+  attempts?: number | undefined;
 }
 
 export interface HeldBatch {
@@ -31,6 +33,7 @@ export interface HeldBatch {
 const DUE_KEY = 'notice:due';
 /** Como mucho se guardan los últimos; el resto está en la campana. */
 const MAX_HELD = 50;
+const MAX_ATTEMPTS = 5;
 /** Si nadie los recoge (worker parado), se olvidan: la campana los tiene. */
 const HELD_TTL_MS = 48 * 60 * 60 * 1000;
 
@@ -141,10 +144,18 @@ export class NoticeHoldService {
 
   private async add(member: string, notice: HeldNotice, releaseAt: number): Promise<void> {
     const redis = await this.redis();
-    const { type, title, body, link, facilityId, userId } = notice;
+    const { type, title, body, link, facilityId, userId, attempts } = notice;
     await redis.rpush(
       listKey(member),
-      JSON.stringify({ type, title, body, link, facilityId, userId } satisfies HeldNotice),
+      JSON.stringify({
+        type,
+        title,
+        body,
+        link,
+        facilityId,
+        userId,
+        attempts,
+      } satisfies HeldNotice),
     );
     await redis.ltrim(listKey(member), -MAX_HELD, -1);
     await redis.pexpire(listKey(member), HELD_TTL_MS);
@@ -171,6 +182,19 @@ export class NoticeHoldService {
       });
     }
     return batches;
+  }
+
+  /**
+   * El resumen no ha salido: sus avisos esperan otra vez (cada vez más), hasta
+   * `MAX_ATTEMPTS`; la campana los sigue teniendo.
+   */
+  async giveBack(batch: HeldBatch, now = new Date()): Promise<void> {
+    const member = memberOf(batch.channel, batch.tenantId, batch.userId);
+    for (const notice of batch.notices) {
+      const attempts = (notice.attempts ?? 0) + 1;
+      if (attempts >= MAX_ATTEMPTS) continue;
+      await this.add(member, { ...notice, attempts }, now.getTime() + attempts * 5 * 60_000);
+    }
   }
 
   /**

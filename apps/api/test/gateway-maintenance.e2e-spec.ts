@@ -31,6 +31,7 @@ describe('Mantenimiento de gateways (e2e)', () => {
   let app: INestApplication;
   let db: PrismaClient;
   let superadmin: { Authorization: string };
+  let adminPassword: string;
   const http = () => request(app.getHttpServer());
 
   beforeAll(async () => {
@@ -38,6 +39,7 @@ describe('Mantenimiento de gateways (e2e)', () => {
     db = new PrismaClient({ datasources: { db: { url: ADMIN_URL } } });
     app = await createTestApp();
     const sa = await seedSuperAdmin('gwmaint');
+    adminPassword = sa.password;
     const login = await http()
       .post('/admin/auth/login')
       .send({ email: sa.email, password: sa.password });
@@ -69,7 +71,10 @@ describe('Mantenimiento de gateways (e2e)', () => {
     const gatewayId = created.body.gateway.id as string;
     const maint = `${base}/${gatewayId}/maintenance`;
     const open = (body: object = { reason: 'Revisar la controladora' }) =>
-      http().post(maint).set(superadmin).send(body);
+      http()
+        .post(maint)
+        .set(superadmin)
+        .send({ passwordOrCode: adminPassword, ...body });
 
     // Sin equipo dado de alta no hay a qué entrar.
     expect((await open()).body.code).toBe('gateway_not_enrolled');
@@ -87,6 +92,16 @@ describe('Mantenimiento de gateways (e2e)', () => {
       .put('/admin/gateway-maintenance/ssh-key')
       .set(superadmin)
       .send({ sshPublicKey: SSH_KEY })
+      .expect(403);
+    await http()
+      .put('/admin/gateway-maintenance/ssh-key')
+      .set(superadmin)
+      .send({ sshPublicKey: SSH_KEY, passwordOrCode: 'no-es-esta' })
+      .expect(403);
+    await http()
+      .put('/admin/gateway-maintenance/ssh-key')
+      .set(superadmin)
+      .send({ sshPublicKey: SSH_KEY, passwordOrCode: adminPassword })
       .expect(200);
     const key = await http().get('/admin/gateway-maintenance/ssh-key').set(superadmin).expect(200);
     expect(key.body.sshPublicKey).toBe(SSH_KEY);
@@ -228,7 +243,7 @@ describe('Mantenimiento de gateways (e2e)', () => {
     const opened = await http()
       .post(`${base}/${created.body.gateway.id as string}/maintenance`)
       .set(superadmin)
-      .send({ reason: 'Comprobar la red' })
+      .send({ reason: 'Comprobar la red', passwordOrCode: adminPassword })
       .expect(201);
     const id = (opened.body as GatewayMaintenanceOpenResultDto).session.id;
     await db.gatewayMaintenanceSession.update({

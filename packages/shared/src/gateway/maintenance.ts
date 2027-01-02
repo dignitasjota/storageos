@@ -53,6 +53,8 @@ export const SshPublicKeySchema = z
 export const SetMaintenanceSshKeySchema = z.object({
   /** Vacío = quitarla. */
   sshPublicKey: z.union([SshPublicKeySchema, z.literal('')]),
+  /** El código de tu segundo factor o, si no lo tienes, tu contraseña. */
+  passwordOrCode: z.string().max(200).optional(),
 });
 export type SetMaintenanceSshKeyInput = z.infer<typeof SetMaintenanceSshKeySchema>;
 
@@ -68,6 +70,8 @@ export const OpenGatewayMaintenanceSchema = z.object({
     .min(15)
     .max(GATEWAY_MAINTENANCE_MAX_MINUTES)
     .default(GATEWAY_MAINTENANCE_DEFAULT_MINUTES),
+  /** El código de tu segundo factor o, si no lo tienes, tu contraseña. */
+  passwordOrCode: z.string().max(200).optional(),
 });
 export type OpenGatewayMaintenanceInput = z.infer<typeof OpenGatewayMaintenanceSchema>;
 

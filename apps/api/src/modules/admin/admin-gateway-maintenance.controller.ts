@@ -27,6 +27,7 @@ import { AdminGatewayMaintenanceService } from './admin-gateway-maintenance.serv
 import { AdminGuard } from './admin.guard';
 import { CurrentSuperAdmin } from './current-super-admin.decorator';
 import { RequireSuperadmin } from './require-superadmin.decorator';
+import { SuperAdminTwoFactorService } from './super-admin-two-factor.service';
 
 class OpenGatewayMaintenanceDto extends createZodDto(OpenGatewayMaintenanceSchema) {}
 class SetMaintenanceSshKeyDto extends createZodDto(SetMaintenanceSshKeySchema) {}
@@ -42,6 +43,7 @@ export class AdminGatewayMaintenanceController {
   constructor(
     private readonly panel: AdminGatewayMaintenanceService,
     private readonly maintenance: GatewayMaintenanceService,
+    private readonly twoFactor: SuperAdminTwoFactorService,
   ) {}
 
   @Get('gateway-maintenance/ssh-key')
@@ -52,10 +54,14 @@ export class AdminGatewayMaintenanceController {
   @RequireSuperadmin()
   @AdminAudit('admin.gateway_maintenance.ssh_key_set', 'SuperAdmin')
   @Put('gateway-maintenance/ssh-key')
-  setSshKey(
+  async setSshKey(
     @CurrentSuperAdmin('sub') superAdminId: string,
     @Body() input: SetMaintenanceSshKeyDto,
   ): Promise<MaintenanceSshKeyDto> {
+    // Quitarla no da acceso a nada: solo se confirma al poner una.
+    if (input.sshPublicKey) {
+      await this.twoFactor.assertStepUp(superAdminId, input.passwordOrCode);
+    }
     return this.panel.setSshKey(superAdminId, input.sshPublicKey);
   }
 
@@ -70,12 +76,13 @@ export class AdminGatewayMaintenanceController {
   @RequireSuperadmin()
   @AdminAudit('admin.gateway_maintenance.opened', 'Gateway', { values: true })
   @Post('tenants/:tenantId/gateways/:id/maintenance')
-  open(
+  async open(
     @Param('tenantId', ParseUUIDPipe) tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentSuperAdmin('sub') superAdminId: string,
     @Body() input: OpenGatewayMaintenanceDto,
   ): Promise<GatewayMaintenanceOpenResultDto> {
+    await this.twoFactor.assertStepUp(superAdminId, input.passwordOrCode);
     return this.panel.open(tenantId, id, superAdminId, input);
   }
 

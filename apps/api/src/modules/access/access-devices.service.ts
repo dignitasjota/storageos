@@ -7,6 +7,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { hash as argonHash } from '@node-rs/argon2';
 import { GATEWAY_OFFLINE_SECONDS } from '@storageos/shared';
 
@@ -23,7 +24,9 @@ import { currentDoorState } from './door-state';
 import { GatewaySignalService } from './gateway/gateway-signal.service';
 import { GATEWAY_WATCH_OFFLINE_MINUTES } from './gateway/gateway-watch.service';
 import { LockProviderRegistry } from './providers/lock-provider.registry';
+import { isUnconnectedDevice } from './unconnected-device';
 
+import type { Env } from '../../config/env.schema';
 import type { RequestMeta } from '../auth/auth.service';
 import type {
   AccessDevice,
@@ -77,6 +80,7 @@ export class AccessDevicesService {
     private readonly alerts: AccessAlertsService,
     private readonly admin: PrismaAdminService,
     private readonly gateways: GatewaySignalService,
+    private readonly config: ConfigService<Env, true>,
   ) {}
 
   /** Prueba un equipo antes de guardarlo: nunca abre nada. */
@@ -226,6 +230,16 @@ export class AccessDevicesService {
     return this.toDto(await this.findOrThrow(tenantId, id, facilityScope));
   }
 
+  private assertConnected(device: { provider: string | null }): void {
+    const lock = this.config.get('LOCK_PROVIDER', { infer: true });
+    const env = this.config.get('NODE_ENV', { infer: true });
+    if (!isUnconnectedDevice(device, lock, env)) return;
+    throw new ConflictException({
+      code: 'device_unconnected',
+      message: 'Esta puerta no tiene cerradura conectada',
+    });
+  }
+
   /**
    * Con gateway, los PIN son de 4 cifras y se teclean con el número de usuario delante: una
    * cerradura que abre con el PIN solo no los entiende. Se avisa antes de darla de alta.
@@ -313,6 +327,10 @@ export class AccessDevicesService {
     const existing = await this.findOrThrow(args.tenantId, args.id, args.facilityScope);
     const data: Prisma.AccessDeviceUncheckedUpdateInput = {};
     const input = args.input;
+    // Al reactivar una cerradura de solo PIN, el mismo aviso que al darla de alta.
+    if (input.isActive === true && !existing.isActive && !existing.controllerId) {
+      if (!input.acceptKeypadPins) await this.assertNoKeypadPins(args.tenantId);
+    }
     if (
       existing.controllerId &&
       (
@@ -431,6 +449,7 @@ export class AccessDevicesService {
     facilityScope?: string[] | null;
   }): Promise<{ supported: boolean; online: boolean }> {
     const device = await this.findOrThrow(args.tenantId, args.id, args.facilityScope);
+    this.assertConnected(device);
     const safety = await this.assertControlUrlSafe(device);
     const result = safety.safe
       ? await this.locks.resolve(device.provider).ping({
@@ -469,6 +488,7 @@ export class AccessDevicesService {
     facilityScope?: string[] | null;
   }): Promise<{ dispatched: boolean; message?: string }> {
     const device = await this.findOrThrow(args.tenantId, args.id, args.facilityScope);
+    this.assertConnected(device);
     // Desactivado también queda el de un local borrado: de ahí no se abre nada.
     if (!device.isActive) {
       throw new ConflictException({
@@ -527,6 +547,7 @@ export class AccessDevicesService {
     facilityScope?: string[] | null;
   }): Promise<{ dispatched: boolean; message?: string }> {
     const device = await this.findOrThrow(args.tenantId, args.id, args.facilityScope);
+    this.assertConnected(device);
     const safety = await this.assertControlUrlSafe(device);
     const result = safety.safe
       ? await this.locks.resolve(device.provider).close({

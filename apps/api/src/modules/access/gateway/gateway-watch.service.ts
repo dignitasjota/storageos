@@ -67,7 +67,7 @@ export class GatewayWatchService {
         body: `Sin noticias desde hace más de ${GATEWAY_WATCH_OFFLINE_MINUTES} minutos. Las puertas siguen abriendo con los códigos que ya tienen, pero no reciben cambios.`,
         link: `/admin/tenants/${g.tenantId}?tab=gateways`,
       });
-      await this.alerts.notify(g.tenantId, 'deviceOffline', `gateway:${g.id}`, {
+      await this.alerts.notify(g.tenantId, 'deviceOffline', `gateway:${g.id}:${now.getTime()}`, {
         type: 'access.gateway_offline',
         title: `El gateway de ${g.name} no conecta`,
         body:

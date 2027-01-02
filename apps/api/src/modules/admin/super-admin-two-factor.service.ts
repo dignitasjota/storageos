@@ -211,6 +211,57 @@ export class SuperAdminTwoFactorService {
 
   // ------------------------------ disable ----------------------------------
 
+  /**
+   * Vuelve a identificar a quien ya tiene sesión, antes de algo muy delicado: con
+   * el segundo factor activo, su código; sin él, la contraseña. Los fallos
+   * cuentan en el mismo tope que al entrar.
+   */
+  async assertStepUp(adminId: string, passwordOrCode: string | undefined): Promise<void> {
+    const record = await this.admin.superAdmin.findUniqueOrThrow({ where: { id: adminId } });
+    const withCode = record.twoFactorEnabled && !!record.twoFactorSecretEncrypted;
+    const value = passwordOrCode?.trim() ? passwordOrCode : null;
+    if (!value) {
+      throw new ForbiddenException({
+        code: 'step_up_required',
+        message: withCode
+          ? 'Escribe el código de tu aplicación de verificación'
+          : 'Escribe tu contraseña',
+      });
+    }
+    const windowStart = new Date(Date.now() - TWO_FACTOR_FAILURE_WINDOW_MS);
+    if (
+      record.twoFactorFailedSince &&
+      record.twoFactorFailedSince >= windowStart &&
+      record.twoFactorFailedCount >= TWO_FACTOR_MAX_FAILURES
+    ) {
+      throw twoFactorLockedException();
+    }
+    let ok = false;
+    if (withCode) {
+      const secret = this.crypto.decryptString(record.twoFactorSecretEncrypted!, record.id);
+      const step = this.totp.matchStep(secret, value.trim());
+      // Un código vale una vez, como al entrar.
+      if (step !== null) {
+        const claim = await this.admin.superAdmin.updateMany({
+          where: {
+            id: record.id,
+            OR: [{ twoFactorLastStep: null }, { twoFactorLastStep: { lt: BigInt(step) } }],
+          },
+          data: { twoFactorLastStep: BigInt(step) },
+        });
+        ok = claim.count === 1;
+      }
+    } else {
+      ok = await argonVerify(record.passwordHash, value);
+    }
+    if (ok) return;
+    await this.countFailure(record.id, windowStart);
+    throw new ForbiddenException({
+      code: 'step_up_invalid',
+      message: withCode ? 'Código incorrecto o ya usado' : 'Contraseña incorrecta',
+    });
+  }
+
   async disable(
     adminId: string,
     password: string,

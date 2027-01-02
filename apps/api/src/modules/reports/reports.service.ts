@@ -1,6 +1,7 @@
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { InjectQueue } from '@nestjs/bullmq';
 import {
+  ServiceUnavailableException,
   BadRequestException,
   ForbiddenException,
   HttpException,
@@ -14,6 +15,7 @@ import { Queue } from 'bullmq';
 
 import { isFacilityAllowed } from '../../common/facility-scope';
 import { userCan } from '../../common/guards/permissions.guard';
+import { ENQUEUE_TIMEOUT_MS, withTimeout } from '../../common/with-timeout';
 import { tenantTimezone } from '../analytics/business-metrics';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
@@ -256,12 +258,22 @@ export class ReportsService {
         }),
       user.tenantId,
     );
-    await this.queue.add(
-      JOB_REPORTS_GENERATE,
-      { tenantId: user.tenantId, runId: created.id } satisfies ReportJobData,
-      // Un fallo se enseña al momento: repetirlo lo decide quien lo pidió.
-      { attempts: 1 },
-    );
+    try {
+      await withTimeout(
+        this.queue.add(
+          JOB_REPORTS_GENERATE,
+          { tenantId: user.tenantId, runId: created.id } satisfies ReportJobData,
+          // Un fallo se enseña al momento: repetirlo lo decide quien lo pidió.
+          { attempts: 1 },
+        ),
+        ENQUEUE_TIMEOUT_MS,
+      );
+    } catch {
+      throw new ServiceUnavailableException({
+        code: 'queue_unavailable',
+        message: 'Ahora mismo no se pueden generar informes. Vuelve a intentarlo en unos minutos.',
+      });
+    }
     return (await this.toDtos(user.tenantId, [created]))[0]!;
   }
 
