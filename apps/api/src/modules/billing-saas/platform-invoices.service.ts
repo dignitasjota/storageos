@@ -33,7 +33,7 @@ import { impersonationContext } from '../../common/async-context/impersonation-c
 import { csvCell } from '../../common/csv';
 import { todayInTimezone, zonedDayStart, zonedNextDayStart } from '../../common/format';
 import { isUniqueViolation } from '../../common/prisma-errors';
-import { IdlePdfBrowser } from '../../common/puppeteer';
+import { sharedPdfBrowser } from '../../common/puppeteer';
 import { afterId, sweep } from '../../common/sweep';
 import { assertTaxIdFree, lockTaxId, warnSharedTaxId } from '../../common/tax-id-unique';
 import { DOMAIN_EVENTS, type DomainEventPayload } from '../automations/domain-events';
@@ -179,7 +179,7 @@ function errorInfo(err: unknown): { code: string | null; message: string } {
 export class PlatformInvoicesService implements OnModuleDestroy {
   private readonly logger = new Logger(PlatformInvoicesService.name);
   private readonly aeatRealMode: boolean;
-  private readonly pdfBrowser = new IdlePdfBrowser();
+  private readonly pdfBrowser = sharedPdfBrowser;
   private readonly stripe: StripeClient;
 
   constructor(

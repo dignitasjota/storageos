@@ -3,7 +3,7 @@ import { type OwnerStatementDto } from '@storageos/shared';
 import ExcelJS from 'exceljs';
 
 import { formatDateLong } from '../../common/format';
-import { IdlePdfBrowser } from '../../common/puppeteer';
+import { sharedPdfBrowser } from '../../common/puppeteer';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
 
@@ -35,7 +35,7 @@ export function ownerStatementFileName(s: OwnerStatementDto, ext: 'pdf' | 'xlsx'
  */
 @Injectable()
 export class OwnerStatementDocumentsService implements OnModuleDestroy {
-  private readonly pdfBrowser = new IdlePdfBrowser();
+  private readonly pdfBrowser = sharedPdfBrowser;
 
   constructor(
     private readonly admin: PrismaAdminService,

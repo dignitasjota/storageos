@@ -20,7 +20,7 @@ import { emailLocale, formatDateLong, formatEur, todayInTimezone } from '../../c
 import { lastBilledPeriodWhere, nextContractCharge } from '../../common/next-charge';
 import { isPendingPreOpening } from '../../common/pre-opening';
 import { pendingPriceChanges } from '../../common/price-changes';
-import { IdlePdfBrowser } from '../../common/puppeteer';
+import { sharedPdfBrowser } from '../../common/puppeteer';
 import { PAYABLE_INVOICE_WHERE } from '../../common/sepa-remittance-guard';
 import { AuditService } from '../auth/audit.service';
 import { InvoicesService } from '../billing/invoices.service';
@@ -61,7 +61,7 @@ const METHOD_LABELS: Record<string, { es: string; en: string }> = {
 @Injectable()
 export class PortalContractToolsService implements OnModuleDestroy {
   private readonly logger = new Logger(PortalContractToolsService.name);
-  private readonly pdf = new IdlePdfBrowser();
+  private readonly pdf = sharedPdfBrowser;
 
   constructor(
     private readonly admin: PrismaAdminService,
