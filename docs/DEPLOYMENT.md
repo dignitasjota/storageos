@@ -6159,3 +6159,4 @@ Migraciones `202708011…` (14 índices, `CONCURRENTLY`, sin bloquear escrituras
 - **Conexiones**: `DATABASE_POOL_SIZE` (10) por cliente. Sin conexión libre se responde 503.
 - **Colas**: `BILLING_CONCURRENCY` (2), `DUNNING_CONCURRENCY` (3), `PAYMENTS_CONCURRENCY` (3).
 - Si un índice fallara a medias queda como inválido: borrarlo (`DROP INDEX CONCURRENTLY`), `prisma migrate resolve --rolled-back <migración>` y redesplegar.
+- El límite de memoria del contenedor de PostgreSQL sube a 2 GB (`POSTGRES_MEM_LIMIT`). Si esa variable está puesta en Portainer, manda sobre este valor.

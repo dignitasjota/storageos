@@ -226,18 +226,18 @@ services:
   postgres:
     <<: *no-new-privileges
     image: postgres:16-alpine
-    mem_limit: ${POSTGRES_MEM_LIMIT:-1g}
+    mem_limit: ${POSTGRES_MEM_LIMIT:-2g}
     logging: *logging
     restart: unless-stopped
-    # Para un servidor de 2 CPU y 8 GB compartido, con el límite de 1 GB de arriba.
+    # Para un servidor de 2 CPU y 8 GB compartido, con el límite de 2 GB de arriba.
     command:
       - postgres
       - -c
       - max_connections=${POSTGRES_MAX_CONNECTIONS:-100}
       - -c
-      - shared_buffers=${POSTGRES_SHARED_BUFFERS:-256MB}
+      - shared_buffers=${POSTGRES_SHARED_BUFFERS:-512MB}
       - -c
-      - effective_cache_size=${POSTGRES_EFFECTIVE_CACHE_SIZE:-768MB}
+      - effective_cache_size=${POSTGRES_EFFECTIVE_CACHE_SIZE:-1536MB}
       - -c
       - work_mem=${POSTGRES_WORK_MEM:-8MB}
       - -c
