@@ -1,6 +1,6 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 
-import { IdlePdfBrowser } from '../puppeteer';
+import { sharedPdfBrowser } from '../puppeteer';
 
 /**
  * Convierte el HTML del mandato firmado en PDF (Puppeteer, como los contratos).
@@ -9,7 +9,7 @@ import { IdlePdfBrowser } from '../puppeteer';
  */
 @Injectable()
 export class SepaMandatePdfService implements OnModuleDestroy {
-  private readonly browser = new IdlePdfBrowser();
+  private readonly browser = sharedPdfBrowser;
 
   render(html: string): Promise<Buffer> {
     return this.browser.withPage(async (page) => {

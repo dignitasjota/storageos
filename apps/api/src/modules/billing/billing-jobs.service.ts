@@ -163,19 +163,26 @@ export class BillingJobsService {
    * el cron diario 02:00 UTC (`BillingRecurringCron`).
    */
   async dailyEnqueueAll(): Promise<void> {
+    const { tenantId: _any, ...recurringContracts } = recurringContractWhere('');
     const tenants = await this.admin.tenant.findMany({
       where: {
         deletedAt: null,
         // Un tenant suspendido sigue facturando a sus inquilinos (no se pierde
         // ningún mes); lo que no se hace es cobrarles ni escribirles.
         status: { in: ['trial', 'active', 'suspended'] },
+        // Sin ningún contrato que facturar no hace falta ni el trabajo.
+        contracts: { some: recurringContracts },
       },
       select: { id: true, slug: true },
     });
+    const day = new Date().toISOString().slice(0, 10);
     for (const t of tenants) {
-      await this.queue.add(JOB_BILLING_GENERATE_RECURRING, {
-        tenantId: t.id,
-      } satisfies GenerateRecurringJobData);
+      await this.queue.add(
+        JOB_BILLING_GENERATE_RECURRING,
+        { tenantId: t.id } satisfies GenerateRecurringJobData,
+        // Dos disparos el mismo día no encolan dos veces al mismo negocio.
+        { jobId: `recurring-${t.id}-${day}` },
+      );
     }
     this.logger.log(`Encolados ${tenants.length} jobs de facturacion recurrente`);
   }

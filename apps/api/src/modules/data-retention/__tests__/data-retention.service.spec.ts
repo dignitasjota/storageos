@@ -19,17 +19,38 @@ const RETENTION: Record<string, number> = {
 
 function build() {
   const admin = {
-    auditLog: { deleteMany: jest.fn().mockResolvedValue({ count: 3 }) },
-    accessLog: { deleteMany: jest.fn().mockResolvedValue({ count: 5 }) },
-    communication: { deleteMany: jest.fn().mockResolvedValue({ count: 2 }) },
-    notification: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
-    platformEmailLog: { deleteMany: jest.fn().mockResolvedValue({ count: 4 }) },
+    auditLog: {
+      findMany: jest.fn().mockResolvedValue(Array.from({ length: 3 }, (_, i) => ({ id: `${i}` }))),
+      deleteMany: jest.fn().mockResolvedValue({ count: 3 }),
+    },
+    accessLog: {
+      findMany: jest.fn().mockResolvedValue(Array.from({ length: 5 }, (_, i) => ({ id: `${i}` }))),
+      deleteMany: jest.fn().mockResolvedValue({ count: 5 }),
+    },
+    communication: {
+      findMany: jest.fn().mockResolvedValue(Array.from({ length: 2 }, (_, i) => ({ id: `${i}` }))),
+      deleteMany: jest.fn().mockResolvedValue({ count: 2 }),
+    },
+    notification: {
+      findMany: jest.fn().mockResolvedValue(Array.from({ length: 1 }, (_, i) => ({ id: `${i}` }))),
+      deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
+    platformEmailLog: {
+      findMany: jest.fn().mockResolvedValue(Array.from({ length: 4 }, (_, i) => ({ id: `${i}` }))),
+      deleteMany: jest.fn().mockResolvedValue({ count: 4 }),
+    },
     whatsappConversation: { deleteMany: jest.fn().mockResolvedValue({ count: 6 }) },
     whatsappMessage: {
       deleteMany: jest.fn().mockResolvedValue({ count: 7 }),
-      findMany: jest.fn().mockResolvedValue([{ mediaKey: 't/whatsapp/c/m.jpg' }]),
+      findMany: jest
+        .fn()
+        .mockResolvedValueOnce([{ mediaKey: 't/whatsapp/c/m.jpg' }])
+        .mockResolvedValue(Array.from({ length: 7 }, (_, i) => ({ id: `${i}` }))),
     },
-    webEvent: { deleteMany: jest.fn().mockResolvedValue({ count: 8 }) },
+    webEvent: {
+      findMany: jest.fn().mockResolvedValue(Array.from({ length: 8 }, (_, i) => ({ id: `${i}` }))),
+      deleteMany: jest.fn().mockResolvedValue({ count: 8 }),
+    },
     webVisit: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     webPageDaily: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     platformLead: { deleteMany: jest.fn().mockResolvedValue({ count: 2 }) },
@@ -42,12 +63,19 @@ function build() {
       deleteMany: jest.fn().mockResolvedValue({ count: 2 }),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
-    webChatMessage: { deleteMany: jest.fn().mockResolvedValue({ count: 3 }) },
+    webChatMessage: {
+      findMany: jest.fn().mockResolvedValue(Array.from({ length: 3 }, (_, i) => ({ id: `${i}` }))),
+      deleteMany: jest.fn().mockResolvedValue({ count: 3 }),
+    },
     promoLandingVisit: { deleteMany: jest.fn().mockResolvedValue({ count: 4 }) },
     $executeRaw: jest.fn().mockResolvedValue(2),
+    session: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     waitlistEntry: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
     verifactuSubmission: { deleteMany: jest.fn().mockResolvedValue({ count: 2 }) },
-    seoGscMetric: { deleteMany: jest.fn().mockResolvedValue({ count: 10 }) },
+    seoGscMetric: {
+      findMany: jest.fn().mockResolvedValue(Array.from({ length: 10 }, (_, i) => ({ id: `${i}` }))),
+      deleteMany: jest.fn().mockResolvedValue({ count: 10 }),
+    },
     aiUsageEvent: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     platformAiUsageEvent: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     platformContactMessage: {
@@ -74,16 +102,14 @@ describe('DataRetentionService', () => {
     const result = await service.runCleanup();
 
     // Cada tabla se poda por su campo de fecha y su plazo (días → cutoff).
-    const auditCutoff = admin.auditLog.deleteMany.mock.calls[0]![0].where.occurredAt.lt as Date;
+    const auditCutoff = admin.auditLog.findMany.mock.calls[0]![0].where.occurredAt.lt as Date;
     const expectedAudit = before - 730 * 24 * 60 * 60 * 1000;
     expect(Math.abs(auditCutoff.getTime() - expectedAudit)).toBeLessThan(5000);
 
     // access_logs y audit_logs usan `occurredAt`; communications/notifications `createdAt`.
-    expect(admin.accessLog.deleteMany.mock.calls[0]![0].where.occurredAt.lt).toBeInstanceOf(Date);
-    expect(admin.communication.deleteMany.mock.calls[0]![0].where.createdAt.lt).toBeInstanceOf(
-      Date,
-    );
-    expect(admin.notification.deleteMany.mock.calls[0]![0].where.createdAt.lt).toBeInstanceOf(Date);
+    expect(admin.accessLog.findMany.mock.calls[0]![0].where.occurredAt.lt).toBeInstanceOf(Date);
+    expect(admin.communication.findMany.mock.calls[0]![0].where.createdAt.lt).toBeInstanceOf(Date);
+    expect(admin.notification.findMany.mock.calls[0]![0].where.createdAt.lt).toBeInstanceOf(Date);
 
     // Las notificaciones del super admin se borran a los 180 días.
     const adminNotifCutoff = admin.superAdminNotification.deleteMany.mock.calls[0]![0].where
@@ -96,7 +122,7 @@ describe('DataRetentionService', () => {
     expect(Math.abs(logsCutoff.getTime() - (before - 7 * 86_400_000))).toBeLessThan(5000);
 
     // Los preavisos SEPA solo se borran pasado su propio plazo (430 días).
-    const commsWhere = admin.communication.deleteMany.mock.calls[0]![0].where;
+    const commsWhere = admin.communication.findMany.mock.calls[0]![0].where;
     expect(commsWhere.OR[1]).toEqual({
       source: { not: 'customer_email.sepa_prenotification' },
     });
@@ -104,7 +130,7 @@ describe('DataRetentionService', () => {
     expect(Math.abs(prenoticeCutoff.getTime() - (before - 430 * 86_400_000))).toBeLessThan(5000);
 
     // Las visitas de la web se guardan 480 días.
-    const webCutoff = admin.webEvent.deleteMany.mock.calls[0]![0].where.createdAt.lt as Date;
+    const webCutoff = admin.webEvent.findMany.mock.calls[0]![0].where.createdAt.lt as Date;
     expect(Math.abs(webCutoff.getTime() - (before - 480 * 86_400_000))).toBeLessThan(5000);
 
     // Los archivos de WhatsApp de los mensajes borrados salen del almacenamiento.
@@ -131,7 +157,7 @@ describe('DataRetentionService', () => {
       seoGscDetails: 10,
     });
     // SEO Avanzado: solo los cruces grandes, a los 25 meses.
-    const seoWhere = admin.seoGscMetric.deleteMany.mock.calls[0]![0].where;
+    const seoWhere = admin.seoGscMetric.findMany.mock.calls[0]![0].where;
     expect(seoWhere.grain).toEqual({ in: ['query_page', 'query_country'] });
     expect(
       Math.abs((seoWhere.date.lt as Date).getTime() - (before - 760 * 86_400_000)),
@@ -147,7 +173,7 @@ describe('DataRetentionService', () => {
       ipAddress: null,
     });
     // Chat de la web: los mensajes se borran por su propia fecha (90 días)…
-    const chatCutoff = admin.webChatMessage.deleteMany.mock.calls[0]![0].where.createdAt.lt as Date;
+    const chatCutoff = admin.webChatMessage.findMany.mock.calls[0]![0].where.createdAt.lt as Date;
     expect(Math.abs(chatCutoff.getTime() - (before - 90 * 86_400_000))).toBeLessThan(5000);
     // …y los que esperan a una persona sin movimiento en 2 días vuelven al asistente.
     expect(admin.webChatConversation.updateMany.mock.calls[0]![0].data).toEqual({

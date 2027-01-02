@@ -14,7 +14,7 @@ import {
   manualPaymentHint,
   type InvoicePaymentHint,
 } from '../../common/invoice-payment-hint';
-import { IdlePdfBrowser } from '../../common/puppeteer';
+import { sharedPdfBrowser } from '../../common/puppeteer';
 import { isPausedLegacyBalance } from '../../common/sepa-remittance-guard';
 import { HoldedSyncService } from '../accounting/holded-sync.service';
 import { PrismaService } from '../database/prisma.service';
@@ -28,7 +28,7 @@ import type { Env } from '../../config/env.schema';
 @Injectable()
 export class InvoicePdfService implements OnModuleDestroy {
   private readonly logger = new Logger(InvoicePdfService.name);
-  private readonly pdfBrowser = new IdlePdfBrowser();
+  private readonly pdfBrowser = sharedPdfBrowser;
   private readonly s3: S3Client;
   private readonly bucket: string;
   private readonly apiBaseUrl: string;

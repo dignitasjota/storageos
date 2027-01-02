@@ -3,6 +3,7 @@ import { Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { Job } from 'bullmq';
 
+import { queueConcurrency } from '../queues/concurrency';
 import {
   JOB_BILLING_GENERATE_RECURRING,
   JOB_BILLING_INVOICE_PDF,
@@ -27,7 +28,7 @@ import type { InvoicePdfRequestedPayload } from './invoices.service';
  * La logica de negocio (encolado por tenant + procesamiento del job)
  * vive en `BillingJobsService`; aqui solo enrutamos.
  */
-@Processor(QUEUE_BILLING)
+@Processor(QUEUE_BILLING, { concurrency: queueConcurrency('BILLING_CONCURRENCY', 2) })
 export class BillingRecurringProcessor extends WorkerHost {
   private readonly logger = new Logger(BillingRecurringProcessor.name);
 

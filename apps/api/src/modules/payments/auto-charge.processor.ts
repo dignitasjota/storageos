@@ -2,6 +2,7 @@ import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { Job } from 'bullmq';
 
+import { queueConcurrency } from '../queues/concurrency';
 import { jobExpired } from '../queues/job-expiry';
 import { JOB_PAYMENTS_AUTO_CHARGE, QUEUE_PAYMENTS } from '../queues/queues.module';
 
@@ -14,7 +15,7 @@ import { AutoChargeService, type AutoChargeJobData } from './auto-charge.service
  * en `AutoChargeService`, que el API registra siempre (su `@OnEvent`
  * encola desde el proceso HTTP).
  */
-@Processor(QUEUE_PAYMENTS)
+@Processor(QUEUE_PAYMENTS, { concurrency: queueConcurrency('PAYMENTS_CONCURRENCY', 3) })
 export class AutoChargeProcessor extends WorkerHost {
   private readonly logger = new Logger(AutoChargeProcessor.name);
 

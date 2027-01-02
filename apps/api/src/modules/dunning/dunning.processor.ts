@@ -5,6 +5,7 @@ import { Job } from 'bullmq';
 
 import { claimDailyCronRun, releaseDailyCronRun } from '../../common/cron-claim';
 import { PrismaAdminService } from '../database/prisma-admin.service';
+import { queueConcurrency } from '../queues/concurrency';
 import { jobExpired } from '../queues/job-expiry';
 import { QUEUE_DUNNING } from '../queues/queues.module';
 
@@ -23,7 +24,7 @@ import {
  * `ENABLE_WORKERS_IN_API=true`. En produccion el API no lo monta y el
  * proceso `apps/worker` se encarga del cron + procesado.
  */
-@Processor(QUEUE_DUNNING)
+@Processor(QUEUE_DUNNING, { concurrency: queueConcurrency('DUNNING_CONCURRENCY', 3) })
 export class DunningProcessor extends WorkerHost {
   private readonly logger = new Logger(DunningProcessor.name);
 

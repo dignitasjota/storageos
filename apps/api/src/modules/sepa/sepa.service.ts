@@ -139,6 +139,9 @@ function rand(n = 8): string {
   return randomBytes(n).toString('hex').toUpperCase().slice(0, n);
 }
 
+/** La prueba de la firma pesa (imagen en base64 y el texto): no se carga para cobrar. */
+const MANDATE_EVIDENCE = { signatureImage: true, documentText: true } as const;
+
 @Injectable()
 export class SepaService {
   private readonly logger = new Logger(SepaService.name);
@@ -881,9 +884,12 @@ export class SepaService {
    * Caduca los mandatos activos con 36 meses sin presentar ningún adeudo: ya
    * no valen para cobrar (ni como forma de pago). Devuelve los caducados.
    */
-  async expireMandates(tenantId: string): Promise<SepaMandate[]> {
+  async expireMandates(
+    tenantId: string,
+  ): Promise<Omit<SepaMandate, keyof typeof MANDATE_EVIDENCE>[]> {
     const mandates = await this.prisma.withTenant(
-      (tx) => tx.sepaMandate.findMany({ where: { tenantId, status: 'active' } }),
+      (tx) =>
+        tx.sepaMandate.findMany({ where: { tenantId, status: 'active' }, omit: MANDATE_EVIDENCE }),
       tenantId,
     );
     const today = todayInTimezone('Europe/Madrid').toISOString().slice(0, 10);
@@ -969,7 +975,10 @@ export class SepaService {
     const [mandates, plans] = await this.prisma.withTenant(
       (tx) =>
         Promise.all([
-          tx.sepaMandate.findMany({ where: { tenantId, status: 'active' } }),
+          tx.sepaMandate.findMany({
+            where: { tenantId, status: 'active' },
+            omit: MANDATE_EVIDENCE,
+          }),
           // Las facturas de un plan de pago activo se pagan por cuotas: no se
           // adeuda la factura entera.
           tx.paymentPlan.findMany({ where: { status: 'active' }, select: { invoiceIds: true } }),
@@ -1003,7 +1012,7 @@ export class SepaService {
       await this.eligible(tenantId);
     const eligible: RemittanceEligibleInvoiceDto[] = [];
     const withoutMandate: RemittancePreviewDto['withoutMandate'] = [];
-    const usedMandates: SepaMandate[] = [];
+    const usedMandates: Omit<SepaMandate, keyof typeof MANDATE_EVIDENCE>[] = [];
     const settings = await this.prisma.withTenant(
       (tx) => tx.sepaSettings.findUnique({ where: { tenantId }, select: { prenoticeDays: true } }),
       tenantId,

@@ -90,4 +90,28 @@ describe('IdlePdfBrowser', () => {
     expect(stats.launched).toBe(2);
     await pool.close();
   });
+
+  it('no abre más páginas a la vez que su tope: la siguiente espera su turno', async () => {
+    const page = { close: jest.fn().mockResolvedValue(undefined) };
+    const browser = {
+      connected: true,
+      on: jest.fn(),
+      close: jest.fn(),
+      newPage: jest.fn().mockResolvedValue(page),
+    };
+    const pool = new IdlePdfBrowser(1_000, jest.fn().mockResolvedValue(browser), 2);
+    const first = await pool.openPage();
+    await pool.openPage();
+    let third = false;
+    const waiting = pool.openPage().then((p) => {
+      third = true;
+      return p;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(third).toBe(false);
+    await first.release();
+    await waiting;
+    expect(browser.newPage).toHaveBeenCalledTimes(3);
+    await pool.close();
+  });
 });

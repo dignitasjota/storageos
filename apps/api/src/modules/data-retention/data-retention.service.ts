@@ -61,10 +61,14 @@ const ORPHAN_ATTACHMENT_HOURS = 24;
 /** Días que se guardan los datos de quien empezó una reserva online y no la firmó. */
 export const ABANDONED_BOOKING_DAYS = 30;
 const ANONYMIZED = '*** ANONIMIZADO ***';
+/** Filas por borrado en las tablas grandes. */
+export const DELETE_BATCH = 5000;
 
 @Injectable()
 export class DataRetentionService {
   private readonly logger = new Logger(DataRetentionService.name);
+  /** Tablas que no se han podido limpiar en la pasada en curso. */
+  private failed: string[] = [];
 
   constructor(
     private readonly admin: PrismaAdminService,
@@ -318,6 +322,39 @@ export class DataRetentionService {
     return total;
   }
 
+  /** Un borrado con su propio control: si falla se anota y se sigue. */
+  private async step(name: string, run: () => PromiseLike<{ count: number }>) {
+    try {
+      return await run();
+    } catch (err) {
+      this.failed.push(name);
+      this.logger.error(`data-retention (${name}): ${err instanceof Error ? err.message : err}`);
+      return { count: 0 };
+    }
+  }
+
+  /** Borra por lotes: una tabla grande no se bloquea de una sola vez. */
+  private async inBatches<W>(
+    model: {
+      findMany(args: {
+        where: W;
+        select: { id: true };
+        take: number;
+      }): PromiseLike<{ id: string }[]>;
+      deleteMany(args: { where: { id: { in: string[] } } }): PromiseLike<{ count: number }>;
+    },
+    where: W,
+  ): Promise<{ count: number }> {
+    let count = 0;
+    for (;;) {
+      const rows = await model.findMany({ where, select: { id: true }, take: DELETE_BATCH });
+      if (rows.length === 0) return { count };
+      const res = await model.deleteMany({ where: { id: { in: rows.map((r) => r.id) } } });
+      count += res.count;
+      if (rows.length < DELETE_BATCH || res.count === 0) return { count };
+    }
+  }
+
   /** Borra las filas más antiguas que el plazo de retención de cada tabla. */
   /**
    * Reservas online que nunca se firmaron (el trastero se liberó a las 72 h):
@@ -538,6 +575,7 @@ export class DataRetentionService {
     verifactuSubmissions: number;
     seoGscDetails: number;
   }> {
+    this.failed = [];
     const now = Date.now();
     const cutoff = (days: number) => new Date(now - days * 24 * 60 * 60 * 1000);
 
@@ -572,69 +610,71 @@ export class DataRetentionService {
       select: { mediaKey: true },
     });
 
-    const [
-      auditLogs,
-      accessLogs,
-      communications,
-      notifications,
-      platformEmails,
-      whatsappConversations,
-      whatsappMessages,
-      webEvents,
-      webVisits,
-      webPageDaily,
-      webChatConversations,
-      webChatMessages,
-      promoLandingVisits,
-      waitlistEntries,
-      contactMessages,
-      platformLeads,
-      adminSessions,
-      impersonationLogs,
-      superAdminAuditLogs,
-      verifactuSubmissions,
-      seoGscDetails,
-    ] = await Promise.all([
-      this.admin.auditLog.deleteMany({ where: { occurredAt: { lt: cutoff(auditDays) } } }),
-      this.admin.accessLog.deleteMany({ where: { occurredAt: { lt: cutoff(accessDays) } } }),
-      // Los preavisos SEPA se conservan más (prueba ante una devolución).
-      this.admin.communication.deleteMany({
-        where: {
-          createdAt: { lt: cutoff(commsDays) },
-          OR: [
-            { source: null },
-            { source: { not: SEPA_PRENOTICE_SOURCE } },
-            { createdAt: { lt: cutoff(prenoticeDays) } },
-          ],
-        },
+    // Uno detrás de otro (el pool es pequeño) y cada uno con su control: el
+    // fallo de una tabla no deja las demás sin limpiar.
+    const auditLogs = await this.step('auditLogs', () =>
+      this.inBatches(this.admin.auditLog, { occurredAt: { lt: cutoff(auditDays) } }),
+    );
+    const accessLogs = await this.step('accessLogs', () =>
+      this.inBatches(this.admin.accessLog, { occurredAt: { lt: cutoff(accessDays) } }),
+    );
+    // Los preavisos SEPA se conservan más (prueba ante una devolución).
+    const communications = await this.step('communications', () =>
+      this.inBatches(this.admin.communication, {
+        createdAt: { lt: cutoff(commsDays) },
+        OR: [
+          { source: null },
+          { source: { not: SEPA_PRENOTICE_SOURCE } },
+          { createdAt: { lt: cutoff(prenoticeDays) } },
+        ],
       }),
-      this.admin.notification.deleteMany({ where: { createdAt: { lt: cutoff(notifDays) } } }),
-      // Historial de correos de la plataforma: mismo plazo que Comunicaciones.
-      this.admin.platformEmailLog.deleteMany({ where: { createdAt: { lt: cutoff(commsDays) } } }),
-      // WhatsApp: conversaciones sin movimiento y mensajes pasado el plazo.
+    );
+    const notifications = await this.step('notifications', () =>
+      this.inBatches(this.admin.notification, { createdAt: { lt: cutoff(notifDays) } }),
+    );
+    // Historial de correos de la plataforma: mismo plazo que Comunicaciones.
+    const platformEmails = await this.step('platformEmails', () =>
+      this.inBatches(this.admin.platformEmailLog, { createdAt: { lt: cutoff(commsDays) } }),
+    );
+    // WhatsApp: conversaciones sin movimiento y mensajes pasado el plazo.
+    const whatsappConversations = await this.step('whatsappConversations', () =>
       this.admin.whatsappConversation.deleteMany({
         where: { lastMessageAt: { lt: cutoff(whatsappDays) } },
       }),
-      this.admin.whatsappMessage.deleteMany({
-        where: { createdAt: { lt: cutoff(whatsappDays) } },
-      }),
-      // Analítica propia de la web de los tenants (eventos y lo ya sumado).
-      this.admin.webEvent.deleteMany({ where: { createdAt: { lt: cutoff(webEventsDays) } } }),
+    );
+    const whatsappMessages = await this.step('whatsappMessages', () =>
+      this.inBatches(this.admin.whatsappMessage, { createdAt: { lt: cutoff(whatsappDays) } }),
+    );
+    // Analítica propia de la web de los tenants (eventos y lo ya sumado).
+    const webEvents = await this.step('webEvents', () =>
+      this.inBatches(this.admin.webEvent, { createdAt: { lt: cutoff(webEventsDays) } }),
+    );
+    const webVisits = await this.step('webVisits', () =>
       this.admin.webVisit.deleteMany({ where: { day: { lt: cutoff(webEventsDays) } } }),
+    );
+    const webPageDaily = await this.step('webPageDaily', () =>
       this.admin.webPageDaily.deleteMany({ where: { day: { lt: cutoff(webEventsDays) } } }),
-      // Chat con IA de la web: conversaciones sin movimiento en 90 días (con sus
-      // mensajes) y, en las que siguen vivas, los mensajes de hace más de 90 días.
+    );
+    // Chat con IA de la web: conversaciones sin movimiento en 90 días (con sus
+    // mensajes) y, en las que siguen vivas, los mensajes de hace más de 90 días.
+    const webChatConversations = await this.step('webChatConversations', () =>
       this.admin.webChatConversation.deleteMany({
         where: { lastMessageAt: { lt: cutoff(WEB_CHAT_RETENTION_DAYS) } },
       }),
-      this.admin.webChatMessage.deleteMany({
-        where: { createdAt: { lt: cutoff(WEB_CHAT_RETENTION_DAYS) } },
+    );
+    const webChatMessages = await this.step('webChatMessages', () =>
+      this.inBatches(this.admin.webChatMessage, {
+        createdAt: { lt: cutoff(WEB_CHAT_RETENTION_DAYS) },
       }),
-      // Visitas de las landings de promoción: mismo plazo que las de la web.
+    );
+    // Visitas de las landings de promoción: mismo plazo que las de la web.
+    const promoLandingVisits = await this.step('promoLandingVisits', () =>
       this.admin.promoLandingVisit.deleteMany({
         where: { createdAt: { lt: cutoff(webEventsDays) } },
       }),
-      // Lista de espera: contactos sin ficha cuya entrada ya está cerrada.
+    );
+    // Lista de espera: contactos sin ficha cuya entrada ya está cerrada.
+    const waitlistEntries = await this.step('waitlistEntries', () =>
       this.admin.waitlistEntry.deleteMany({
         where: {
           customerId: null,
@@ -642,12 +682,16 @@ export class DataRetentionService {
           updatedAt: { lt: cutoff(waitlistDays) },
         },
       }),
-      // Formulario de contacto de trasteros.pro: datos de visitantes.
+    );
+    // Formulario de contacto de trasteros.pro: datos de visitantes.
+    const contactMessages = await this.step('contactMessages', () =>
       this.admin.platformContactMessage.deleteMany({
         where: { createdAt: { lt: cutoff(contactDays) } },
       }),
-      // Leads del panel admin que no llegaron a tener cuenta y llevan el mismo
-      // plazo sin cambios ni actividad (con su actividad y seguimientos).
+    );
+    // Leads del panel admin que no llegaron a tener cuenta y llevan el mismo
+    // plazo sin cambios ni actividad (con su actividad y seguimientos).
+    const platformLeads = await this.step('platformLeads', () =>
       this.admin.platformLead.deleteMany({
         where: {
           tenantId: null,
@@ -655,29 +699,37 @@ export class DataRetentionService {
           activities: { none: { occurredAt: { gte: cutoff(contactDays) } } },
         },
       }),
-      // Sesiones del panel admin ya caducadas (cada refresco crea una fila).
+    );
+    // Sesiones del panel admin ya caducadas (cada refresco crea una fila).
+    const adminSessions = await this.step('adminSessions', () =>
       this.admin.superAdminSession.deleteMany({
         where: { expiresAt: { lt: cutoff(adminSessionDays) } },
       }),
+    );
+    const impersonationLogs = await this.step('impersonationLogs', () =>
       this.admin.impersonationLog.deleteMany({
         where: { createdAt: { lt: cutoff(impersonationDays) } },
       }),
+    );
+    const superAdminAuditLogs = await this.step('superAdminAuditLogs', () =>
       this.admin.superAdminAuditLog.deleteMany({
         where: { occurredAt: { lt: cutoff(adminAuditDays) } },
       }),
-      // Envíos a la AEAT: el CSV de cada factura sigue en la factura.
+    );
+    // Envíos a la AEAT: el CSV de cada factura sigue en la factura.
+    const verifactuSubmissions = await this.step('verifactuSubmissions', () =>
       this.admin.verifactuSubmission.deleteMany({
         where: { sentAt: { lt: cutoff(verifactuDays) } },
       }),
-      // SEO Avanzado: los cruces grandes de Search Console, 25 meses (los
-      // totales y el resto de cruces no caducan).
-      this.admin.seoGscMetric.deleteMany({
-        where: {
-          grain: { in: SEO_GSC_SHORT_RETENTION_GRAINS },
-          date: { lt: cutoff(seoDetailDays) },
-        },
+    );
+    // SEO Avanzado: los cruces grandes de Search Console, 25 meses (los
+    // totales y el resto de cruces no caducan).
+    const seoGscDetails = await this.step('seoGscDetails', () =>
+      this.inBatches(this.admin.seoGscMetric, {
+        grain: { in: SEO_GSC_SHORT_RETENTION_GRAINS },
+        date: { lt: cutoff(seoDetailDays) },
       }),
-    ]);
+    );
     // La IP del visitante solo hace falta los primeros días (abusos).
     await this.admin.platformContactMessage.updateMany({
       where: { ipAddress: { not: null }, createdAt: { lt: cutoff(CONTACT_IP_DAYS) } },
@@ -701,6 +753,12 @@ export class DataRetentionService {
         `data-retention: IP quitada de ${leadIps} contactos; ${staleHandoffs.count} chats vuelven al asistente`,
       );
     }
+
+    // Sesiones del equipo caducadas hace más de un mes: ya no sirven ni para
+    // detectar que se reutiliza una.
+    await this.step('sessions', () =>
+      this.admin.session.deleteMany({ where: { expiresAt: { lt: cutoff(30) } } }),
+    );
 
     await this.files.deleteObjects('uploads', expiredMedia.map((m) => m.mediaKey!).filter(Boolean));
     await this.cleanupGa4Measurement(cutoff);
@@ -765,6 +823,10 @@ export class DataRetentionService {
           `admin_audit=${result.superAdminAuditLogs}, verifactu=${result.verifactuSubmissions}, ` +
           `seo=${result.seoGscDetails})`,
       );
+    }
+    // Que conste como tarea fallida (y avise), después de limpiar todo lo demás.
+    if (this.failed.length > 0) {
+      this.logger.error(`data-retention: no se pudo limpiar: ${this.failed.join(', ')}`);
     }
     return result;
   }
