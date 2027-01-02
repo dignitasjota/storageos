@@ -81,7 +81,7 @@ const controllerAddress = z
   .trim()
   .max(200)
   .regex(
-    /^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?\/?$/,
+    /^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?\/?$/,
     'Escribe la dirección completa, por ejemplo https://192.168.1.50',
   )
   .transform((v) => v.replace(/\/$/, ''));
@@ -405,6 +405,8 @@ export const GatewayStatusSchema = z.object({
    * TrasterOS). Falso o ausente: cerrado.
    */
   rescueActive: z.boolean().optional(),
+  /** Su almacén local es nuevo (estaba dañado o se borró): no recuerda qué códigos había. */
+  storeReset: z.boolean().optional(),
   controllers: z
     .array(
       z.object({

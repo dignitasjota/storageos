@@ -9,7 +9,6 @@ import { CryptoService } from '../../common/crypto/crypto.service';
 import { insensitiveEquals, sameText } from '../../common/insensitive-match';
 import { STARTED_CONTRACT_WHERE } from '../../common/pre-opening';
 import { isSafeOutboundUrl } from '../../common/security/safe-outbound-url';
-import { isStaging } from '../../common/staging/staging';
 import { DOMAIN_EVENTS, type CustomerNotifyPayload } from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
@@ -17,6 +16,7 @@ import { AccessAlertsService } from './access-alerts.service';
 import { AccessRateLimitService } from './access-rate-limit.service';
 import { apiKeyPreview } from './device-api-key';
 import { LockProviderRegistry } from './providers/lock-provider.registry';
+import { isUnconnectedDevice } from './unconnected-device';
 
 import type { Env } from '../../config/env.schema';
 import type {
@@ -149,7 +149,7 @@ function customerDisplay(
 }
 
 function sanitizeAttempted(method: AccessMethodValue, raw: string): string {
-  if (method === 'pin') return raw.slice(-2).padStart(raw.length, '*');
+  if (method === 'pin') return '*'.repeat(raw.length);
   if (method === 'qr') return raw.slice(0, 8);
   return raw; // rfid UID no es secreto
 }
@@ -214,11 +214,10 @@ export class AccessVerifyService {
    * defecto) no abre nada: no se le ofrece al inquilino.
    */
   private isUnconnected(device: { provider: string | null }): boolean {
-    return (
-      !isStaging() &&
-      !device.provider &&
-      this.config.get('LOCK_PROVIDER', { infer: true }) === 'stub' &&
-      this.config.get('NODE_ENV', { infer: true }) === 'production'
+    return isUnconnectedDevice(
+      device,
+      this.config.get('LOCK_PROVIDER', { infer: true }),
+      this.config.get('NODE_ENV', { infer: true }),
     );
   }
 
@@ -646,7 +645,13 @@ export class AccessVerifyService {
       },
     })) as CredentialWithCustomer[];
 
-    if (creds.length === 0) {
+    // Los pases que dio a sus visitas son para ellas: abrir desde el móvil no los gasta.
+    const own = creds.filter((c) => {
+      const source = (c.metadata as { source?: string } | null)?.source;
+      return source !== 'portal_visitor' && source !== 'visitor';
+    });
+
+    if (own.length === 0) {
       await this.log({
         tenantId,
         deviceId: device.id,
@@ -667,7 +672,7 @@ export class AccessVerifyService {
 
     // Elige la 1ª credencial que pase TODAS las validaciones; prefiere las que NO
     // son de un solo uso (para no gastar un pase nocturno si hay una normal).
-    const ordered = [...creds].sort(
+    const ordered = [...own].sort(
       (a, b) => (a.maxUses == null ? 0 : 1) - (b.maxUses == null ? 0 : 1),
     );
     let chosen: CredentialWithCustomer | null = null;

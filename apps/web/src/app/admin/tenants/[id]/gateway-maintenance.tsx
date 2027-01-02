@@ -142,6 +142,7 @@ function MaintenanceDialog({
   const [opened, setOpened] = useState<GatewayMaintenanceOpenResultDto | null>(null);
   const [reason, setReason] = useState('');
   const [minutes, setMinutes] = useState(GATEWAY_MAINTENANCE_DEFAULT_MINUTES);
+  const [confirmation, setConfirmation] = useState('');
 
   const data = overview.data;
   const current = data?.current ?? null;
@@ -151,7 +152,9 @@ function MaintenanceDialog({
       const result = await openMut.mutateAsync({
         reason: reason.trim(),
         durationMinutes: minutes,
+        passwordOrCode: confirmation,
       });
+      setConfirmation('');
       setOpened(result);
       download(result.fileName, result.wireguardConfig);
       toast.success('Mantenimiento abierto. Se ha descargado la configuración de WireGuard.');
@@ -236,9 +239,10 @@ function MaintenanceDialog({
                   ))}
                 </select>
               </div>
+              <StepUpField id="maint-confirm" value={confirmation} onChange={setConfirmation} />
               <DialogFooter>
                 <Button
-                  disabled={reason.trim().length < 5 || openMut.isPending}
+                  disabled={reason.trim().length < 5 || !confirmation || openMut.isPending}
                   onClick={() => void onOpen()}
                 >
                   {openMut.isPending ? (
@@ -367,18 +371,47 @@ function CurrentSession({
   );
 }
 
+/** Quien abre un acceso así vuelve a identificarse. */
+function StepUpField({
+  id,
+  value,
+  onChange,
+}: {
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>Código de verificación o contraseña</Label>
+      <Input
+        id={id}
+        type="password"
+        autoComplete="off"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      <p className="text-xs text-muted-foreground">
+        Si tienes la verificación en dos pasos, el código; si no, tu contraseña.
+      </p>
+    </div>
+  );
+}
+
 /** La clave SSH del super admin: con ella se entra. */
 function SshKeyField() {
   const key = useMaintenanceSshKey();
   const save = useSetMaintenanceSshKey();
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState('');
+  const [confirmation, setConfirmation] = useState('');
   const current = key.data?.sshPublicKey ?? null;
   const valid = SSH_PUBLIC_KEY_REGEX.test(value.trim());
 
   async function onSave() {
     try {
-      await save.mutateAsync(value.trim());
+      await save.mutateAsync({ sshPublicKey: value.trim(), passwordOrCode: confirmation });
+      setConfirmation('');
       setEditing(false);
       toast.success('Clave guardada.');
     } catch (err) {
@@ -421,8 +454,13 @@ function SshKeyField() {
         En el Mac: <code>cat ~/.ssh/id_ed25519.pub</code> (si no tienes,{' '}
         <code>ssh-keygen -t ed25519</code>). Es la pública, la que termina en <code>.pub</code>.
       </p>
+      <StepUpField id="maint-key-confirm" value={confirmation} onChange={setConfirmation} />
       <div className="flex gap-2">
-        <Button size="sm" disabled={!valid || save.isPending} onClick={() => void onSave()}>
+        <Button
+          size="sm"
+          disabled={!valid || !confirmation || save.isPending}
+          onClick={() => void onSave()}
+        >
           Guardar clave
         </Button>
         {current && (

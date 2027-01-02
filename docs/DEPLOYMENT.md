@@ -6181,3 +6181,11 @@ Migraciones `202708011…` (14 índices, `CONCURRENTLY`, sin bloquear escrituras
 - **Colas**: `BILLING_CONCURRENCY` (2), `DUNNING_CONCURRENCY` (3), `PAYMENTS_CONCURRENCY` (3).
 - Si un índice fallara a medias queda como inválido: borrarlo (`DROP INDEX CONCURRENTLY`), `prisma migrate resolve --rolled-back <migración>` y redesplegar.
 - El límite de memoria del contenedor de PostgreSQL sube a 2 GB (`POSTGRES_MEM_LIMIT`). Si esa variable está puesta en Portainer, manda sobre este valor.
+
+## §353. Fase 3: accesos y automatizaciones (2027-01-02)
+
+Sin migración. Api, worker y web juntos.
+
+- Abrir un mantenimiento de gateway, o guardar la clave SSH, pide el código de verificación; sin la verificación en dos pasos, la contraseña.
+- La dirección de una controladora tiene que ser `https://`.
+- Un gateway que pierde su almacén local (`storeReset`) vuelve a recibir sus códigos. El programa del gateway necesita la versión con ese cambio.

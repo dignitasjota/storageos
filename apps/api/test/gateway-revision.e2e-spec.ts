@@ -167,6 +167,25 @@ describe('Gateway de accesos: revisión (e2e)', () => {
     expect(await spare.orders()).toEqual([]);
   });
 
+  it('almacén local perdido: se le vuelven a mandar los códigos', async () => {
+    const s = await setup('gwr-almacen');
+    const { gateway } = s;
+    await s.newPin();
+    const [put] = (await gateway.orders()) as Put[];
+    await gateway.report([put!], 'applied');
+    expect(await gateway.orders()).toEqual([]);
+
+    await gateway
+      .post('status', { version: '0.1.0', health: {}, controllers: [], storeReset: true })
+      .expect(200);
+    expect(await gateway.orders()).toEqual([
+      expect.objectContaining({
+        kind: 'put',
+        code: expect.objectContaining({ ref: put!.code.ref }),
+      }),
+    ]);
+  });
+
   it('lo recogido y sin noticias se vuelve a mandar, y «Reintentar» también lo coge', async () => {
     const s = await setup('gwr-perdida');
     const { gateway } = s;

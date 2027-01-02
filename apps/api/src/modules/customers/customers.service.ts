@@ -452,6 +452,11 @@ export class CustomersService {
         where: { customerId: args.customerId, status: 'pending' },
         data: { status: 'cancelled', completedAt: now },
       });
+      // Los accesos dados a mano dejan de abrir (las puertas se actualizan solas).
+      await tx.accessCredential.updateMany({
+        where: { customerId: args.customerId, status: { not: 'revoked' } },
+        data: { status: 'revoked', revokedAt: now },
+      });
     }, args.tenantId);
     await this.audit.write({
       tenantId: args.tenantId,

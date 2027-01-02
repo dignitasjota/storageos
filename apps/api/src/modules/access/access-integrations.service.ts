@@ -109,6 +109,8 @@ export class AccessIntegrationsService {
     }
     // Sin control de accesos en el plan ni puertas en marcha, el PIN no abriría nada.
     if (!(await this.usesAccess(args.tenantId))) return;
+    // Con el acceso cortado por impago, el nuevo nace cortado (vuelve al pagar).
+    const cut = await this.credentials.isCutForDebt(args.tenantId, args.customerId);
     const created = await this.credentials.create({
       tenantId: args.tenantId,
       userId: null,
@@ -125,6 +127,16 @@ export class AccessIntegrationsService {
       validFrom,
       meta: {},
     });
+    if (cut) {
+      await this.credentials.suspend({
+        tenantId: args.tenantId,
+        userId: null,
+        id: created.id,
+        input: { reason: `dunning:${args.source}` },
+        meta: {},
+      });
+      return;
+    }
     if (!args.recipientEmail || !created.revealedSecret) {
       this.logger.warn(
         `${args.source}: credencial creada pero no se envia email (sin recipient o sin secret) tenant=${args.tenantId}`,

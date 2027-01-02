@@ -1,3 +1,6 @@
+/** Lo que una petición espera para dejar un trabajo en la cola. */
+export const ENQUEUE_TIMEOUT_MS = 5000;
+
 /**
  * Deja de esperar pasado `ms`. Con Redis caído, un comando de ioredis se queda
  * en cola unos cuatro minutos antes de fallar: las pantallas y los `/health` no

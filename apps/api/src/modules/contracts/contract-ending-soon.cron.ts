@@ -103,11 +103,13 @@ export class ContractEndingSoonCron {
             tenant: { name: c.tenant.name },
           },
         };
-        this.events.emit(DOMAIN_EVENTS.contract_ending_soon, payload);
-        await this.admin.contract.update({
-          where: { id: c.id },
+        // Primero la marca: con dos pasadas a la vez solo avisa quien la pone.
+        const claimed = await this.admin.contract.updateMany({
+          where: { id: c.id, tenantId: c.tenantId, endingSoonNotifiedAt: null },
           data: { endingSoonNotifiedAt: now },
         });
+        if (claimed.count === 0) return;
+        this.events.emit(DOMAIN_EVENTS.contract_ending_soon, payload);
         notified += 1;
       },
     );

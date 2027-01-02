@@ -45,6 +45,7 @@ import {
   tenantHold,
 } from '../../common/tenant-suspension';
 import { WhatsappUncertainError } from '../../common/whatsapp-uncertain';
+import { ENQUEUE_TIMEOUT_MS, withTimeout } from '../../common/with-timeout';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 import { EmailSuppressionsService } from '../email/email-suppressions.service';
@@ -397,11 +398,19 @@ export class CommunicationsService {
 
     // Encolar dispatch. Si scheduledFor en el futuro, atrasar.
     const delay = args.scheduledFor ? Math.max(0, args.scheduledFor.getTime() - Date.now()) : 0;
-    await this.queue.add(
-      JOB_COMMUNICATIONS_DISPATCH,
-      { tenantId: args.tenantId, communicationId: created.id } satisfies DispatchJobData,
-      delay > 0 ? { delay } : {},
-    );
+    try {
+      await withTimeout(
+        this.queue.add(
+          JOB_COMMUNICATIONS_DISPATCH,
+          { tenantId: args.tenantId, communicationId: created.id } satisfies DispatchJobData,
+          delay > 0 ? { delay } : {},
+        ),
+        ENQUEUE_TIMEOUT_MS,
+      );
+    } catch (err) {
+      // La fila está guardada: la recoge `requeueStuck` cuando vuelva la cola.
+      this.logger.warn(`[comunicaciones] sin cola para ${created.id}: ${(err as Error).message}`);
+    }
 
     return this.toDto({ ...created, templateName });
   }

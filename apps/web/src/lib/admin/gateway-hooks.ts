@@ -156,7 +156,7 @@ export function useGatewayMaintenance(tenantId: string, gatewayId: string) {
 export function useOpenGatewayMaintenance(tenantId: string, gatewayId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: { reason: string; durationMinutes: number }) =>
+    mutationFn: (input: { reason: string; durationMinutes: number; passwordOrCode: string }) =>
       adminApiFetch<GatewayMaintenanceOpenResultDto>(
         `/admin/tenants/${tenantId}/gateways/${gatewayId}/maintenance`,
         { method: 'POST', json: input },
@@ -190,10 +190,10 @@ export function useMaintenanceSshKey() {
 export function useSetMaintenanceSshKey() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (sshPublicKey: string) =>
+    mutationFn: (input: { sshPublicKey: string; passwordOrCode: string }) =>
       adminApiFetch<MaintenanceSshKeyDto>('/admin/gateway-maintenance/ssh-key', {
         method: 'PUT',
-        json: { sshPublicKey },
+        json: input,
       }),
     onSuccess: (data) => qc.setQueryData(sshKeyKey, data),
   });

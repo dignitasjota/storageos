@@ -3260,12 +3260,12 @@ export class ContractsService {
               newEnd = addMonthsUtc(newEnd, months);
               guard += 1;
             }
-            await this.prisma.withTenant(async (tx) => {
+            const done = await this.prisma.withTenant(async (tx) => {
               const moved = await tx.contract.updateMany({
                 where: { id: c.id, status: 'active', endDate: c.endDate },
                 data: { endDate: newEnd, termMonths: months, endingSoonNotifiedAt: null },
               });
-              if (moved.count === 0) return;
+              if (moved.count === 0) return false;
               await tx.contractEvent.create({
                 data: {
                   tenantId: c.tenantId,
@@ -3279,7 +3279,10 @@ export class ContractsService {
                   createdByUserId: null,
                 },
               });
+              return true;
             }, c.tenantId);
+            // Otra pasada o una persona lo cambió: no se anuncia una prórroga.
+            if (!done) return;
             this.eventBus.emit(DOMAIN_EVENTS.contract_renewed, {
               tenantId: c.tenantId,
               contractId: c.id,

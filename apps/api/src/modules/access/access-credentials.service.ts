@@ -732,6 +732,9 @@ export class AccessCredentialsService {
       input.allowedFacilityIds !== undefined ||
       input.allowedUnitIds !== undefined;
     if (scopeChanged) {
+      for (const id of input.allowedFacilityIds ?? []) {
+        assertFacilityAllowed(args.facilityScope, id);
+      }
       const access = existing.customerId
         ? await this.resolveManualScope({
             tenantId: args.tenantId,
