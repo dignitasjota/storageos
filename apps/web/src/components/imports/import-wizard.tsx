@@ -13,9 +13,11 @@ import type {
   ImportDuplicatePolicy,
   ImportFormat,
   ImportPreviewDto,
+  ImportUndoResultDto,
   ImportRowStatus,
 } from '@storageos/shared';
 
+import { useConfirm } from '@/components/confirm-provider';
 import { BackLink } from '@/components/layout/back-link';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -30,7 +32,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { ApiError } from '@/lib/auth/api';
+import { ApiError, apiFetch } from '@/lib/auth/api';
+import { formatDateTime } from '@/lib/format';
 import { decodeText } from '@/lib/import-file';
 import {
   downloadImportTemplate,
@@ -97,6 +100,50 @@ const BACK_LABELS: Record<string, string> = {
   '/contracts': 'Contratos',
   '/sepa-remittances': 'Remesas SEPA',
 };
+
+/** Quita lo que creó la importación (lo que ya se esté usando se queda). */
+function UndoImport({ batchId }: { batchId: string }) {
+  const ask = useConfirm();
+  const [pending, setPending] = useState(false);
+  const [done, setDone] = useState<ImportUndoResultDto | null>(null);
+
+  async function undo() {
+    const ok = await ask({
+      title: '¿Deshacer esta importación?',
+      description: 'Se quita lo que acaba de crear. Lo que ya se esté usando se queda.',
+      confirmLabel: 'Deshacer',
+    });
+    if (!ok) return;
+    setPending(true);
+    try {
+      setDone(
+        await apiFetch<ImportUndoResultDto>(`/imports/batches/${batchId}/undo`, {
+          method: 'POST',
+          json: {},
+        }),
+      );
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se ha podido deshacer');
+    } finally {
+      setPending(false);
+    }
+  }
+
+  if (done) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Deshecho: {done.undone}.
+        {done.kept.length > 0 && ` Se quedan ${done.kept.length}: ${done.kept[0]!.reason}`}
+      </p>
+    );
+  }
+  return (
+    <Button variant="outline" size="sm" disabled={pending} onClick={() => void undo()}>
+      {pending && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
+      Deshacer esta importación
+    </Button>
+  );
+}
 
 export function ImportWizard({
   entity,
@@ -410,6 +457,12 @@ export function ImportWizard({
               </Table>
             </div>
 
+            {preview.repeatedFile && (
+              <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                Este fichero ya se importó el {formatDateTime(preview.repeatedFile.createdAt)} (
+                {preview.repeatedFile.created} creados). Si lo repites pueden quedar duplicados.
+              </p>
+            )}
             {commitOptions}
 
             <Button
@@ -456,6 +509,9 @@ export function ImportWizard({
                     </p>
                   ))}
               </div>
+            )}
+            {result.undoBatchId && (
+              <UndoImport key={result.undoBatchId} batchId={result.undoBatchId} />
             )}
             {afterCommit?.(result)}
             <Button asChild>

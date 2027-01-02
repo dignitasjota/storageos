@@ -572,6 +572,10 @@ export class CommunicationsService {
         return;
       }
     }
+    // Una vez entregado al proveedor, un fallo al anotarlo no es un envío fallido.
+    let delivered: Prisma.CommunicationUpdateInput | null = null;
+    const save = (data: Prisma.CommunicationUpdateInput) =>
+      this.admin.communication.update({ where: { id: comm.id }, data });
     try {
       let providerMessageId: string | null = null;
       // Proveedor real que entregó el email (Brevo/Resend/SMTP, o el de respaldo).
@@ -619,6 +623,8 @@ export class CommunicationsService {
             ? { forceProvider: comm.retryProvider }
             : {}),
           tags: { tenantId, communicationId },
+          // Un reintento del mismo envío no sale dos veces (Resend lo reconoce).
+          logKey: `communication:${communicationId}`,
         });
         if (res.suppressed) {
           await this.admin.communication.update({
@@ -672,20 +678,23 @@ export class CommunicationsService {
         // Sin provider SMS en Fase 5: marcar failed con mensaje claro.
         throw new Error('SMS provider not configured (Fase 5 stub)');
       }
-      await this.admin.communication.update({
-        where: { id: comm.id },
-        data: {
-          status: 'sent',
-          providerMessageId,
-          ...(deliveredBy ? { provider: deliveredBy } : {}),
-          viaFallback,
-          sentAt: new Date(),
-          errorMessage: null,
-        },
-      });
+      delivered = {
+        status: 'sent',
+        providerMessageId,
+        ...(deliveredBy ? { provider: deliveredBy } : {}),
+        viaFallback,
+        sentAt: new Date(),
+        errorMessage: null,
+      };
+      await save(delivered);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.error(`dispatch communication ${communicationId} fallo: ${message}`);
+      if (delivered) {
+        // Ya salió: se vuelve a anotar en vez de darlo por fallido y repetirlo.
+        await save(delivered);
+        return;
+      }
       // Quién falló (lo apunta el enrutador); si no, quedaba como «auto».
       const failedBy = (err as { emailProvider?: string }).emailProvider;
       await this.admin.communication.update({

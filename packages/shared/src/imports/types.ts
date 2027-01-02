@@ -56,11 +56,21 @@ export interface ImportPreviewDto {
   rows: ImportPreviewRowDto[];
   /** Cómo ha casado cada columna con los campos del importador. */
   mapping?: ImportColumnMappingDto;
+  /** Este mismo fichero ya se importó (y no se ha deshecho). */
+  repeatedFile?: { createdAt: string; created: number };
 }
 
 export interface ImportCommitDto {
   summary: ImportCommitSummary;
   rows: ImportCommitRowResult[];
+  /** El lote, para deshacerlo. Solo en los importadores que lo admiten. */
+  undoBatchId?: string;
+}
+
+export interface ImportUndoResultDto {
+  undone: number;
+  /** Lo que no se ha podido quitar porque ya se está usando. */
+  kept: { id: string; reason: string }[];
 }
 
 /** Plantilla de un importador: CSV siempre y, si se pide, Excel en base64. */

@@ -62,6 +62,7 @@ const COUNT_LABELS: Record<TenantResetCountKey, string> = {
 
 const PURGE_STEPS: { table: string; where?: string }[] = [
   { table: 'notification_reads' },
+  { table: 'import_batches' },
   { table: 'notifications' },
   { table: 'ai_pending_actions' },
   { table: 'ai_messages' },

@@ -488,6 +488,10 @@ describe('Correos automáticos: arreglos de la segunda revisión (e2e)', () => {
   it('la bienvenida no sale a una cuenta suspendida', async () => {
     await setSwitches({});
     const owner = await registerVerifiedUser(app, 'c2-welcome');
+    // La bienvenida del alta se anota en segundo plano: se espera antes de borrarla.
+    for (let i = 0; i < 40 && (await rows(owner.tenantId)).length === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
     await db.tenantLifecycleEmail.deleteMany({ where: { tenantId: owner.tenantId } });
     await db.tenant.update({ where: { id: owner.tenantId }, data: { status: 'suspended' } });
     await svc.run();

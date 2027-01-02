@@ -2609,7 +2609,8 @@ function PortalConsumeContent() {
               placeholder={tAccess('labelPlaceholder')}
               onChange={(e) => setExtraAccessLabel(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && extraAccessLabel.trim()) void submitExtraAccess();
+                if (e.key === 'Enter' && !addingAccess && extraAccessLabel.trim())
+                  void submitExtraAccess();
               }}
             />
           </div>

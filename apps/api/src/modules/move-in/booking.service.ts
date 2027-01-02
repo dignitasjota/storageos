@@ -1,6 +1,9 @@
+import { InjectQueue } from '@nestjs/bullmq';
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
+  HttpStatus,
   Injectable,
   Logger,
   NotFoundException,
@@ -8,6 +11,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { isValidSpanishTaxId, normalizeTaxId, rentTax, roundAreaM2 } from '@storageos/shared';
+import { Queue } from 'bullmq';
 
 import { todayInTimezone } from '../../common/format';
 import { emailEquals, sameEmail } from '../../common/insensitive-match';
@@ -31,8 +35,14 @@ import { CouponsService } from '../coupons/coupons.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 import { PromotionsService } from '../promotions/promotions.service';
+import { QUEUE_BILLING } from '../queues/queues.module';
 import { ReferralsService } from '../referrals/referrals.service';
 
+import {
+  allowBookingFromIp,
+  maxUnpaidHolds,
+  MAX_PENDING_BOOKINGS_PER_EMAIL,
+} from './booking-limits';
 import { SignaturesService } from './signatures.service';
 
 import type { Env } from '../../config/env.schema';
@@ -75,6 +85,7 @@ export class BookingService {
 
   constructor(
     private readonly admin: PrismaAdminService,
+    @InjectQueue(QUEUE_BILLING) private readonly billingQueue: Queue,
     private readonly prisma: PrismaService,
     private readonly contracts: ContractsService,
     private readonly signatures: SignaturesService,
@@ -567,6 +578,17 @@ export class BookingService {
       holdEntry?.facilityId === input.facilityId && holdEntry.unitTypeId === input.unitTypeId
         ? holdEntry
         : null;
+    // Reservar retiene un trastero sin pagar nada: el formulario tiene tope por
+    // IP (el chat de la web ya tiene el suyo).
+    if (!opts.channel && !(await allowBookingFromIp(this.billingQueue, tenantId, meta.ipAddress))) {
+      throw new HttpException(
+        {
+          code: 'too_many_bookings',
+          message: 'Demasiadas reservas desde esta conexión hoy. Escríbenos o vuelve mañana.',
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
     const { unitId, customerId, customerCreated, priceMonthly, depositAmount } =
       await this.prisma.withTenant(async (tx) => {
         // Hold de la unidad: dos bookings simultáneos sobre el último trastero
@@ -594,6 +616,36 @@ export class BookingService {
             code: 'no_units_available',
             message: 'No quedan trasteros disponibles de ese tipo',
           });
+        }
+        const unpaid = {
+          deletedAt: null,
+          status: { in: ['draft' as const, 'active' as const] },
+          firstPaymentDeadline: { gt: new Date() },
+          invoices: { none: { status: 'paid' as const } },
+        };
+        if (!hold) {
+          const mine = await tx.contract.count({
+            where: { ...unpaid, customer: { email: emailEquals(input.customer.email) } },
+          });
+          if (mine >= MAX_PENDING_BOOKINGS_PER_EMAIL) {
+            throw new ConflictException({
+              code: 'booking_pending',
+              message:
+                'Ya tienes reservas sin pagar con este email: complétalas o espera a que caduquen.',
+            });
+          }
+          const sameSize = { facilityId: input.facilityId, unitTypeId: input.unitTypeId };
+          const [held, free] = await Promise.all([
+            tx.contract.count({ where: { ...unpaid, unit: sameSize } }),
+            tx.unit.count({ where: { ...sameSize, status: 'available' } }),
+          ]);
+          if (held >= maxUnpaidHolds(held + free)) {
+            throw new ConflictException({
+              code: 'too_many_pending_bookings',
+              message:
+                'Ahora mismo hay muchas reservas sin completar de este tamaño. Escríbenos o prueba más tarde.',
+            });
+          }
         }
         // Un trastero con el acceso de su inquilino anterior aún en un terminal no se alquila.
         const blocked = hold
