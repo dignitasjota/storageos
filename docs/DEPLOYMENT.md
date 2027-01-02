@@ -6146,3 +6146,7 @@ Sin migración. Solo web.
 ## §348. Reabrir cuenta y aviso antes de suspender (2027-01-01)
 
 Sin migración. Api, worker y web juntos. Una cuenta dada de baja vuelve con «Reabrir cuenta», en solo lectura. Una cuenta en solo lectura sin ningún correo de fin de prueba ya no se suspende sola: llega un aviso al super admin. Tras desplegar, mirar en la ficha de cada negocio activo si sale «Activo con la suscripción cancelada».
+
+## §349. Contratos y reservas: plazos, traslados y reservas vencidas (2027-01-01)
+
+Sin migración. Api y worker juntos. La reserva online nace con su plazo de pago; un traslado no deja una cuota menor que el descuento y, con un impago abierto, bloquea el trastero de origen; un cambio de cuota programado que falla avisa al equipo; una reserva vencida no impide firmar; la web no anuncia trasteros con reserva pendiente.

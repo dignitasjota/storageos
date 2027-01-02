@@ -174,7 +174,8 @@
         "moveOutDateChanged": "Fecha de baja cambiada.",
         "upcomingPrice": "Tu cuota pasa a {price} € (IVA incl.) el {date}.",
         "upcomingPriceLeave": "Si no estás de acuerdo, puedes darte de baja antes de esa fecha sin preaviso ni penalización.",
-        "noActive": "Ahora mismo no tienes ningún trastero contratado."
+        "noActive": "Ahora mismo no tienes ningún trastero contratado.",
+        "cancelMoveOutConfirm": "Toca otra vez: se seguirá facturando"
       },
       "unitChange": {
         "title": "Cambiar de trastero",

@@ -1364,11 +1364,15 @@ export class SignaturesService {
       await release();
       throw err;
     }
+    // El plazo lo elige el negocio (Reservas → Ajustes) y queda en el contrato,
+    // que lo dice en su texto. El borrador nace ya con él.
+    const holdHours = await this.portalUnitPaymentHours(tenantId);
     let contract: Awaited<ReturnType<ContractsService['create']>>;
     try {
       contract = await this.contracts.create({
         tenantId,
         userId: null,
+        hold: { deadline: new Date(Date.now() + holdHours * 3_600_000), hours: holdHours },
         input: {
           ...(offer ? { promotionCode: offer.code } : {}),
           ...(unit.waitlistEntryId ? { waitlistEntryId: unit.waitlistEntryId } : {}),
@@ -1395,16 +1399,7 @@ export class SignaturesService {
     }
     // El inquilino firma en la página del contrato (lee las condiciones, firma
     // y paga, como en la reserva online). Si no firma y paga en plazo, el cron
-    // cancela el borrador y libera el trastero. El plazo lo elige el negocio
-    // (Reservas → Ajustes) y queda en el contrato, que lo dice en su texto.
-    const holdHours = await this.portalUnitPaymentHours(tenantId);
-    await this.admin.forTenant(tenantId).contract.update({
-      where: { id: contract.id },
-      data: {
-        firstPaymentDeadline: new Date(Date.now() + holdHours * 3_600_000),
-        paymentHoldHours: holdHours,
-      },
-    });
+    // cancela el borrador y libera el trastero.
     const { token } = await this.generateSigningToken(contract.id);
     return {
       contractId: contract.id,

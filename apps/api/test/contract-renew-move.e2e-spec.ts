@@ -153,3 +153,82 @@ describe('Contrato: renovar + trasladar (e2e)', () => {
     expect(after.body.progress).toBeGreaterThan(0);
   });
 });
+
+/** Traslado coherente y reservas vencidas. */
+describe('Contrato: traslado con descuento o impago, y reservas vencidas (e2e)', () => {
+  let app: INestApplication;
+  let adminClient: PrismaClient;
+
+  beforeAll(async () => {
+    await cleanupTestTenants();
+    adminClient = new PrismaClient({ datasources: { db: { url: ADMIN_URL } } });
+    app = await createTestApp();
+  });
+
+  afterAll(async () => {
+    await app.close();
+    await adminClient.$disconnect();
+    await cleanupTestTenants();
+  });
+
+  async function draft(suffix: string) {
+    const owner = await registerVerifiedUser(app, suffix);
+    const auth = { Authorization: `Bearer ${owner.accessToken}` };
+    const { unitIds } = await createFacilityWithUnits(app, owner.accessToken, { unitsCount: 2 });
+    const customerId = await createCustomer(app, owner.accessToken);
+    const create = await request(app.getHttpServer()).post('/contracts').set(auth).send({
+      customerId,
+      unitId: unitIds[0],
+      startDate: '2026-05-01',
+      priceMonthly: 60,
+      discountAmount: 20,
+      depositAmount: 0,
+    });
+    return { owner, auth, unitIds, customerId, contractId: create.body.id as string };
+  }
+
+  const sign = (id: string, auth: Record<string, string>) =>
+    request(app.getHttpServer()).post(`/contracts/${id}/sign`).set(auth);
+
+  it('una reserva ya vencida de otra persona no impide firmar', async () => {
+    const t = await draft('moveold');
+    const hour = 3_600_000;
+    await adminClient.reservation.create({
+      data: {
+        tenantId: t.owner.tenantId,
+        unitId: t.unitIds[0]!,
+        status: 'pending',
+        validFrom: new Date(Date.now() - 48 * hour),
+        validUntil: new Date(Date.now() - hour),
+      },
+    });
+    await sign(t.contractId, t.auth).expect(200);
+  });
+
+  it('no deja una cuota menor que el descuento y retiene el origen con impago abierto', async () => {
+    const t = await draft('movedebt');
+    await sign(t.contractId, t.auth).expect(200);
+    const move = (body: object) =>
+      request(app.getHttpServer())
+        .post(`/contracts/${t.contractId}/change-unit`)
+        .set(t.auth)
+        .send(body);
+
+    const low = await move({ newUnitId: t.unitIds[1], newPrice: 10 }).expect(400);
+    expect(low.body.code).toBe('discount_too_high');
+
+    await adminClient.delinquencyCase.create({
+      data: {
+        tenantId: t.owner.tenantId,
+        contractId: t.contractId,
+        customerId: t.customerId,
+        unitId: t.unitIds[0]!,
+        facilityId: (await adminClient.unit.findUniqueOrThrow({ where: { id: t.unitIds[0]! } }))
+          .facilityId,
+      },
+    });
+    await move({ newUnitId: t.unitIds[1] }).expect(200);
+    const origin = await adminClient.unit.findUniqueOrThrow({ where: { id: t.unitIds[0]! } });
+    expect(origin.status).toBe('blocked');
+  });
+});

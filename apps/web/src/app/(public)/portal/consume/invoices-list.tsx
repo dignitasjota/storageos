@@ -189,7 +189,10 @@ export function InvoicesList({
     installment = false,
   ) {
     try {
-      rememberPaying([i.id, ...extra.map((x) => x.id)]);
+      rememberPaying(
+        [i.id, ...extra.map((x) => x.id)],
+        installment ? { [i.id]: i.amountPending } : {},
+      );
       submitRedsysForm(
         await fetchPortalRedsysRedirect(
           accessToken,

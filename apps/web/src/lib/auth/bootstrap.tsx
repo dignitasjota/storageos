@@ -48,6 +48,7 @@ export function AuthBootstrap({ children }: { children: ReactNode }) {
   const isBootstrapping = useAuthStore((s) => s.isBootstrapping);
   const setAccessToken = useAuthStore((s) => s.setAccessToken);
   const setBootstrapping = useAuthStore((s) => s.setBootstrapping);
+  const sessionLost = useAuthStore((s) => s.sessionLost);
   const router = useRouter();
 
   // Sin conexión al abrir: la sesión sigue guardada, se reintenta en vez de
@@ -120,6 +121,12 @@ export function AuthBootstrap({ children }: { children: ReactNode }) {
     // Se repite solo al reintentar tras quedarse sin conexión.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt]);
+
+  // La sesión se ha perdido con el panel abierto: al inicio de sesión (y vuelta
+  // a la misma pantalla), en vez de quedarse cargando sin fin.
+  useEffect(() => {
+    if (sessionLost) router.replace(expiredLoginUrl());
+  }, [sessionLost, router]);
 
   // Sin conexión: reintenta al volver la red y cada 10 s.
   useEffect(() => {
