@@ -187,11 +187,11 @@ describe('Mejoras de Analítica (e2e)', () => {
     const month = churn.body.months[churn.body.months.length - 1];
     expect(month.mrrLost).toBe(60);
     expect(churn.body.ended).toBe(1);
-    expect(
-      churn.body.tenure.find(
-        (t: { bucket: string }) => t.bucket === 'gt24' || t.bucket === '12to24',
-      ).ended,
-    ).toBe(1);
+    // Firmado en 2025: según el mes en que corra la prueba cae en uno u otro tramo.
+    const long = churn.body.tenure
+      .filter((t: { bucket: string }) => t.bucket === 'gt24' || t.bucket === '12to24')
+      .reduce((sum: number, t: { ended: number }) => sum + t.ended, 0);
+    expect(long).toBe(1);
 
     const scenarios = await http().get('/analytics/forecast-scenarios').set(auth).expect(200);
     expect(scenarios.body.scenarios.map((s: { key: string }) => s.key)).toEqual([
