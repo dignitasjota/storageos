@@ -190,11 +190,18 @@ export async function invoicedBetween(
   from: Date,
   to: Date,
 ): Promise<number> {
-  const rows = await tx.invoice.findMany({
-    where: invoicedWhere(scope, from, to),
-    select: INVOICED_SELECT,
+  // La suma la hace la base; solo las sustitutivas restan lo de la sustituida.
+  const where = invoicedWhere(scope, from, to);
+  const sum = await tx.invoice.aggregate({ where, _sum: { total: true } });
+  const substitutions = await tx.invoice.findMany({
+    where: { AND: [where, { correctionMethod: 'by_substitution' }] },
+    select: { rectifiesInvoice: { select: { total: true } } },
   });
-  return round2(rows.reduce((sum, r) => sum + invoicedAmount(r), 0));
+  const replaced = substitutions.reduce(
+    (acc, r) => acc + Number(r.rectifiesInvoice?.total ?? 0),
+    0,
+  );
+  return round2(Number(sum._sum.total ?? 0) - replaced);
 }
 
 /**
