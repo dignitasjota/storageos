@@ -128,6 +128,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
     // el registro; los demás errores no cambian.
     const requestId = normalized.statusCode >= 500 ? requestIdOf(request) : undefined;
 
+    if (normalized.code === 'database_busy') response.setHeader('Retry-After', '5');
     response.status(normalized.statusCode).json({
       statusCode: normalized.statusCode,
       error: normalized.error,
@@ -204,6 +205,15 @@ export class HttpExceptionFilter implements ExceptionFilter {
           error: statusText(HttpStatus.CONFLICT),
           message: 'No se puede borrar o cambiar: hay otros datos que dependen de este registro',
           code: 'record_in_use',
+        };
+      }
+      // Sin conexión libre o transacción que no llegó a tiempo: pasajero.
+      if (prismaCode === 'P2024' || prismaCode === 'P2028') {
+        return {
+          statusCode: HttpStatus.SERVICE_UNAVAILABLE,
+          error: statusText(HttpStatus.SERVICE_UNAVAILABLE),
+          message: 'Hay mucha carga ahora mismo. Vuelve a intentarlo en unos segundos.',
+          code: 'database_busy',
         };
       }
       if (prismaCode === 'P2025') {

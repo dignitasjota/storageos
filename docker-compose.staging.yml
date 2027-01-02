@@ -21,6 +21,9 @@ x-app-env: &app-env
   APP_ENV: staging
   DATABASE_URL: postgresql://${POSTGRES_APP_USER:-storageos_app}:${POSTGRES_APP_PASSWORD:?falta POSTGRES_APP_PASSWORD}@staging-postgres:5432/${POSTGRES_DB:-storageos}?schema=public&connection_limit=5
   DATABASE_ADMIN_URL: postgresql://${POSTGRES_USER:-storageos}:${POSTGRES_PASSWORD:?falta POSTGRES_PASSWORD}@staging-postgres:5432/${POSTGRES_DB:-storageos}?schema=public&connection_limit=5
+  BILLING_CONCURRENCY: ${BILLING_CONCURRENCY:-2}
+  DUNNING_CONCURRENCY: ${DUNNING_CONCURRENCY:-3}
+  PAYMENTS_CONCURRENCY: ${PAYMENTS_CONCURRENCY:-3}
   REDIS_HOST: staging-redis
   REDIS_PORT: '6379'
   REDIS_PASSWORD: ${REDIS_PASSWORD:?falta REDIS_PASSWORD}
