@@ -6150,3 +6150,12 @@ Sin migración. Api, worker y web juntos. Una cuenta dada de baja vuelve con «R
 ## §349. Contratos y reservas: plazos, traslados y reservas vencidas (2027-01-01)
 
 Sin migración. Api y worker juntos. La reserva online nace con su plazo de pago; un traslado no deja una cuota menor que el descuento y, con un impago abierto, bloquea el trastero de origen; un cambio de cuota programado que falla avisa al equipo; una reserva vencida no impide firmar; la web no anuncia trasteros con reserva pendiente.
+
+## §352. Fase 6: rendimiento (2027-01-02)
+
+Migraciones `202708011…` (14 índices, `CONCURRENTLY`, sin bloquear escrituras). Api, worker y web juntos.
+
+- **PostgreSQL** arranca con parámetros para 2 CPU y 8 GB compartidos (`POSTGRES_SHARED_BUFFERS`, `…_EFFECTIVE_CACHE_SIZE`, `…_WORK_MEM`, `…_MAX_CONNECTIONS`): al actualizar el stack, el contenedor de Postgres se recrea (unos segundos sin base de datos).
+- **Conexiones**: `DATABASE_POOL_SIZE` (10) por cliente. Sin conexión libre se responde 503.
+- **Colas**: `BILLING_CONCURRENCY` (2), `DUNNING_CONCURRENCY` (3), `PAYMENTS_CONCURRENCY` (3).
+- Si un índice fallara a medias queda como inválido: borrarlo (`DROP INDEX CONCURRENTLY`), `prisma migrate resolve --rolled-back <migración>` y redesplegar.

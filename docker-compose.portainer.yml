@@ -229,6 +229,24 @@ services:
     mem_limit: ${POSTGRES_MEM_LIMIT:-1g}
     logging: *logging
     restart: unless-stopped
+    # Para un servidor de 2 CPU y 8 GB compartido, con el límite de 1 GB de arriba.
+    command:
+      - postgres
+      - -c
+      - max_connections=${POSTGRES_MAX_CONNECTIONS:-100}
+      - -c
+      - shared_buffers=${POSTGRES_SHARED_BUFFERS:-256MB}
+      - -c
+      - effective_cache_size=${POSTGRES_EFFECTIVE_CACHE_SIZE:-768MB}
+      - -c
+      - work_mem=${POSTGRES_WORK_MEM:-8MB}
+      - -c
+      - maintenance_work_mem=128MB
+      - -c
+      - random_page_cost=1.1
+      # Una transacción abandonada no retiene bloqueos para siempre.
+      - -c
+      - idle_in_transaction_session_timeout=2min
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
