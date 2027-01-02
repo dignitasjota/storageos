@@ -45,6 +45,7 @@ import { Label } from '@/components/ui/label';
 import { tenantGa4Context } from '@/lib/analytics/ga4-context';
 import { currentClickIds, currentTrafficSource, trackWebEvent, visitorId } from '@/lib/attribution';
 import { ApiError, apiFetch } from '@/lib/auth/api';
+import { pendingBooking, rememberBooking } from '@/lib/payments/booking-resume';
 
 /**
  * Formulario de reserva self-service (`/book/[slug]` y `/book/[slug]/l/[locale]`).
@@ -104,6 +105,18 @@ export function BookPageBody({
   const [couponCode, setCouponCode] = useState<string | null>(null);
   const [quote, setQuote] = useState<FirstPaymentQuoteDto | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [resumeHref, setResumeHref] = useState<string | null>(null);
+  useEffect(() => {
+    setResumeHref(pendingBooking(slug));
+    // Al volver atrás desde la firma el navegador restaura la página tal cual.
+    const onShow = (e: PageTransitionEvent) => {
+      if (!e.persisted) return;
+      setSubmitting(false);
+      setResumeHref(pendingBooking(slug));
+    };
+    window.addEventListener('pageshow', onShow);
+    return () => window.removeEventListener('pageshow', onShow);
+  }, [slug]);
   // Email que ya era de un inquilino: el enlace de firma se le envía por correo.
   const [linkSentTo, setLinkSentTo] = useState<string | null | undefined>(undefined);
   // Origen de la visita (utm del enlace, anuncio o web de la que viene, aunque
@@ -251,6 +264,7 @@ export function BookPageBody({
     data?.referralEnabled,
   ]);
   const couponValid = !!(couponCode && quote?.coupon?.valid);
+  const couponRejected = quote?.coupon?.valid === false && quote.coupon.code === couponCode;
   const [showErrors, setShowErrors] = useState(false);
   const [leadCaptured, setLeadCaptured] = useState(false);
   const checkoutSent = useRef(false);
@@ -372,7 +386,8 @@ export function BookPageBody({
             ? { referralCode: referralCode.trim() }
             : {}),
           months: preOpening ? 1 : months,
-          ...(couponValid && couponCode ? { couponCode } : {}),
+          // Si el resumen aún no ha llegado (o falló), el servidor lo comprueba.
+          ...(couponCode && !couponRejected ? { couponCode } : {}),
           ...(holdToken ? { holdToken } : {}),
           website,
           // Enlaza la reserva con la conversación del chat de la web (si chateó).
@@ -387,7 +402,9 @@ export function BookPageBody({
       if (res.signingToken) {
         // Carga completa (no navegación dentro de la web): así el Google Analytics
         // de esta página no ve la dirección de la firma, que lleva el enlace secreto.
-        window.location.assign(signHref(res.signingToken, locale));
+        const href = signHref(res.signingToken, locale);
+        rememberBooking(slug, href);
+        window.location.assign(href);
       } else {
         setLinkSentTo(res.signingLinkSentTo);
         setSubmitting(false);
@@ -739,6 +756,14 @@ export function BookPageBody({
                 className="hidden"
                 aria-hidden="true"
               />
+
+              {resumeHref && (
+                <p className="rounded-md border p-3 text-center text-sm">
+                  <a href={resumeHref} className="font-medium underline">
+                    {t('resumeBooking')}
+                  </a>
+                </p>
+              )}
 
               <Button
                 onClick={onSubmitClick}

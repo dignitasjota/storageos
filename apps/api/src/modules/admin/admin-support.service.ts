@@ -131,7 +131,7 @@ export class AdminSupportService {
         where: { id: tenantId },
         select: { country: true },
       });
-      const country = input.country ?? current?.country ?? 'ES';
+      const country = current?.country ?? 'ES';
       if (country === 'ES' && !isValidSpanishTaxId(input.taxId)) {
         throw new BadRequestException({
           code: 'invalid_tax_id',
@@ -142,8 +142,6 @@ export class AdminSupportService {
     const data: Record<string, unknown> = {};
     if (input.name !== undefined) data.name = input.name;
     if (input.billingEmail !== undefined) data.billingEmail = input.billingEmail;
-    if (input.country !== undefined) data.country = input.country;
-    if (input.currency !== undefined) data.currency = input.currency;
     if (input.timezone !== undefined) data.timezone = input.timezone;
     if (input.taxId !== undefined) {
       data.taxId = input.taxId ? normalizeTaxId(input.taxId) : null;

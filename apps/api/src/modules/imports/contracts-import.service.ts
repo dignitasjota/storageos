@@ -135,6 +135,7 @@ const BILLING_CYCLE_ALIASES: Record<string, ContractBillingCycleValue> = {
 interface ContractsCtx {
   customerByEmail: Map<string, string>;
   customerByDoc: Map<string, string>;
+  existingContracts: Set<string>;
   unitsByCode: Map<string, { id: string; facilityId: string }[]>;
   facilityByName: Map<string, string>;
   ambiguousFacilities: Set<string>;
@@ -142,6 +143,9 @@ interface ContractsCtx {
   userId: string;
   meta: RequestMeta;
 }
+
+const contractKey = (customerId: string, unitId: string, startDate: string) =>
+  `${customerId}:${unitId}:${startDate.slice(0, 10)}`;
 
 @Injectable()
 export class ContractsImportService {
@@ -225,7 +229,7 @@ export class ContractsImportService {
     userId: string,
     meta: RequestMeta,
   ): Promise<ContractsCtx> {
-    const [customers, units, facilities] = await this.prisma.withTenant(
+    const [customers, units, facilities, contracts] = await this.prisma.withTenant(
       (tx) =>
         Promise.all([
           tx.customer.findMany({
@@ -234,6 +238,10 @@ export class ContractsImportService {
           }),
           tx.unit.findMany({ select: { id: true, code: true, facilityId: true } }),
           tx.facility.findMany({ where: { deletedAt: null }, select: { id: true, name: true } }),
+          tx.contract.findMany({
+            where: { deletedAt: null, status: { not: 'cancelled' } },
+            select: { customerId: true, unitId: true, startDate: true },
+          }),
         ]),
       tenantId,
     );
@@ -256,6 +264,9 @@ export class ContractsImportService {
     return {
       customerByEmail,
       customerByDoc,
+      existingContracts: new Set(
+        contracts.map((c) => contractKey(c.customerId, c.unitId, c.startDate.toISOString())),
+      ),
       unitsByCode,
       facilityByName,
       ambiguousFacilities,
@@ -343,10 +354,15 @@ export class ContractsImportService {
         return { status: 'error', errors: flattenZodErrors(parsed.error) };
       }
 
-      // Sin dedup natural: los contratos se importan siempre como borradores.
+      // Mismo inquilino, trastero y fecha: ya está (o viene dos veces).
+      const key = contractKey(customerId, unitId, String(parsed.data.startDate));
+      const repeated = ctx.existingContracts.has(key);
+      ctx.existingContracts.add(key);
       return {
-        status: 'valid',
-        errors: [],
+        status: repeated ? 'duplicate' : 'valid',
+        errors: repeated
+          ? ['Ya hay un contrato de este inquilino en este trastero con esa fecha']
+          : [],
         create: () =>
           this.contracts
             .create({

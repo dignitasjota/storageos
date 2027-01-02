@@ -136,6 +136,8 @@ export class CustomersService {
     userId: string;
     input: CreateCustomerInput;
     meta: RequestMeta;
+    /** Viene de un fichero: sin avisar a las automatizaciones (escribiría a toda la cartera). */
+    imported?: boolean;
   }): Promise<CustomerDto> {
     const data: Prisma.CustomerUncheckedCreateInput = {
       tenantId: args.tenantId,
@@ -196,7 +198,7 @@ export class CustomersService {
         },
       },
     };
-    this.events.emit(DOMAIN_EVENTS.customer_created, payload);
+    if (!args.imported) this.events.emit(DOMAIN_EVENTS.customer_created, payload);
     return this.toDto(created);
   }
 

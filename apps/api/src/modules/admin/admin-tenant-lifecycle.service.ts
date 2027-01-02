@@ -285,50 +285,57 @@ export class AdminTenantLifecycleService {
     });
     let applied = 0;
     for (const t of due) {
-      // Deuda de ese momento (si la hay), antes de cancelar: después ya no se
-      // le cobra y no se calcularía.
-      const debt = await this.saasBilling.recordDebtAtCancel(t.id, now).catch(() => null);
-      const res = await this.admin.tenant.updateMany({
-        where: { id: t.id, status: { not: 'cancelled' }, cancelScheduledAt: t.cancelScheduledAt },
-        data: {
-          status: 'cancelled',
-          canceledAt: t.cancelScheduledAt,
-          churnReason: t.cancelScheduledReason,
-          cancelScheduledAt: null,
-          cancelScheduledReason: null,
-          cancelScheduledNote: null,
-          cancelScheduledBy: null,
-        },
-      });
-      if (res.count === 0) {
-        if (debt) {
-          await this.admin.tenantSubscription.updateMany({
-            where: { tenantId: t.id },
-            data: {
-              cancelledDebtAmount: null,
-              cancelledDebtPeriods: null,
-              cancelledDebtSince: null,
-            },
-          });
+      // El fallo de uno no deja sin aplicar los demás (la tarea no se repite hoy).
+      try {
+        // Deuda de ese momento (si la hay), antes de cancelar: después ya no se
+        // le cobra y no se calcularía.
+        const debt = await this.saasBilling.recordDebtAtCancel(t.id, now).catch(() => null);
+        const res = await this.admin.tenant.updateMany({
+          where: { id: t.id, status: { not: 'cancelled' }, cancelScheduledAt: t.cancelScheduledAt },
+          data: {
+            status: 'cancelled',
+            canceledAt: t.cancelScheduledAt,
+            churnReason: t.cancelScheduledReason,
+            cancelScheduledAt: null,
+            cancelScheduledReason: null,
+            cancelScheduledNote: null,
+            cancelScheduledBy: null,
+          },
+        });
+        if (res.count === 0) {
+          if (debt) {
+            await this.admin.tenantSubscription.updateMany({
+              where: { tenantId: t.id },
+              data: {
+                cancelledDebtAmount: null,
+                cancelledDebtPeriods: null,
+                cancelledDebtSince: null,
+              },
+            });
+          }
+          continue;
         }
-        continue;
+        await this.admin.tenantSubscription.updateMany({
+          where: { tenantId: t.id, status: { not: 'cancelled' } },
+          data: { status: 'cancelled', cancelRequestedAt: null, cancelRequestReason: null },
+        });
+        applied += 1;
+        await this.trace(
+          t.id,
+          'admin.tenant.cancelled',
+          { superAdminId: t.cancelScheduledBy },
+          {
+            reason: t.cancelScheduledNote,
+            churnReason: t.cancelScheduledReason,
+            previousStatus: t.status,
+            scheduled: true,
+          },
+        );
+      } catch (err) {
+        this.logger.error(
+          `Baja programada de ${t.id}: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
-      await this.admin.tenantSubscription.updateMany({
-        where: { tenantId: t.id, status: { not: 'cancelled' } },
-        data: { status: 'cancelled', cancelRequestedAt: null, cancelRequestReason: null },
-      });
-      applied += 1;
-      await this.trace(
-        t.id,
-        'admin.tenant.cancelled',
-        { superAdminId: t.cancelScheduledBy },
-        {
-          reason: t.cancelScheduledNote,
-          churnReason: t.cancelScheduledReason,
-          previousStatus: t.status,
-          scheduled: true,
-        },
-      );
     }
     return applied;
   }

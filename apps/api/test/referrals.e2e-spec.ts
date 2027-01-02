@@ -1,6 +1,8 @@
 import request from 'supertest';
 
 import { BillingJobsService } from '../src/modules/billing/billing-jobs.service';
+import { PrismaAdminService } from '../src/modules/database/prisma-admin.service';
+import { ReferralsService } from '../src/modules/referrals/referrals.service';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { ensureDefaultSeries } from './helpers/billing-fixtures';
@@ -237,6 +239,66 @@ describe('Referrals (e2e)', () => {
       expect.objectContaining({ type: 'fixed', value: 15, code: null }),
     ]);
     expect(portalAfter.body.rewards[0].appliedAt).not.toBeNull();
+
+    // Se le devuelve todo al recomendado con el premio ya descontado: aviso.
+    await request(app.getHttpServer())
+      .post(`/invoices/${first.id}/refund`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ amount: Number(first.total), reason: 'Desiste' })
+      .expect(200);
+    let warned = false;
+    for (let i = 0; i < 20 && !warned; i++) {
+      const notes = await request(app.getHttpServer())
+        .get('/notifications')
+        .set('Authorization', `Bearer ${owner.accessToken}`);
+      warned = (notes.body.items as { type: string }[]).some((n) => n.type === 'referral.refunded');
+      if (!warned) await sleep(300);
+    }
+    expect(warned).toBe(true);
+  });
+
+  it('un premio sin descontar se anula si al recomendado se le devuelve todo', async () => {
+    const owner = await registerVerifiedUser(app, 'referrals-back');
+    await ensureDefaultSeries(app, owner.accessToken);
+    const referrer = await createCustomer(app, owner.accessToken);
+    const referred = await createCustomer(app, owner.accessToken);
+    const db = app.get(PrismaAdminService);
+    const series = await db.invoiceSeries.findFirstOrThrow({
+      where: { tenantId: owner.tenantId },
+    });
+    const invoice = await db.invoice.create({
+      data: {
+        tenantId: owner.tenantId,
+        customerId: referred,
+        seriesId: series.id,
+        invoiceNumber: 'FA/REF/1',
+        sequenceNumber: 9001,
+        status: 'refunded',
+        issueDate: new Date(),
+        subtotal: 100,
+        taxAmount: 21,
+        total: 121,
+      },
+    });
+    const referral = await db.referral.create({
+      data: {
+        tenantId: owner.tenantId,
+        referrerCustomerId: referrer,
+        referredCustomerId: referred,
+        status: 'converted',
+        convertedAt: new Date(),
+        rewardType: 'fixed',
+        rewardValue: 15,
+      },
+    });
+    await app.get(ReferralsService).onInvoiceRefunded({
+      tenantId: owner.tenantId,
+      invoiceId: invoice.id,
+      amount: 121,
+    });
+    const after = await db.referral.findUniqueOrThrow({ where: { id: referral.id } });
+    expect(after.status).toBe('cancelled');
+    expect(after.rewardValue).toBeNull();
   });
 
   it('programa desactivado: el portal no expone código y no se registra referral', async () => {

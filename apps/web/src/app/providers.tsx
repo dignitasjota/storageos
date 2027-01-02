@@ -5,6 +5,8 @@ import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 import { type ReactNode, useState } from 'react';
 import { Toaster } from 'sonner';
 
+import { ApiError } from '@/lib/auth/api';
+
 export function Providers({ children }: { children: ReactNode }) {
   const [queryClient] = useState(
     () =>
@@ -13,7 +15,8 @@ export function Providers({ children }: { children: ReactNode }) {
           queries: {
             staleTime: 30_000,
             refetchOnWindowFocus: true,
-            retry: 1,
+            // Un 4xx (sin permiso, no existe) no cambia por repetirlo.
+            retry: (count, err) => count < 1 && !(err instanceof ApiError && err.statusCode < 500),
           },
           mutations: {
             retry: 0,

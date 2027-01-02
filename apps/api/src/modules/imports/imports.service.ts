@@ -251,6 +251,7 @@ export class ImportsService {
           userId: args.userId,
           input: parsed.data,
           meta: args.meta,
+          imported: true,
         });
         results.push({ index: row.index, status: 'created', id: created.id });
       } catch (err) {

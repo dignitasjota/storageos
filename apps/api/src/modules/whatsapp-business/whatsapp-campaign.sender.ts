@@ -2,17 +2,11 @@ import { Injectable } from '@nestjs/common';
 import { WHATSAPP_SERVICE_WINDOW_HOURS } from '@storageos/shared';
 
 import { tenantHasFeature } from '../../common/tenant-features';
+import { whatsappId } from '../../common/whatsapp-number';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { WhatsappCloudClient, WhatsappCloudError } from './whatsapp-cloud.client';
 import { WhatsappSettingsService } from './whatsapp-settings.service';
-
-/** Un móvil en el formato de WhatsApp (un móvil español sin prefijo lleva el 34). */
-export function whatsappId(phone: string | null | undefined): string | null {
-  const digits = phone?.replace(/\D/g, '') ?? '';
-  if (digits.length < 9) return null;
-  return digits.length === 9 ? `34${digits}` : digits;
-}
 
 /**
  * Envío de una campaña por WhatsApp con una plantilla aprobada del número del
@@ -200,3 +194,5 @@ export class WhatsappCampaignSender {
     return { ok: true, messageId };
   }
 }
+
+export { whatsappId };

@@ -2,7 +2,7 @@
 
 import { AlertCircle, ChevronDown, ChevronRight, Download, Loader2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 
 import { intlLocaleForPortal, type PortalLocale } from '../i18n/messages';
@@ -182,12 +182,23 @@ export function InvoicesList({
   const units = [...new Set(settled.map((i) => i.unitCode).filter((u): u is string => !!u))].sort();
   const pendingList = invoices.filter((i) => payable(i) || needsTerms(i) || i.paymentInProgress);
 
+  const redirecting = useRef(false);
+  useEffect(() => {
+    const onShow = () => {
+      redirecting.current = false;
+    };
+    window.addEventListener('pageshow', onShow);
+    return () => window.removeEventListener('pageshow', onShow);
+  }, []);
+
   async function redsys(
     i: PortalInvoiceDto,
     method: 'card' | 'bizum' | undefined,
     extra: PortalInvoiceDto[] = [],
     installment = false,
   ) {
+    if (redirecting.current) return;
+    redirecting.current = true;
     try {
       rememberPaying(
         [i.id, ...extra.map((x) => x.id)],
@@ -205,6 +216,7 @@ export function InvoicesList({
         ),
       );
     } catch (err) {
+      redirecting.current = false;
       toast.error(
         err instanceof ApiError
           ? err.body.message
