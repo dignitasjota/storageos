@@ -109,6 +109,21 @@ export class GatewayAgentService {
    * Da de alta el equipo con su código. Si la respuesta se perdió y lo repite con la
    * misma clave, vale; con otra clave, el código ya está gastado.
    */
+  /**
+   * El equipo no recuerda lo hecho: sus órdenes de códigos dejan de valer y el plan
+   * parte de cero contra lo que llegó a salir (`sent_at`).
+   */
+  private async forgetCodeOrders(tx: Prisma.TransactionClient, gatewayId: string): Promise<void> {
+    await tx.accessOrder.updateMany({
+      where: {
+        controller: { gatewayId },
+        kind: { in: ['put', 'remove'] },
+        status: { not: 'superseded' },
+      },
+      data: { status: 'superseded' },
+    });
+  }
+
   async enrol(input: GatewayEnrolInput): Promise<GatewayEnrolResultDto> {
     const now = new Date();
     const enrolCodeHash = hashEnrolCode(input.code);
@@ -155,14 +170,7 @@ export class GatewayAgentService {
       // que estaba en marcha o hecho (poner y quitar) y el plan parte de cero contra lo que
       // llegó a salir (`sent_at`): vuelve a poner lo que debe estar y manda quitar lo demás,
       // también un código cortado mientras el equipo viejo estaba averiado.
-      await tx.accessOrder.updateMany({
-        where: {
-          controller: { gatewayId: found.id },
-          kind: { in: ['put', 'remove'] },
-          status: { not: 'superseded' },
-        },
-        data: { status: 'superseded' },
-      });
+      await this.forgetCodeOrders(tx, found.id);
       await tx.accessOrder.updateMany({
         where: {
           OR: [{ controller: { gatewayId: found.id } }, { gatewayId: found.id }],
@@ -753,6 +761,8 @@ export class GatewayAgentService {
           ...(diskOk && before.diskNotifiedAt ? { diskNotifiedAt: null } : {}),
         },
       });
+      // Almacén nuevo: como un equipo de repuesto, se le vuelve a mandar todo.
+      if (input.storeReset) await this.forgetCodeOrders(tx, gw.id);
       for (const c of input.controllers) {
         const known = await tx.accessController.updateMany({
           where: { id: c.id, gatewayId: gw.id },

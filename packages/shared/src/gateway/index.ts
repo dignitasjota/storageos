@@ -405,6 +405,8 @@ export const GatewayStatusSchema = z.object({
    * TrasterOS). Falso o ausente: cerrado.
    */
   rescueActive: z.boolean().optional(),
+  /** Su almacén local es nuevo (estaba dañado o se borró): no recuerda qué códigos había. */
+  storeReset: z.boolean().optional(),
   controllers: z
     .array(
       z.object({
